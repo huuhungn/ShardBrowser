@@ -1,0 +1,10 @@
+# Known findings accepted when zizmor was added; fixing them changes how releases build.
+rules:
+  cache-poisoning:
+    ignore:
+      # Release jobs restore npm (setup-node) and Cargo (actions/cache) caches. Removing them slows every
+      # release build, so it needs an owner decision; new cache use elsewhere is still reported.
+      - release.yml:41
+      - release.yml:258
+      - release.yml:281
+      - release.yml:421
