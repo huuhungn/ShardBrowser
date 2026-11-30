@@ -41,6 +41,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 20
+          package-manager-cache: false
 
       - name: Set up Rust stable
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -264,33 +265,13 @@ jobs:
           # tailwindcss-oxide.<platform>.node" — an error that reads like a
           # broken dependency rather than a wrong Node.
           node-version: 22
-          cache: npm
-          # The ui-kit is a file: dependency built by the root `prebuild` hook,
-          # and its install pulls ~300 more packages. Without its lockfile in
-          # the cache key, changing it would not invalidate the npm cache.
-          cache-dependency-path: |
-            package-lock.json
-            ui-kit/package-lock.json
+          # Release jobs restore no caches: a poisoned cache must not reach a signed release.
+          package-manager-cache: false
 
       - name: Set up Rust (stable, ${{ matrix.target }})
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
-
-      - name: Cache Cargo registry and build target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ matrix.label }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ matrix.label }}-cargo-
-
-      - name: Remove cached bundle outputs
-        run: >-
-          node -e "require('node:fs').rmSync('src-tauri/target/${{ matrix.target }}/release/bundle', { recursive: true, force: true })"
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -421,6 +402,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 20
+          package-manager-cache: false
 
       - name: Test ShardX MCP
         env:
