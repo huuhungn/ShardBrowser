@@ -20,6 +20,14 @@ const MCP_ARCHIVE_URL: &str = concat!(
     "/ShardX-MCP.tar.gz"
 );
 
+/// The release's checksum manifest, which lists ShardX-MCP.tar.gz.
+const MCP_SUMS_URL: &str = concat!(
+    "https://github.com/huuhungn/ShardBrowser/releases/download/v",
+    env!("CARGO_PKG_VERSION"),
+    "/SHA256SUMS.txt"
+);
+const MCP_ARCHIVE_NAME: &str = "ShardX-MCP.tar.gz";
+
 /// The MCP server clients run. It starts index.js beside it for the tools it forwards.
 pub const SERVER_BINARY: &str = if cfg!(windows) {
     "shardx-mcp.exe"
@@ -54,6 +62,15 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
         .bytes()
         .await
         .context(crate::errcode::code("mcp.cannotReadArchive"))?;
+    // The archive carries an executable: refuse it unless it matches the release manifest.
+    let sums = reqwest::get(MCP_SUMS_URL)
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .context(crate::errcode::code("mcp.archiveChecksumMissing"))?
+        .text()
+        .await
+        .context(crate::errcode::code("mcp.archiveChecksumMissing"))?;
+    verify_archive_checksum(&bytes, &sums)?;
 
     let gz = flate2::read::GzDecoder::new(&bytes[..]);
     let mut archive = tar::Archive::new(gz);
@@ -196,13 +213,54 @@ pub fn find_existing_mcp() -> Option<PathBuf> {
     candidates.into_iter().find_map(|p| resolve_mcp_dir(&p))
 }
 
+/// Check the archive against its line in a `sha256sum` manifest (text or binary mode).
+fn verify_archive_checksum(bytes: &[u8], sums: &str) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let expected = sums
+        .lines()
+        .find_map(|line| {
+            let (hash, name) = line.trim().split_once(char::is_whitespace)?;
+            (name.trim_start().trim_start_matches('*') == MCP_ARCHIVE_NAME)
+                .then(|| hash.to_ascii_lowercase())
+        })
+        .ok_or_else(|| anyhow::anyhow!(crate::errcode::code("mcp.archiveChecksumMissing")))?;
+    if format!("{:x}", Sha256::digest(bytes)) != expected {
+        anyhow::bail!(crate::errcode::code("mcp.archiveChecksumMismatch"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         dependencies_installed, download_destination, is_current, is_mcp_dir, package_version,
-        SERVER_BINARY,
+        verify_archive_checksum, SERVER_BINARY,
     };
     use std::path::Path;
+
+    // sha256("abc")
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn archive_checksum_matches_text_and_binary_mode_lines() {
+        let text = format!("{}  other.exe\n{ABC}  ShardX-MCP.tar.gz\n", "0".repeat(64));
+        assert!(verify_archive_checksum(b"abc", &text).is_ok());
+        let binary = format!("{}  *ShardX-MCP.tar.gz\r\n", ABC.to_uppercase());
+        assert!(verify_archive_checksum(b"abc", &binary).is_ok());
+    }
+
+    #[test]
+    fn archive_checksum_refuses_mismatch_and_missing_line() {
+        let sums = format!("{ABC}  ShardX-MCP.tar.gz\n");
+        let err = verify_archive_checksum(b"abd", &sums)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mcp.archiveChecksumMismatch"));
+        let err = verify_archive_checksum(b"abc", &format!("{ABC}  ShardX-MCP.tar.gz.sig\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mcp.archiveChecksumMissing"));
+    }
 
     #[test]
     fn detects_downloaded_mcp_folder() {

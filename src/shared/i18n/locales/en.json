@@ -382,6 +382,8 @@
   "launch.writeFingerprint": "Could not write this profile's fingerprint file",
   "mcp.advancedActions": "Advanced actions",
   "mcp.apiReachable": "API reachable",
+  "mcp.archiveChecksumMismatch": "The MCP archive does not match the release checksum, so it was not installed. Try the download again.",
+  "mcp.archiveChecksumMissing": "The release checksum for the MCP archive could not be read, so it was not installed. Try the download again.",
   "mcp.archiveEmpty": "The MCP archive contained no files. The download may have been an empty bundle.",
   "mcp.archiveRequestRefused": "The server refused the request for the MCP archive.",
   "mcp.bindFailed": "Bind failed",

@@ -382,6 +382,8 @@
   "launch.writeFingerprint": "Không ghi được tệp vân tay của hồ sơ này",
   "mcp.advancedActions": "Thao tác nâng cao",
   "mcp.apiReachable": "API kết nối được",
+  "mcp.archiveChecksumMismatch": "Gói nén MCP không khớp mã kiểm tra của bản phát hành nên chưa được cài. Hãy tải lại.",
+  "mcp.archiveChecksumMissing": "Không đọc được mã kiểm tra của bản phát hành cho gói nén MCP nên chưa được cài. Hãy tải lại.",
   "mcp.archiveEmpty": "Gói nén MCP không chứa tệp nào. Có thể bản tải về là một gói rỗng.",
   "mcp.archiveRequestRefused": "Máy chủ từ chối yêu cầu tải gói nén MCP.",
   "mcp.bindFailed": "Gắn thất bại",
