@@ -9,11 +9,6 @@
     "api": "http://127\\.0\\.0\\.1:\\d+"
   },
   "timeout_secs": 30,
-  "unordered": {
-    "health-check-token": [
-      "effects"
-    ]
-  },
   "effects": {
     "http": true,
     "env": {
@@ -205,6 +200,8 @@
     "envelope-fractional-id",
     "envelope-unsafe-id",
     "envelope-extra-field",
+    "envelope-task-string",
+    "envelope-task-object",
     "envelope-meta-progress-array",
     "health-check-token",
     "health-check-no-token",
@@ -236,6 +233,7 @@
     "find-profile-by-name-limit-frac",
     "find-profile-by-name-limit-neg-frac",
     "find-profile-by-name-limit-string",
+    "find-profile-by-name-limit-unsafe",
     "find-profile-by-name-extra-key",
     "ensure-profile-started-running-with-cdp",
     "ensure-profile-started-running-no-cdp",
@@ -273,6 +271,9 @@
     "create-profile-bad",
     "create-temporary-profile-empty",
     "create-temporary-profile-full",
+    "create-temporary-profile-seed-unsafe",
+    "create-temporary-profile-seed-unsafe-neg",
+    "create-temporary-profile-seed-max-safe",
     "create-temporary-profile-noise-bad",
     "create-temporary-profile-noise-array",
     "create-temporary-profile-noise-unknown-keys",

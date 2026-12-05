@@ -1,0 +1,4 @@
+http POST http://sink/profiles/temporary
+content-type: application/json
+
+{"noise":{"canvas":{"seed":9007199254740991}}}

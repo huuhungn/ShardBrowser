@@ -286,7 +286,10 @@ impl Router {
         };
         match (method, id) {
             (Some("tools/call"), Some(id))
-                if params.is_some_and(Value::is_object)
+                // Other params keys (`task`) carry SDK validation and semantics: Node keeps them.
+                if params
+                    .and_then(Value::as_object)
+                    .is_some_and(|p| p.keys().all(|k| ["name", "arguments", "_meta"].contains(&k.as_str())))
                     && tools::RUST_TOOLS.contains(&name)
                     && args.is_some() =>
             {

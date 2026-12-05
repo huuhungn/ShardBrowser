@@ -210,9 +210,21 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
         Limit => match v.as_f64() {
             None => Some(invalid_type("number", Some(v))),
             Some(n) if n.fract() != 0.0 => Some(invalid_type("int", Some(v))),
-            Some(n) if n <= 0.0 => Some("Too small: expected number to be >0".to_owned()),
-            Some(n) if n > 50.0 => Some("Too big: expected number to be <=50".to_owned()),
-            Some(_) => None,
+            Some(n) => {
+                // zod runs every check of `.int().positive().max(50)`: both may fail.
+                let bound = match n {
+                    n if n <= 0.0 => Some("Too small: expected number to be >0"),
+                    n if n > 50.0 => Some("Too big: expected number to be <=50"),
+                    _ => None,
+                };
+                for message in safe_int_range(n)
+                    .into_iter()
+                    .chain(bound.map(str::to_owned))
+                {
+                    issues.push(format!("{message} at {path}"));
+                }
+                None
+            }
         },
         Platform if !v.as_str().is_some_and(|s| PLATFORMS.contains(&s)) => Some(one_of(PLATFORMS)),
         ProxyKind if !v.as_str().is_some_and(|s| PROXY_KINDS.contains(&s)) => {
@@ -259,7 +271,7 @@ fn noise(v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
         }
         let parsed = match value {
             Value::Bool(_) => Some(value.clone()),
-            Value::Object(block) => noise_block(block),
+            Value::Object(block) => noise_block(block, &format!("{path}.{key}"), issues),
             _ => None,
         };
         match parsed {
@@ -279,13 +291,19 @@ fn noise(v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
     Value::Object(out)
 }
 
-fn noise_block(block: &Map<String, Value>) -> Option<Value> {
+/// `None` for a type error, which fails both union options ("Invalid input"). A seed outside
+/// the safe integers fails only the object option, so zod reports that issue itself.
+fn noise_block(block: &Map<String, Value>, path: &str, issues: &mut Vec<String>) -> Option<Value> {
     let mut out = Map::new();
+    let mut range = None;
     for key in ["enabled", "seed", "intensity", "max_offset"] {
         let Some(v) = block.get(key) else { continue };
         let ok = match key {
             "enabled" => v.is_boolean(),
-            "seed" => v.as_f64().is_some_and(|n| n.fract() == 0.0),
+            "seed" => v.as_f64().is_some_and(|n| {
+                range = safe_int_range(n);
+                n.fract() == 0.0
+            }),
             _ => v.is_number(),
         };
         if !ok {
@@ -293,7 +311,22 @@ fn noise_block(block: &Map<String, Value>) -> Option<Value> {
         }
         out.insert(key.to_owned(), v.clone());
     }
+    if let Some(message) = range {
+        issues.push(format!("{message} at {path}.seed"));
+    }
     Some(Value::Object(out))
+}
+
+/// zod's `.int()` accepts safe integers only.
+fn safe_int_range(n: f64) -> Option<String> {
+    const MAX: f64 = 9_007_199_254_740_991.0;
+    if n > MAX {
+        Some("Too big: expected int to be <=9007199254740991".to_owned())
+    } else if n < -MAX {
+        Some("Too small: expected int to be >=-9007199254740991".to_owned())
+    } else {
+        None
+    }
 }
 
 // ---------- the launcher API ----------

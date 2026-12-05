@@ -664,6 +664,54 @@
       "api": []
     },
     {
+      "name": "stdio:envelope-task-string",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_profile\",\"arguments\":{\"id\":\"synthetic\"},\"task\":\"invalid\"}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:envelope-task-object",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_profile\",\"arguments\":{\"id\":\"synthetic\"},\"task\":{\"ttl\":1}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
       "name": "stdio:envelope-meta-progress-array",
       "request": {
         "method": "POST",
@@ -1586,6 +1634,33 @@
           "mcp-session-id": "<session>"
         },
         "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool find_profile_by_name: Invalid input: expected number, received string at limit\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:find_profile_by_name-limit-unsafe",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_profile_by_name\",\"arguments\":{\"query\":\"x\",\"limit\":9007199254740992}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool find_profile_by_name: Too big: expected int to be <=9007199254740991 at limit\\nToo big: expected number to be <=50 at limit\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
       },
       "api": []
     },
@@ -2893,6 +2968,95 @@
           "auth": "Bearer <token>",
           "contentType": "application/json",
           "body": "{\"fingerprint_id\":\"f\",\"platform\":\"Windows\",\"proxy\":\"http://h:2\",\"launch\":{\"k\":\"v\"},\"name\":\"t\",\"folder\":\"F\",\"noise\":{\"webgl\":true,\"canvas\":{\"enabled\":true,\"seed\":3}}}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:create_temporary_profile-seed-unsafe",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_temporary_profile\",\"arguments\":{\"noise\":{\"canvas\":{\"seed\":9007199254740992}}}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool create_temporary_profile: Too big: expected int to be <=9007199254740991 at noise.canvas.seed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:create_temporary_profile-seed-unsafe-neg",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_temporary_profile\",\"arguments\":{\"noise\":{\"webgl\":{\"seed\":-9007199254740992}}}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool create_temporary_profile: Too small: expected int to be >=-9007199254740991 at noise.webgl.seed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:create_temporary_profile-seed-max-safe",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_temporary_profile\",\"arguments\":{\"noise\":{\"canvas\":{\"seed\":9007199254740991}}}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/temporary",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"noise\":{\"canvas\":{\"seed\":9007199254740991}}}"
         }
       ]
     },

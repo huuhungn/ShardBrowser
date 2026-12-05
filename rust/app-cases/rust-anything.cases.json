@@ -124,6 +124,18 @@
       "digest": "de8687fa73b2b3bdb62ae805b4545bbca71a89c4ab3dae56c5f2e61df33d8f26",
       "wild": []
     },
+    "create-temporary-profile-seed-max-safe": {
+      "digest": "e430e79e98e41f9907e3cd02d575aadb13648dd095e9bc37ed54192efe4e0776",
+      "wild": []
+    },
+    "create-temporary-profile-seed-unsafe": {
+      "digest": "2d656a581dd308b833bba514d91a1d55920d58984933078a5bcbca0c56f5959f",
+      "wild": []
+    },
+    "create-temporary-profile-seed-unsafe-neg": {
+      "digest": "32ca9d87b1b5fe6a04e58c31d67af095c8823b4dfd7c9b605ff811b0719169c6",
+      "wild": []
+    },
     "delete-bookmark-ok": {
       "digest": "8f5eb337e9ca83714b6ec3c8c9870914ca66cf8582dc86c9fc60bfaffa9e56d4",
       "wild": []
@@ -228,6 +240,14 @@
       "digest": "c2d4cfc68f903bc93453d61cdb8736441d3346d95fae5f2c0fb4b527291a9fa0",
       "wild": []
     },
+    "envelope-task-object": {
+      "digest": "ef8efb381b3813c353017378cf36aa900acd26335643d471a3474da3ad4cfc67",
+      "wild": []
+    },
+    "envelope-task-string": {
+      "digest": "c5e5cf81ff651bc026679ced72bc2b1d3f9f4986a66406f45314a37ec2dd917f",
+      "wild": []
+    },
     "envelope-unsafe-id": {
       "digest": "806f5aab24184bdc44a52819a189cdfc1aab2801ad056ac371b8bad412f46a28",
       "wild": []
@@ -298,6 +318,10 @@
     },
     "find-profile-by-name-limit-string": {
       "digest": "687dc5624581305723effc0d9b93e4a31f462d7df5cfa0a2da3f73f567d89861",
+      "wild": []
+    },
+    "find-profile-by-name-limit-unsafe": {
+      "digest": "3d129940d2e70ec8f3777f3e9dc9acdc48e93e24e80305d0da57d0446be50b7a",
       "wild": []
     },
     "find-profile-by-name-nel-not-trimmed": {
