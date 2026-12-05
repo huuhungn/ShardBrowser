@@ -22,6 +22,13 @@ add("arguments-array", [call("get_profile", [1])]);
 add("arguments-null", [call("get_profile", null)]);
 add("string-id", [{ jsonrpc: "2.0", id: "abc", method: "tools/call", params: { name: "list_tags", arguments: {} } }]);
 add("float-id", [{ jsonrpc: "2.0", id: 7.0, method: "tools/call", params: { name: "list_tags", arguments: {} } }]);
+// Envelopes JSONRPCMessageSchema rejects: the SDK drops them, so no API call may happen.
+const del = { ...call("delete_profile", { id: "synthetic" }), id: 1 };
+const ping = { jsonrpc: "2.0", id: 2, method: "ping" };
+add("envelope-fractional-id", [{ ...del, id: 1.5 }, ping]);
+add("envelope-unsafe-id", ['{"jsonrpc":"2.0","id":9007199254740992,"method":"tools/call","params":{"name":"delete_profile","arguments":{"id":"synthetic"}}}', ping]);
+add("envelope-extra-field", [{ ...del, extra: 1 }, ping]);
+add("envelope-meta-progress-array", [{ ...del, params: { ...del.params, _meta: { progressToken: [] } } }, ping]);
 
 add("health_check-token", [call("health_check", {})]);
 add("health_check-no-token", [call("health_check", {})], { SHARDX_TOKEN: "" });

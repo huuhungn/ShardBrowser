@@ -9,6 +9,11 @@
     "api": "http://127\\.0\\.0\\.1:\\d+"
   },
   "timeout_secs": 30,
+  "unordered": {
+    "health-check-token": [
+      "effects"
+    ]
+  },
   "effects": {
     "http": true,
     "env": {
@@ -197,6 +202,10 @@
     "arguments-null",
     "string-id",
     "float-id",
+    "envelope-fractional-id",
+    "envelope-unsafe-id",
+    "envelope-extra-field",
+    "envelope-meta-progress-array",
     "health-check-token",
     "health-check-no-token",
     "list-profiles-no-token",

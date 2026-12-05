@@ -37,7 +37,6 @@ const MAX_BATCH_SIZE: usize = 100;
 const MAX_REQUEST_BODY_SIZE: f64 = 4.0 * 1024.0 * 1024.0;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_CONNECTIONS: usize = 256;
 /// V8's longest string, about 512 MiB: index.js cannot read a longer body either.
 const MAX_BODY_TEXT: usize = (1 << 29) - 24;
 
@@ -63,13 +62,10 @@ pub async fn serve(
             session.lock().unwrap().deliver(&line);
         }
     });
-    // Unauthenticated clients can hold connections open: cap them, and close a connection
-    // that sends no complete header within 60 s (Node's `headersTimeout`).
-    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    // Close a connection that sends no complete header within 60 s (Node's `headersTimeout`),
+    // idle keep-alive included. No connection cap, as in Node: unauthenticated clients could
+    // fill any cap and lock the real client out.
     loop {
-        let Ok(slot) = slots.clone().acquire_owned().await else {
-            return;
-        };
         let Ok((stream, _)) = listener.accept().await else {
             // Out of sockets or similar: wait instead of spinning.
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -77,7 +73,6 @@ pub async fn serve(
         };
         let server = server.clone();
         tokio::spawn(async move {
-            let _slot = slot;
             let service = service_fn(move |req| {
                 let server = server.clone();
                 async move { Ok::<_, Infallible>(server.handle(req).await) }
@@ -523,14 +518,14 @@ impl Drop for Sse {
 // ---------- the SDK's message schemas (zod), as far as the transport checks them ----------
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
+pub enum Kind {
     Request,
     Notification,
     Response,
 }
 
 /// `JSONRPCMessageSchema`: which of its strict object shapes a message has.
-fn kind(m: &Value) -> Option<Kind> {
+pub fn kind(m: &Value) -> Option<Kind> {
     let o = m.as_object()?;
     if o.get("jsonrpc") != Some(&json!("2.0")) {
         return None;

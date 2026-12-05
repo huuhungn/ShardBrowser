@@ -216,6 +216,22 @@
       "digest": "c2d0c7ae5243f4d9c30ca1d4c73c5d0336d7263ebb055f69efa192155c5297e4",
       "wild": []
     },
+    "envelope-extra-field": {
+      "digest": "b0409d03e6e9b8abb562e7d8ae8ce86cb92dcf0dc18701f358d6e016002a15e6",
+      "wild": []
+    },
+    "envelope-fractional-id": {
+      "digest": "830f95f9c6eb2d146cece1250982c3127d4e220c0f82210f80dc2894884b8d69",
+      "wild": []
+    },
+    "envelope-meta-progress-array": {
+      "digest": "c2d4cfc68f903bc93453d61cdb8736441d3346d95fae5f2c0fb4b527291a9fa0",
+      "wild": []
+    },
+    "envelope-unsafe-id": {
+      "digest": "806f5aab24184bdc44a52819a189cdfc1aab2801ad056ac371b8bad412f46a28",
+      "wild": []
+    },
     "export-cookies-ok": {
       "digest": "96341245f0cd990c076166529b72c6c012ce1610677f27947b4eb00f9d5a245c",
       "wild": []

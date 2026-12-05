@@ -264,7 +264,8 @@ impl Router {
             .then(|| std::str::from_utf8(raw).ok())
             .flatten()
             .and_then(|text| js::parse(text.trim_end_matches('\n').trim_end_matches('\r')))
-            .filter(|m| m.get("jsonrpc").and_then(Value::as_str) == Some("2.0"));
+            // The SDK drops what `JSONRPCMessageSchema` rejects: Node gets it as it came.
+            .filter(|m| http::kind(m).is_some());
         let method = msg
             .as_ref()
             .and_then(|m| m.get("method"))
