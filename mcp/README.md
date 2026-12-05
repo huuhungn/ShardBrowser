@@ -9,10 +9,13 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI client
   [`patchright`](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs)
   (a stealth-patched Playwright) so the automation stays undetected.
 
-Requires **Node ≥ 18**. The app itself does **not** run this server — it
-only downloads the source for you (**Settings → MCP server → Download MCP
-server**, pick a folder). You then install deps and register it with your
-MCP client.
+Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a Rust server
+that answers the API-only tools itself and starts `node index.js` beside it
+for the browser tools, so **Node ≥ 18** must still be on `PATH`. The app
+itself does **not** run this server — it only downloads it for you
+(**Settings → MCP server → Download MCP server**, pick a folder). You then
+install deps and register it with your MCP client. Close MCP clients before
+a repair download: Windows will not overwrite a running `shardx-mcp.exe`.
 
 ### 1. Install deps
 
@@ -42,8 +45,7 @@ that does not contain a lockfile.
 {
   "mcpServers": {
     "shardx": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/mcp/index.js"],
+      "command": "/ABSOLUTE/PATH/mcp/shardx-mcp",
       "env": {
         "SHARDX_API": "http://127.0.0.1:40325",
         "SHARDX_TOKEN": "<Bearer token from Settings → Automation API>"
@@ -65,7 +67,7 @@ environment, then restart Hermes so it inherits the value. Register the
 downloaded server without putting the token in Hermes config:
 
 ```powershell
-hermes mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" --command node --args "C:\absolute\path\to\mcp\index.js"
+hermes mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" --command "C:\absolute\path\to\mcp\shardx-mcp.exe"
 ```
 
 Inspect or repair the entry:
@@ -76,8 +78,9 @@ hermes mcp test shardbrowser
 hermes mcp remove shardbrowser
 ```
 
-Note the flag shape: Hermes takes `--command` and `--args`, where the Codex CLI
-below uses a bare `--` separator. After adding or repairing, restart Hermes so
+Note the flag shape: Hermes takes `--command`, where the Codex CLI below uses
+a bare `--` separator. An entry that still runs `node index.js` lacks the API
+tools that moved to `shardx-mcp`: re-add it with `shardx-mcp.exe`. After adding or repairing, restart Hermes so
 it reloads the MCP tools, then call `health_check` first; it reports API
 reachability and authentication without printing the token.
 
@@ -90,19 +93,19 @@ environment, then restart Codex so it inherits the value. Register the
 downloaded server without putting the token in Codex config:
 
 ```powershell
-codex mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" -- node "C:\absolute\path\to\mcp\index.js"
+codex mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" -- "C:\absolute\path\to\mcp\shardx-mcp.exe"
 ```
 
 If that name already exists, inspect or repair the entry:
 
 ```powershell
 codex mcp get shardbrowser
-codex mcp remove shardbrowser; codex mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" -- node "C:\absolute\path\to\mcp\index.js"
+codex mcp remove shardbrowser; codex mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" -- "C:\absolute\path\to\mcp\shardx-mcp.exe"
 ```
 
 ShardX Settings can also run a local **Check Codex registration** inspection,
 under **Advanced actions** since Hermes is the primary host.
-It compares Codex's `shardbrowser` entry with the selected `index.js` path and
+It compares Codex's `shardbrowser` entry with the selected `shardx-mcp.exe` path and
 `SHARDX_API`, and only reports whether `SHARDX_TOKEN` is present in config
 without printing the token value. After adding or repairing, restart Codex so it
 reloads the MCP tools. Call `health_check` first; it reports API reachability
@@ -114,7 +117,7 @@ If you'd rather host it yourself and connect by URL, run it with
 `MCP_HTTP_PORT` set — it then serves at `http://127.0.0.1:<port>/mcp`:
 
 ```bash
-MCP_HTTP_PORT=40326 SHARDX_API=http://127.0.0.1:40325 SHARDX_TOKEN=… node index.js
+MCP_HTTP_PORT=40326 SHARDX_API=http://127.0.0.1:40325 SHARDX_TOKEN=… ./shardx-mcp
 ```
 
 Clients must send the same token as `Authorization: Bearer <SHARDX_TOKEN>`
@@ -304,7 +307,7 @@ see [`docs/WORDPRESS_WPCLI_FALLBACK.md`](../docs/WORDPRESS_WPCLI_FALLBACK.md).
 ShardX Settings can inspect the Hermes entry locally: **Check Hermes
 registration** is the card primary action. It reads the resolved entry with
 `hermes config get mcp_servers.shardbrowser` and compares it against the
-selected `index.js` path and the running Automation API URL. As with the Codex
+selected `shardx-mcp.exe` path and the running Automation API URL. As with the Codex
 check, it only reports whether `SHARDX_TOKEN` is present in config and never
 prints the value.
 
@@ -317,7 +320,7 @@ prints the value.
 | `hermes_not_found` | `hermes` is not on `PATH` | Install or open Hermes, reopen the shell |
 | `timeout` | Hermes did not answer within 4 seconds | Retry once Hermes has finished starting |
 
-The specific mismatches it can report are: the entry is disabled, the `index.js`
+The specific mismatches it can report are: the entry is disabled, the `shardx-mcp`
 path does not match the selected MCP folder, the path could not be verified,
 `SHARDX_API` does not match the current Automation API URL, `SHARDX_API` is not
 configured, and `SHARDX_TOKEN` is stored in Hermes config.

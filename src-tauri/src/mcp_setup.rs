@@ -3,9 +3,9 @@
 // + registers it with their MCP client themselves (see
 // rust/shardx-launcher/mcp/README.md).
 //
-// The bundle ships pre-packed at ~12 KB (just index.js + package.json
-// + README.md), so the download is instant and contains no
-// node_modules / .gitignore noise.
+// The bundle ships pre-packed: the shardx-mcp front door for Windows and
+// Linux, the index.js it runs for the browser tools, package.json and
+// README.md, with no node_modules / .gitignore noise.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,13 @@ const MCP_ARCHIVE_URL: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "/ShardX-MCP.tar.gz"
 );
+
+/// The MCP server clients run. It starts index.js beside it for the tools it forwards.
+pub const SERVER_BINARY: &str = if cfg!(windows) {
+    "shardx-mcp.exe"
+} else {
+    "shardx-mcp"
+};
 
 /// Top-level directory inside the tarball that wraps the actual files.
 const MCP_TOP_DIR: &str = "ShardX-MCP";

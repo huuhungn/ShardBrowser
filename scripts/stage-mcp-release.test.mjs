@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  MCP_RELEASE_BINARIES,
   MCP_RELEASE_FILES,
   expectedArchiveEntries,
   stageRelease,
@@ -25,13 +26,23 @@ async function withTempDirectory(run) {
   }
 }
 
+// Stand-ins for the shardx-mcp builds the release job downloads.
+async function fakeBinaries(root) {
+  const binaries = path.join(root, "bin");
+  await mkdir(binaries, { recursive: true });
+  for (const binary of MCP_RELEASE_BINARIES) {
+    await writeFile(path.join(binaries, binary), "binary");
+  }
+  return binaries;
+}
+
 test("stageRelease refuses a non-empty destination", async () => {
   await withTempDirectory(async (root) => {
     const target = path.join(root, "ShardX-MCP");
     await mkdir(target);
     await writeFile(path.join(target, "stale.txt"), "stale");
 
-    await assert.rejects(stageRelease(target), /must be empty/);
+    await assert.rejects(stageRelease(target, await fakeBinaries(root)), /must be empty/);
     assert.equal(await readFile(path.join(target, "stale.txt"), "utf8"), "stale");
   });
 });
@@ -39,9 +50,25 @@ test("stageRelease refuses a non-empty destination", async () => {
 test("verifyReleaseDirectory accepts only the exact regular-file manifest", async () => {
   await withTempDirectory(async (root) => {
     const target = path.join(root, "ShardX-MCP");
-    await stageRelease(target);
+    await stageRelease(target, await fakeBinaries(root));
 
     await verifyReleaseDirectory(target);
+  });
+});
+
+test("stageRelease needs the binaries and leaves the Linux one executable", async () => {
+  await withTempDirectory(async (root) => {
+    await assert.rejects(stageRelease(path.join(root, "no-binaries")), /shardx-mcp binaries/);
+    const binaries = await fakeBinaries(root);
+    await rm(path.join(binaries, MCP_RELEASE_BINARIES[1]));
+    await assert.rejects(stageRelease(path.join(root, "missing-exe"), binaries), /ENOENT/);
+
+    const target = path.join(root, "ShardX-MCP");
+    await stageRelease(target, await fakeBinaries(path.join(root, "again")));
+    if (process.platform !== "win32") {
+      await chmod(path.join(target, "shardx-mcp"), 0o644);
+      await assert.rejects(verifyReleaseDirectory(target), /must be executable/);
+    }
   });
 });
 
@@ -49,7 +76,7 @@ test("verifyReleaseDirectory rejects missing, extra, and nested entries", async 
   await t.test("missing", async () => {
     await withTempDirectory(async (root) => {
       const target = path.join(root, "ShardX-MCP");
-      await stageRelease(target);
+      await stageRelease(target, await fakeBinaries(root));
       await rm(path.join(target, MCP_RELEASE_FILES[0]));
       await assert.rejects(verifyReleaseDirectory(target), /archive manifest mismatch/);
     });
@@ -58,7 +85,7 @@ test("verifyReleaseDirectory rejects missing, extra, and nested entries", async 
   await t.test("extra", async () => {
     await withTempDirectory(async (root) => {
       const target = path.join(root, "ShardX-MCP");
-      await stageRelease(target);
+      await stageRelease(target, await fakeBinaries(root));
       await writeFile(path.join(target, "extra.txt"), "extra");
       await assert.rejects(verifyReleaseDirectory(target), /archive manifest mismatch/);
     });
@@ -67,7 +94,7 @@ test("verifyReleaseDirectory rejects missing, extra, and nested entries", async 
   await t.test("nested", async () => {
     await withTempDirectory(async (root) => {
       const target = path.join(root, "ShardX-MCP");
-      await stageRelease(target);
+      await stageRelease(target, await fakeBinaries(root));
       await mkdir(path.join(target, "nested"));
       await writeFile(path.join(target, "nested", "extra.txt"), "extra");
       await assert.rejects(verifyReleaseDirectory(target), /archive manifest mismatch/);

@@ -30,6 +30,8 @@ add("envelope-unsafe-id", ['{"jsonrpc":"2.0","id":9007199254740992,"method":"too
 add("envelope-extra-field", [{ ...del, extra: 1 }, ping]);
 add("envelope-task-string", [{ ...del, params: { ...del.params, task: "invalid" } }, ping]);
 add("envelope-task-object", [{ ...del, params: { ...del.params, task: { ttl: 1 } } }, ping]);
+add("params-extra-key", [{ ...del, params: { ...del.params, extra: 1 } }]);
+add("arguments-string", [call("delete_profile", "synthetic")]);
 add("envelope-meta-progress-array", [{ ...del, params: { ...del.params, _meta: { progressToken: [] } } }, ping]);
 
 add("health_check-token", [call("health_check", {})]);

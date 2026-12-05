@@ -40,6 +40,10 @@
       "digest": "a1219db849defb3eb28dd24e1bc8136683133d2274ae84354837e103d608e583",
       "wild": []
     },
+    "arguments-string": {
+      "digest": "01e98b9c17f2317e2c0de8eced85064c734f323abeae30e2fd661e605ef13c23",
+      "wild": []
+    },
     "configure-startup-bad": {
       "digest": "f62bee7af7989fdc6d1b8cb60d6aaac166c8b06ee9a61f808355ca5687194c6d",
       "wild": []
@@ -466,6 +470,10 @@
     },
     "new-fingerprint-macos": {
       "digest": "8ceaacac7103713da3bc92fe2e2e24808562f93dccec5863cbc62f18ee6c048d",
+      "wild": []
+    },
+    "params-extra-key": {
+      "digest": "4e3b505c31d28c8440698e3cb3442ef69539d14ca13dd797366e49e7a5a1ec06",
       "wild": []
     },
     "ping": {

@@ -54,7 +54,7 @@ export function McpCard({
   const hermesAddCommand = () => {
     const index = hermes?.expected_index_path ?? hermes?.index_path ?? "";
     const apiUrl = hermes?.expected_api ?? "";
-    return `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${apiUrl}" --command node --args "${index}"`;
+    return `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${apiUrl}" --command "${index}"`;
   };
 
   const copyHermesAdd = async () => {

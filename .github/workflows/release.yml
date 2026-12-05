@@ -286,6 +286,23 @@ jobs:
       - name: Verify Rust SDK on this platform
         run: cargo test --manifest-path sdks/rust/Cargo.toml --all-features
 
+      # ShardX-MCP carries the MCP front door for every platform in this matrix.
+      - name: Build the MCP front door
+        shell: bash
+        run: |
+          cargo build --release --locked --manifest-path rust/app/Cargo.toml --target ${{ matrix.target }}
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+          mkdir -p mcp-bin
+          cp -v "rust/app/target/${{ matrix.target }}/release/shardx-mcp$ext" mcp-bin/
+
+      - name: Upload the MCP front door
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shardx-mcp-${{ needs.validate.outputs.tag }}-${{ matrix.label }}
+          path: mcp-bin/*
+          if-no-files-found: error
+
       - name: Validate Tauri updater signing secrets
         shell: bash
         env:
@@ -362,19 +379,30 @@ jobs:
           node-version: 20
           package-manager-cache: false
 
-      - name: Test ShardX MCP
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-        run: |
-          npm ci --prefix mcp
-          npm test --prefix mcp
-
       - name: Download every per-platform artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: shardx-launcher-*
           merge-multiple: true
+
+      # Into ShardX-MCP, not the release assets.
+      - name: Download the MCP front door builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: mcp-bin
+          pattern: shardx-mcp-*
+          merge-multiple: true
+
+      - name: Test ShardX MCP
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          SHARDX_MCP_BIN: ${{ github.workspace }}/mcp-bin/shardx-mcp
+        run: |
+          chmod +x mcp-bin/shardx-mcp
+          npm ci --prefix mcp
+          npm test --prefix mcp
 
       - name: Normalize GitHub release asset names
         shell: bash
@@ -403,12 +431,12 @@ jobs:
           test -f mcp/package-lock.json
           node --check mcp/index.js
           for helper in health_check startup_status configure_startup find_profile_by_name ensure_profile_started safe_open_url devtools_context cleanup_stale_profile_processes challenge_status verification_checkpoint wait_for_human_verification; do
-            grep -q "\"$helper\"" mcp/index.js
+            grep -q "\"$helper\"" mcp/index.js rust/app/tools.json
           done
           npm run test:release-package
           npm run test:updater-signatures
           package_root="$RUNNER_TEMP/ShardX-MCP"
-          node scripts/stage-mcp-release.mjs "$package_root"
+          node scripts/stage-mcp-release.mjs "$package_root" mcp-bin
           node scripts/stage-mcp-release.mjs --verify-directory "$package_root"
           tar -czf dist/ShardX-MCP.tar.gz -C "$RUNNER_TEMP" ShardX-MCP
           archive_entries="$RUNNER_TEMP/ShardX-MCP-entries.txt"
@@ -467,7 +495,7 @@ jobs:
 
           * **Windows** — the installer and portable executable are not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
           * **Linux** — .AppImage or .deb.
-          * **MCP** — ShardX-MCP.tar.gz contains the matching MCP source and host helpers. Launcher Settings downloads this asset from this exact fork release.
+          * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux, the MCP source it runs for the browser tools, and host helpers. Launcher Settings downloads this asset from this exact fork release.
 
           Verify downloaded assets with SHA256SUMS.txt, latest.json signatures, or the GitHub build-provenance attestation.
           EOF

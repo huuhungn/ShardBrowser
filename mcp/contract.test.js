@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,11 +10,19 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8"));
+// Clients run the Rust front door, which starts index.js for the tools it forwards:
+// next to this file in the release package, else the repository's release build.
+const exe = process.platform === "win32" ? "shardx-mcp.exe" : "shardx-mcp";
+const server =
+  process.env.SHARDX_MCP_BIN ??
+  [path.join(dir, exe), path.join(dir, "..", "rust", "app", "target", "release", exe)].find((p) => existsSync(p));
+if (!server) {
+  throw new Error(`no ${exe}: cargo build --release --manifest-path rust/app/Cargo.toml, or set SHARDX_MCP_BIN`);
+}
 
 test("stdio server exposes the versioned ShardX tool contract", async () => {
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [path.join(dir, "index.js")],
+    command: server,
     cwd: dir,
     stderr: "pipe",
   });
@@ -95,8 +104,7 @@ test("stdio server exposes the versioned ShardX tool contract", async () => {
 test("every v0.1.28 tool keeps its arguments and gains no required ones", async () => {
   const fixture = JSON.parse(await readFile(path.join(dir, "fixtures", "v0.1.28-tools.json"), "utf8"));
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [path.join(dir, "index.js")],
+    command: server,
     cwd: dir,
     stderr: "pipe",
   });
@@ -143,8 +151,7 @@ test("the tag tools send the launcher the request its API documents", async () =
   });
   await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [path.join(dir, "index.js")],
+    command: server,
     cwd: dir,
     env: { ...process.env, SHARDX_API: `http://127.0.0.1:${api.address().port}`, SHARDX_TOKEN: "t" },
     stderr: "pipe",
@@ -179,7 +186,7 @@ test("safe_open_url cleanup uses the launch-instance guard and never falls back 
   assert.match(source, /launch_instance_token:\s*launchInstanceToken/);
   assert.doesNotMatch(source, /\/stop-if-pid\//);
   assert.doesNotMatch(source, /globalThis\.process\.kill/);
-  assert.match(source, /redactLaunchInstanceToken\(started\)/);
+  // start_profile's redaction moved to the Rust front door: rust/app-cases/start_profile-redacts.
 });
 
 test("HTTP mode answers only a Bearer SHARDX_TOKEN on a loopback Host", async (t) => {
@@ -193,7 +200,7 @@ test("HTTP mode answers only a Bearer SHARDX_TOKEN on a loopback Host", async (t
     });
   });
   const token = "test-token-not-a-real-one";
-  const child = spawn(process.execPath, [path.join(dir, "index.js")], {
+  const child = spawn(server, [], {
     cwd: dir,
     env: { ...process.env, MCP_HTTP_PORT: String(port), SHARDX_TOKEN: token, SHARDX_API: "http://127.0.0.1:9" },
     stdio: ["ignore", "ignore", "pipe"],
