@@ -3,7 +3,7 @@
 // server against that recording. rust-anything's app cases are one stdio run each; HTTP needs
 // a session (mcp-session-id) across requests, so this drives whole sessions instead.
 //
-//   node rust/mcp-record/http-harness.mjs record              # node mcp/index.js -> rust/app-cases-http/
+//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js -> rust/app-cases-http/
 //   node rust/mcp-record/http-harness.mjs replay <cmd> [args] # compare <cmd> with the recording
 //
 // Each scenario starts the server once with a fake token against a mock launcher API that
@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const casesDir = path.join(repo, "rust", "app-cases-http");
+const ORIGINAL_COMMIT = "c9bb73ef";
 const TOKEN = "fake-token-for-recording";
 const AUTH = `Bearer ${TOKEN}`;
 const UNKNOWN_SESSION = "00000000-0000-4000-8000-000000000000";
@@ -387,16 +388,27 @@ function firstDifference(a, b, at = "") {
 const [mode, ...command] = process.argv.slice(2);
 if (mode === "record") {
   fs.mkdirSync(casesDir, { recursive: true });
+  // The recording is the original's: index.js as of the last commit with the API tools in JS
+  // (as in record.sh), beside the current one so its relative imports resolve and nothing tracked is overwritten.
+  const original = path.join("mcp", ".index-original.js");
+  fs.writeFileSync(
+    path.join(repo, original),
+    execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/index.js`], { cwd: repo }),
+  );
   let bad = 0;
-  for (const scenario of scenarios) {
-    const result = await runScenario(["node", "mcp/index.js"], scenario);
-    const problems = checkAgainstStdio(result);
-    if (problems.length) {
-      bad += problems.length;
-      console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
+  try {
+    for (const scenario of scenarios) {
+      const result = await runScenario(["node", original], scenario);
+      const problems = checkAgainstStdio(result);
+      if (problems.length) {
+        bad += problems.length;
+        console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
+      }
+      fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
+      console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
     }
-    fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
-    console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
+  } finally {
+    fs.rmSync(path.join(repo, original), { force: true });
   }
   process.exit(bad ? 1 : 0);
 } else if (mode === "replay" && command.length) {

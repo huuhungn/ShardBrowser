@@ -138,9 +138,25 @@ jobs:
       - name: Rust SDK tests
         run: cargo test --manifest-path sdks/rust/Cargo.toml --all-features
 
-      # The MCP front door ties Node's lifetime to its own with a Windows job object.
-      - name: MCP front door tests
-        run: cargo test --manifest-path rust/app/Cargo.toml
+      - name: Set up Node 20
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 20
+          package-manager-cache: false
+
+      # The Windows exe clients run: its job object, HKCU fallback and Node child, then the
+      # contract tests and every recorded HTTP case against it.
+      - name: MCP front door on Windows
+        shell: bash
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          cargo test --manifest-path rust/app/Cargo.toml
+          cargo build --release --locked --manifest-path rust/app/Cargo.toml
+          npm ci --prefix mcp
+          npm test --prefix mcp
+          node rust/mcp-record/http-harness.mjs replay rust/app/target/release/shardx-mcp.exe
 
       - name: Remove the temporary SMB share
         if: always()

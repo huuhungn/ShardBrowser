@@ -1987,6 +1987,14 @@ server.tool(
 //     token on each call, so a client without it would get the API's access
 //     for free.  The Host header must name the loopback port (DNS rebinding).
 
+// The API tools (health_check, list_profiles, start_profile, ...) moved to the shardx-mcp
+// front door, which sets this when it starts us. A client still running index.js lacks them.
+if (!process.env.SHARDX_MCP_FRONT_DOOR) {
+  console.error(
+    "[shardx-mcp] index.js is running without the shardx-mcp front door, so the API tools are missing: point the MCP client at shardx-mcp instead.",
+  );
+}
+
 const httpPort = process.env.MCP_HTTP_PORT ? Number(process.env.MCP_HTTP_PORT) : 0;
 
 if (httpPort) {
