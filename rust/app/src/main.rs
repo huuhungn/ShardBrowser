@@ -93,10 +93,17 @@ async fn main() {
     let entry = node_entry();
     // The kill switch: Node alone, on this process's own stdio, so it ends when the client does.
     if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") {
-        let status = std::process::Command::new("node")
+        let child = Command::new("node")
             .arg(entry.unwrap_or_else(|| "mcp/index.js".into()))
-            .status();
-        std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
+            .spawn();
+        let code = match child {
+            Ok(mut child) => {
+                bind_lifetime(&child);
+                child.wait().await.ok().and_then(|s| s.code())
+            }
+            Err(_) => None,
+        };
+        std::process::exit(code.unwrap_or(1));
     }
 
     let api = Arc::new(tools::Api::from_env());
