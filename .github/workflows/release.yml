@@ -65,6 +65,8 @@ jobs:
           node scripts/npm-audit-gate.mjs --prefix .
           npm ci --prefix mcp
           node scripts/npm-audit-gate.mjs --prefix mcp
+          # mcp/contract.test.js runs the Rust front door that clients start.
+          cargo +stable build --release --locked --manifest-path rust/app/Cargo.toml
           npm test --prefix mcp
           npm ci --prefix sdks/node
           node scripts/npm-audit-gate.mjs --prefix sdks/node
