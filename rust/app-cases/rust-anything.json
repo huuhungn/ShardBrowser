@@ -6,7 +6,8 @@
     "mcp/index.js"
   ],
   "normalizers": {
-    "api": "http://127\\.0\\.0\\.1:\\d+"
+    "api": "http://127\\.0\\.0\\.1:\\d+",
+    "version": "\"serverInfo\":\\{\"name\":\"shardx\",\"version\":\"[^\"]+\""
   },
   "timeout_secs": 30,
   "unordered": {

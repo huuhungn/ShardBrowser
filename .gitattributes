@@ -1,0 +1,2 @@
+# rust-anything hashes each recorded case byte for byte: keep them as recorded.
+rust/app-cases/** -text
