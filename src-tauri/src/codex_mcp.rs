@@ -23,13 +23,19 @@ fn normalize_api_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
+// Clients run the shardx-mcp front door. The status keeps its "index_path" keys for the UI.
 fn expected_mcp_index_path(settings: &settings::Settings) -> Option<String> {
     let resolved = settings
         .mcp_path
         .as_deref()
         .and_then(|path| mcp_setup::resolve_mcp_dir(std::path::Path::new(path)))
         .or_else(mcp_setup::find_existing_mcp)?;
-    Some(resolved.join("index.js").display().to_string())
+    Some(
+        resolved
+            .join(mcp_setup::SERVER_BINARY)
+            .display()
+            .to_string(),
+    )
 }
 
 fn expected_api_url(settings: &settings::Settings) -> String {
@@ -56,20 +62,8 @@ fn codex_mcp_status_from_config(
         .get("command")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let index_path = transport
-        .get("args")
-        .and_then(Value::as_array)
-        .and_then(|args| {
-            args.iter().find_map(|arg| {
-                let value = arg.as_str()?;
-                let normalized = normalize_cli_path(value);
-                if normalized.ends_with("\\index.js") || normalized.ends_with("/index.js") {
-                    Some(value.to_string())
-                } else {
-                    None
-                }
-            })
-        });
+    // The command is the server: an entry that still runs node index.js needs repair.
+    let index_path = command.clone();
     let env = transport.get("env").and_then(Value::as_object);
     let configured_api = env
         .and_then(|env| env.get("SHARDX_API"))
@@ -98,10 +92,10 @@ fn codex_mcp_status_from_config(
         issues.push("transport is not stdio");
     }
     if path_matches == Some(false) {
-        issues.push("index.js path does not match the selected MCP folder");
+        issues.push("shardx-mcp path does not match the selected MCP folder");
     }
     if path_matches.is_none() {
-        issues.push("index.js path could not be verified");
+        issues.push("shardx-mcp path could not be verified");
     }
     if api_matches == Some(false) {
         issues.push("SHARDX_API does not match the current Automation API URL");
@@ -282,12 +276,12 @@ mod tests {
                 "enabled": true,
                 "transport": {
                     "type": "stdio",
-                    "command": "C:\\Program Files\\nodejs\\node.exe",
-                    "args": ["C:\\Users\\Administrator\\Documents\\MCP\\ShardBrowser\\mcp\\index.js"],
+                    "command": "C:\\Users\\Administrator\\Documents\\MCP\\ShardBrowser\\mcp\\shardx-mcp.exe",
+                    "args": [],
                     "env": { "SHARDX_API": "http://127.0.0.1:40325" }
                 }
             }),
-            Some("C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/index.js".into()),
+            Some("C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/shardx-mcp.exe".into()),
             "http://127.0.0.1:40325".into(),
         );
 
@@ -298,6 +292,7 @@ mod tests {
 
     #[test]
     fn token_or_path_mismatch_needs_repair() {
+        // An entry from before the front door: node running index.js.
         let status = codex_mcp_status_from_config(
             &serde_json::json!({
                 "enabled": true,
@@ -311,7 +306,7 @@ mod tests {
                     }
                 }
             }),
-            Some("C:\\new\\mcp\\index.js".into()),
+            Some("C:\\new\\mcp\\shardx-mcp.exe".into()),
             "http://127.0.0.1:40325".into(),
         );
 

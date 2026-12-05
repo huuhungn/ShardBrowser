@@ -663,8 +663,7 @@ Minimal stdio registration:
 {
   "mcpServers": {
     "shardx": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/mcp/index.js"],
+      "command": "/ABSOLUTE/PATH/mcp/shardx-mcp",
       "env": {
         "SHARDX_API": "http://127.0.0.1:40325",
         "SHARDX_TOKEN": "<Bearer token>"

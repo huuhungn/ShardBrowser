@@ -23,13 +23,19 @@ fn normalize_api_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
+// Clients run the shardx-mcp front door. The status keeps its "index_path" keys for the UI.
 fn expected_mcp_index_path(settings: &settings::Settings) -> Option<String> {
     let resolved = settings
         .mcp_path
         .as_deref()
         .and_then(|path| mcp_setup::resolve_mcp_dir(std::path::Path::new(path)))
         .or_else(mcp_setup::find_existing_mcp)?;
-    Some(resolved.join("index.js").display().to_string())
+    Some(
+        resolved
+            .join(mcp_setup::SERVER_BINARY)
+            .display()
+            .to_string(),
+    )
 }
 
 fn expected_api_url(settings: &settings::Settings) -> String {
@@ -45,9 +51,8 @@ fn expected_api_url(settings: &settings::Settings) -> String {
 /// Recognised shape:
 ///
 /// ```yaml
-/// command: C:/Program Files/nodejs/node.exe
-/// args:
-/// - C:/path/to/mcp/index.js
+/// command: C:/path/to/mcp/shardx-mcp.exe
+/// args: []
 /// env:
 ///   SHARDX_API: http://127.0.0.1:40325
 /// enabled: true
@@ -119,20 +124,8 @@ fn hermes_mcp_status_from_entry(
         .get("command")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let index_path = entry
-        .get("args")
-        .and_then(Value::as_array)
-        .and_then(|args| {
-            args.iter().find_map(|arg| {
-                let value = arg.as_str()?;
-                let normalized = normalize_cli_path(value);
-                if normalized.ends_with("\\index.js") || normalized.ends_with("/index.js") {
-                    Some(value.to_string())
-                } else {
-                    None
-                }
-            })
-        });
+    // The command is the server: an entry that still runs node index.js needs repair.
+    let index_path = command.clone();
     let env = entry.get("env").and_then(Value::as_object);
     let configured_api = env
         .and_then(|env| env.get("SHARDX_API"))
@@ -158,10 +151,10 @@ fn hermes_mcp_status_from_entry(
         issues.push("entry is disabled");
     }
     if path_matches == Some(false) {
-        issues.push("index.js path does not match the selected MCP folder");
+        issues.push("shardx-mcp path does not match the selected MCP folder");
     }
     if path_matches.is_none() {
-        issues.push("index.js path could not be verified");
+        issues.push("shardx-mcp path could not be verified");
     }
     if api_matches == Some(false) {
         issues.push("SHARDX_API does not match the current Automation API URL");
@@ -338,16 +331,16 @@ pub async fn status() -> Result<Value, String> {
 mod tests {
     use super::{hermes_mcp_status_from_entry, parse_config_get_output};
 
-    const SAMPLE: &str = "command: C:/Program Files/nodejs/node.exe\nargs:\n- C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/index.js\nenv:\n  SHARDX_API: http://127.0.0.1:40325\nconnect_timeout: 60\ntimeout: 300\nenabled: true\n";
+    const SAMPLE: &str = "command: C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/shardx-mcp.exe\nargs: []\nenv:\n  SHARDX_API: http://127.0.0.1:40325\nconnect_timeout: 60\ntimeout: 300\nenabled: true\n";
 
     #[test]
     fn parses_the_real_config_get_shape() {
         let entry = parse_config_get_output(SAMPLE).expect("entry parses");
         assert_eq!(
             entry["command"].as_str(),
-            Some("C:/Program Files/nodejs/node.exe")
+            Some("C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/shardx-mcp.exe")
         );
-        assert_eq!(entry["args"].as_array().map(Vec::len), Some(1));
+        assert_eq!(entry["args"].as_array().map(Vec::len), Some(0));
         assert_eq!(
             entry["env"]["SHARDX_API"].as_str(),
             Some("http://127.0.0.1:40325")
@@ -366,7 +359,7 @@ mod tests {
         let entry = parse_config_get_output(SAMPLE).expect("entry parses");
         let status = hermes_mcp_status_from_entry(
             &entry,
-            Some("C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/index.js".into()),
+            Some("C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/shardx-mcp.exe".into()),
             "http://127.0.0.1:40325".into(),
         );
 
@@ -378,12 +371,12 @@ mod tests {
     #[test]
     fn token_in_config_needs_repair() {
         let entry = parse_config_get_output(
-            "command: node\nargs:\n- C:/mcp/index.js\nenv:\n  SHARDX_API: http://127.0.0.1:40325\n  SHARDX_TOKEN: abc123\nenabled: true\n",
+            "command: C:/mcp/shardx-mcp.exe\nenv:\n  SHARDX_API: http://127.0.0.1:40325\n  SHARDX_TOKEN: abc123\nenabled: true\n",
         )
         .expect("entry parses");
         let status = hermes_mcp_status_from_entry(
             &entry,
-            Some("C:/mcp/index.js".into()),
+            Some("C:/mcp/shardx-mcp.exe".into()),
             "http://127.0.0.1:40325".into(),
         );
 
@@ -398,16 +391,32 @@ mod tests {
     #[test]
     fn disabled_entry_is_reported_as_disabled() {
         let entry = parse_config_get_output(
-            "command: node\nargs:\n- C:/mcp/index.js\nenv:\n  SHARDX_API: http://127.0.0.1:40325\nenabled: false\n",
+            "command: C:/mcp/shardx-mcp.exe\nenv:\n  SHARDX_API: http://127.0.0.1:40325\nenabled: false\n",
         )
         .expect("entry parses");
         let status = hermes_mcp_status_from_entry(
             &entry,
-            Some("C:/mcp/index.js".into()),
+            Some("C:/mcp/shardx-mcp.exe".into()),
             "http://127.0.0.1:40325".into(),
         );
 
         assert_eq!(status["state"].as_str(), Some("disabled"));
         assert_eq!(status["ready"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn node_index_js_entry_needs_repair() {
+        let entry = parse_config_get_output(
+            "command: C:/Program Files/nodejs/node.exe\nargs:\n- C:/mcp/index.js\nenv:\n  SHARDX_API: http://127.0.0.1:40325\nenabled: true\n",
+        )
+        .expect("entry parses");
+        let status = hermes_mcp_status_from_entry(
+            &entry,
+            Some("C:/mcp/shardx-mcp.exe".into()),
+            "http://127.0.0.1:40325".into(),
+        );
+
+        assert_eq!(status["state"].as_str(), Some("needs_repair"));
+        assert_eq!(status["path_matches"].as_bool(), Some(false));
     }
 }

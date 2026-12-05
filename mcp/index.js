@@ -24,7 +24,6 @@ import { classifyCloudflareChallenge, waitForChallengeClear } from "./challenge.
 import {
   acquireSafeOpenProfile,
   navigateActivePage,
-  redactLaunchInstanceToken,
   runSafeOpenLifecycle,
 } from "./safe-open-lifecycle.js";
 import {
@@ -509,122 +508,6 @@ const server = new McpServer({ name: "shardx", version: MCP_VERSION });
 // ================= API tools =================
 
 server.tool(
-  "health_check",
-  "Check that the ShardX Launcher API is reachable and, when SHARDX_TOKEN is set, authenticated.",
-  {},
-  async () => {
-    const health = await api("/health");
-    if (!TOKEN) {
-      return text({
-        ok: false,
-        api: API,
-        launcher: health,
-        token_present: false,
-        authenticated: false,
-      });
-    }
-    try {
-      const [profiles, running, startup] = await Promise.all([
-        api("/profiles"),
-        api("/running"),
-        api("/startup").catch((error) => ({ available: false, error: String(error?.message || error) })),
-      ]);
-      return text({
-        ok: true,
-        api: API,
-        launcher: health,
-        token_present: true,
-        authenticated: true,
-        profiles_count: profiles.length,
-        running_count: running.length,
-        startup,
-      });
-    } catch (error) {
-      return text({
-        ok: false,
-        api: API,
-        launcher: health,
-        token_present: true,
-        authenticated: false,
-        error: String(error?.message || error),
-      });
-    }
-  },
-);
-
-server.tool(
-  "startup_status",
-  "Read whether ShardX Launcher is configured and registered to start at desktop sign-in. Also reports that the API is embedded and MCP is client-spawned.",
-  {},
-  async () => text(await api("/startup")),
-);
-
-server.tool(
-  "configure_startup",
-  "Enable or disable ShardX Launcher at desktop sign-in for the current user. The embedded API starts with the Launcher; MCP remains client-spawned. Optionally choose whether the window stays in the system tray.",
-  {
-    enabled: z.boolean(),
-    start_minimized: z.boolean().optional(),
-  },
-  async ({ enabled, start_minimized }) =>
-    text(await api("/startup", {
-      method: "PUT",
-      body: {
-        enabled,
-        ...(start_minimized !== undefined ? { start_minimized } : {}),
-      },
-    })),
-);
-
-server.tool(
-  "list_profiles",
-  "List persistent profiles with their running state and CDP endpoint.",
-  {},
-  async () => text(await api("/profiles")),
-);
-
-server.tool(
-  "find_profile_by_name",
-  "Find profiles by id or profile name. Returns safe profile summaries, not full fingerprint config.",
-  {
-    query: z.string(),
-    exact: z.boolean().optional(),
-    limit: z.number().int().positive().max(50).optional(),
-  },
-  async ({ query, exact, limit }) =>
-    text(await findProfiles(query, { exact: !!exact, limit: limit || 10 })),
-);
-
-server.tool(
-  "ensure_profile_started",
-  "Start a profile only if needed and return its CDP endpoint. Accepts a profile id or a unique profile name/query.",
-  {
-    profile_id: z.string().optional(),
-    profile_query: z.string().optional(),
-    exact: z.boolean().optional(),
-    headless: z.boolean().optional(),
-  },
-  async ({ profile_id, profile_query, exact, headless }) => {
-    const profile = await resolveProfile({ profile_id, profile_query, exact });
-    const running = await api("/running");
-    let entry = running.find((r) => r.profile_id === profile.id);
-    if (!entry?.cdp) {
-      const started = await api(`/profiles/${profile.id}/start`, {
-        method: "POST",
-        body: { headless: !!headless },
-      });
-      entry = { profile_id: profile.id, cdp: started.cdp, started: true };
-    }
-    return text({
-      profile: profileSummary(profile),
-      running: true,
-      started: !!entry.started,
-      cdp: entry.cdp,
-    });
-  },
-);
-
-server.tool(
   "safe_open_url",
   "Resolve/start a profile, open an http(s) URL in the MCP-active tab, and automatically pause a visible run for manual Cloudflare verification before resuming. By default it restores a profile started by this call; set keep_running=true when follow-up tab/screenshot/ARIA/network tools in the same MCP process must use that tab, then call stop_profile. Never clicks, solves, or bypasses challenge controls.",
   {
@@ -896,118 +779,6 @@ server.tool(
 );
 
 server.tool(
-  "get_profile",
-  "Get a profile's full stored config by id.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/profiles/${id}`)),
-);
-
-server.tool(
-  "new_fingerprint",
-  "Generate a fresh uniquified fingerprint (random platform_version, host-aware CPU/RAM, clamped screen). Not persisted.",
-  { platform: z.enum(["Windows", "macOS", "Linux"]).optional() },
-  async ({ platform }) =>
-    text(await api(platform ? `/fingerprint/new/${platform}` : "/fingerprint/new")),
-);
-
-server.tool(
-  "create_profile",
-  "Create a persistent profile. If `fingerprint` is omitted, a new one is generated for `platform` (or the host OS). `proxy` is a string added to the store; `folder` files it.",
-  {
-    name: z.string().optional(),
-    notes: z.string().optional(),
-    folder: z.string().optional(),
-    proxy: z.string().optional(),
-    proxy_id: z.string().optional(),
-    platform: z.enum(["Windows", "macOS", "Linux"]).optional(),
-    // Icon and omnibox-pill accent. Omit to derive it from the name.
-    color: z.string().optional(),
-    // Extension-library ids; see list_extensions.
-    extensions: z.array(z.string()).optional(),
-    fingerprint: z.any().optional(),
-    launch: z.record(z.string(), z.any()).optional(),
-  },
-  async ({ name, notes, folder, proxy, proxy_id, platform, color, extensions, fingerprint, launch }) => {
-    if (!fingerprint) {
-      const fp = await api(platform ? `/fingerprint/new/${platform}` : "/fingerprint/new");
-      fingerprint = fp.fingerprint;
-    }
-    if (launch) fingerprint.launch = launch;
-    const path = folder ? `/folders/${encodeURIComponent(folder)}/profiles` : "/profiles";
-    const body = { name, notes, proxy, proxy_id, color, extensions, fingerprint };
-    if (folder) delete body.folder; // folder comes from the path
-    return text(await api(path, { method: "POST", body }));
-  },
-);
-
-server.tool(
-  "create_temporary_profile",
-  "Create a TEMPORARY profile (hidden from the list, auto-deleted on close). Random/specified fingerprint, optional inline proxy string and noise.",
-  {
-    fingerprint_id: z.string().optional(),
-    platform: z.enum(["Windows", "macOS", "Linux"]).optional(),
-    proxy: z.string().optional(),
-    launch: z.record(z.string(), z.any()).optional(),
-    name: z.string().optional(),
-    folder: z.string().optional(),
-    // `{canvas: true}` or a full block; omitted vectors stay off.
-    noise: z
-      // partialRecord: zod 4 makes an enum-keyed record require every key.
-      .partialRecord(
-        z.enum(["canvas", "webgl", "audio", "client_rects", "sensors", "fonts"]),
-        z.union([
-          z.boolean(),
-          z.object({
-            enabled: z.boolean().optional(),
-            seed: z.number().int().optional(),
-            intensity: z.number().optional(),
-            max_offset: z.number().optional(),
-          }),
-        ]),
-      )
-      .optional(),
-  },
-  async (args) => text(await api("/profiles/temporary", { method: "POST", body: args })),
-);
-
-server.tool(
-  "edit_profile",
-  "Edit a profile. Only provided fields change; `fingerprint` replaces it verbatim; folder:'' unfiles; proxy_id:'' unbinds; color:'' goes back to the name-derived one; `extensions` replaces the whole list.",
-  {
-    id: z.string(),
-    name: z.string().optional(),
-    notes: z.string().optional(),
-    folder: z.string().optional(),
-    proxy_id: z.string().optional(),
-    proxy: z.string().optional(),
-    color: z.string().optional(),
-    extensions: z.array(z.string()).optional(),
-    fingerprint: z.any().optional(),
-  },
-  async ({ id, ...body }) => text(await api(`/profiles/${id}`, { method: "PATCH", body })),
-);
-
-server.tool(
-  "delete_profile",
-  "Move a profile to the trash, restorable for 7 days (see list_trash / restore_profile).",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/profiles/${id}`, { method: "DELETE" })),
-);
-
-server.tool(
-  "start_profile",
-  "Launch a profile with CDP. Returns { pid, cdp:{ web_socket_debugger_url, http_url } }. Set headless to run without a window.",
-  { id: z.string(), headless: z.boolean().optional() },
-  async ({ id, headless }) => {
-    const started = await api(`/profiles/${id}/start`, {
-      method: "POST",
-      body: { headless: !!headless },
-    });
-    return text(redactLaunchInstanceToken(started));
-  },
-);
-
-server.tool(
   "stop_profile",
   "Stop a profile's browser (graceful).",
   { id: z.string() },
@@ -1017,13 +788,6 @@ server.tool(
     motion.delete(id);
     return text(await api(`/profiles/${id}/stop`, { method: "POST" }));
   },
-);
-
-server.tool(
-  "list_running",
-  "List running profiles with pid and CDP endpoint.",
-  {},
-  async () => text(await api("/running")),
 );
 
 server.tool(
@@ -1052,171 +816,6 @@ server.tool(
       note: "PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs.",
     });
   },
-);
-
-server.tool("list_fingerprints", "List the fingerprint library entries.", {}, async () =>
-  text(await api("/fingerprints")),
-);
-
-server.tool(
-  "list_tags",
-  "List tags (name, color, count of profiles), sorted by name. list_profiles shows each profile's tag names too.",
-  {},
-  async () => text(await api("/tags")),
-);
-
-server.tool(
-  "save_tag",
-  "Add a tag or recolor the one of that name (case aside). color is a palette id such as teal, required: a tag no profile carries is kept by its color alone.",
-  { name: z.string(), color: z.string() },
-  async (args) => text(await api("/tags", { method: "POST", body: args })),
-);
-
-server.tool(
-  "delete_tag",
-  "Delete a tag: it comes off every profile that carries it; the profiles stay.",
-  { name: z.string() },
-  async ({ name }) => text(await api(`/tags/${encodeURIComponent(name)}`, { method: "DELETE" })),
-);
-
-server.tool(
-  "set_profile_tags",
-  "Give a profile exactly these tags: names from list_tags. [] clears. An unknown tag changes nothing; make it with save_tag first.",
-  { id: z.string(), tags: z.array(z.string()) },
-  async ({ id, tags }) =>
-    text(await api(`/profiles/${encodeURIComponent(id)}/tags`, { method: "PUT", body: { tags } })),
-);
-
-server.tool("list_folders", "List folder tags.", {}, async () => text(await api("/folders")));
-
-server.tool(
-  "rename_folder",
-  "Rename a folder (retags its profiles).",
-  { folder: z.string(), name: z.string() },
-  async ({ folder, name }) =>
-    text(await api(`/folders/${encodeURIComponent(folder)}`, { method: "PATCH", body: { name } })),
-);
-
-server.tool(
-  "delete_folder",
-  "Delete a folder. delete_profiles=true removes its profiles; false unfiles them.",
-  { folder: z.string(), delete_profiles: z.boolean().optional() },
-  async ({ folder, delete_profiles }) =>
-    text(
-      await api(
-        `/folders/${encodeURIComponent(folder)}?delete_profiles=${delete_profiles ? "true" : "false"}`,
-        { method: "DELETE" },
-      ),
-    ),
-);
-
-server.tool("list_proxies", "List stored proxies (no credentials).", {}, async () =>
-  text(await api("/proxies")),
-);
-
-server.tool(
-  "add_proxy",
-  "Add a proxy to the store. Pass `proxy` as a string (scheme://user:pass@host:port) or explicit fields.",
-  {
-    proxy: z.string().optional(),
-    kind: z.enum(["socks5", "http", "https"]).optional(),
-    host: z.string().optional(),
-    port: z.number().optional(),
-    username: z.string().optional(),
-    password: z.string().optional(),
-    name: z.string().optional(),
-    country: z.string().optional(),
-    notes: z.string().optional(),
-  },
-  async (args) => text(await api("/proxies", { method: "POST", body: args })),
-);
-
-server.tool(
-  "delete_proxy",
-  "Delete a stored proxy by id.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/proxies/${id}`, { method: "DELETE" })),
-);
-
-// ---- extensions ----
-
-server.tool(
-  "list_extensions",
-  "Extensions in the library, with ids to pass to create_profile / edit_profile.",
-  {},
-  async () => text(await api("/extensions")),
-);
-
-server.tool(
-  "add_extension",
-  "Add an extension. `url` takes a Web Store page, a bare extension id, or a direct .crx/.zip link — the launcher downloads it. `path` takes a local file or unpacked folder.",
-  { url: z.string().optional(), path: z.string().optional() },
-  async (args) => text(await api("/extensions", { method: "POST", body: args })),
-);
-
-server.tool(
-  "delete_extension",
-  "Remove an extension from the library. Profiles that named it stop loading it on their next start.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/extensions/${id}`, { method: "DELETE" })),
-);
-
-// ---- bookmarks ----
-
-server.tool(
-  "list_bookmarks",
-  "Folder-scoped bookmarks pushed into profiles.",
-  {},
-  async () => text(await api("/bookmarks")),
-);
-
-server.tool(
-  "save_bookmark",
-  "Add or update a bookmark. Bound to a folder it reaches every profile in it; folder '' means every profile. Applied on each profile's next launch.",
-  {
-    id: z.string().optional(),
-    url: z.string(),
-    title: z.string().optional(),
-    folder: z.string().optional(),
-  },
-  async (args) => text(await api("/bookmarks", { method: "POST", body: args })),
-);
-
-server.tool(
-  "delete_bookmark",
-  "Delete a bookmark; it leaves its profiles on their next launch.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/bookmarks/${id}`, { method: "DELETE" })),
-);
-
-// ---- trash ----
-
-server.tool(
-  "list_trash",
-  "Deleted profiles still restorable, with the day each one expires.",
-  {},
-  async () => text(await api("/trash")),
-);
-
-server.tool(
-  "restore_profile",
-  "Bring a deleted profile back under its own id, with its cookies and logins.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/trash/${id}/restore`, { method: "POST" })),
-);
-
-server.tool(
-  "purge_profile",
-  "Delete a trashed profile for good. There is nothing after this.",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/trash/${id}`, { method: "DELETE" })),
-);
-
-server.tool(
-  "export_cookies",
-  "Export a profile's cookies (decrypted).",
-  { id: z.string() },
-  async ({ id }) => text(await api(`/profiles/${id}/cookies`)),
 );
 
 server.tool(
@@ -2217,20 +1816,6 @@ server.tool(
 // follow-up tool in the same session.
 
 server.tool(
-  "list_automation_projects",
-  "List saved automation projects (id, name, block count). Read-only: never starts a profile.",
-  {},
-  async () => text(await api("/automation/projects")),
-);
-
-server.tool(
-  "get_automation_project",
-  "Fetch one automation project including its blocks. Read-only: never starts a profile.",
-  { project_id: z.string() },
-  async ({ project_id }) => text(await api(`/automation/projects/${encodeURIComponent(project_id)}`)),
-);
-
-server.tool(
   "run_automation_project",
   "Run a saved automation project against a profile. Starts the profile only if it is not already running, and stops it again afterwards unless keep_running is set. Returns per-block results.",
   {
@@ -2401,6 +1986,14 @@ server.tool(
 //     carry `Authorization: Bearer <SHARDX_TOKEN>`: this server spends that
 //     token on each call, so a client without it would get the API's access
 //     for free.  The Host header must name the loopback port (DNS rebinding).
+
+// The API tools (health_check, list_profiles, start_profile, ...) moved to the shardx-mcp
+// front door, which sets this when it starts us. A client still running index.js lacks them.
+if (!process.env.SHARDX_MCP_FRONT_DOOR) {
+  console.error(
+    "[shardx-mcp] index.js is running without the shardx-mcp front door, so the API tools are missing: point the MCP client at shardx-mcp instead.",
+  );
+}
 
 const httpPort = process.env.MCP_HTTP_PORT ? Number(process.env.MCP_HTTP_PORT) : 0;
 

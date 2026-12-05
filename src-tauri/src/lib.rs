@@ -194,6 +194,10 @@ fn mcp_status_value(path: Option<String>, version: Option<String>, flags: McpSta
         (
             "update_available",
             match version.as_deref() {
+                Some(v) if v == env!("CARGO_PKG_VERSION") => format!(
+                    "MCP files have no {}; download/repair them for Launcher v{v}.",
+                    mcp_setup::SERVER_BINARY
+                ),
                 Some(v) => format!(
                     "MCP files are v{v}; download/repair them for Launcher v{}.",
                     env!("CARGO_PKG_VERSION")
@@ -268,6 +272,29 @@ mod mcp_status_tests {
             status["required_version"].as_str(),
             Some(env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    #[test]
+    fn current_folder_without_front_door_needs_repair() {
+        let status = mcp_status_value(
+            Some("C:\\GitHub\\ShardBrowser\\mcp".into()),
+            Some(env!("CARGO_PKG_VERSION").into()),
+            McpStatusFlags {
+                files_downloaded: true,
+                lockfile_present: true,
+                version_current: false,
+                dependencies_installed: true,
+                api_reachable: true,
+                missing_saved_path: false,
+                discovered: false,
+            },
+        );
+
+        assert_eq!(status["state"].as_str(), Some("update_available"));
+        assert!(status["message"]
+            .as_str()
+            .unwrap()
+            .contains(crate::mcp_setup::SERVER_BINARY));
     }
 
     #[test]
@@ -351,7 +378,7 @@ async fn mcp_status() -> Result<Value, String> {
     let api_reachable = automation_api_reachable().await;
     if let Some(path) = resolved {
         let version = mcp_setup::package_version(&path);
-        let version_current = version.as_deref() == Some(env!("CARGO_PKG_VERSION"));
+        let version_current = mcp_setup::is_current(&path);
         let lockfile_present = path.join("package-lock.json").is_file();
         let dependencies_installed = mcp_setup::dependencies_installed(&path);
         let path = path.display().to_string();

@@ -128,6 +128,12 @@ to `origin`; upstream changes are proposed only through a scoped pull request.
 - Hermes config launches `C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/index.js`
   with `SHARDX_API=http://127.0.0.1:40325`. Restart Hermes Desktop after a
   runtime replacement so it starts a fresh stdio process and reloads tools.
+- Since the `shardx-mcp` cut-over, `mcp/index.js` no longer holds the API
+  tools. Before a git-checkout runtime syncs past it, build the front door
+  (`cargo build --release --manifest-path rust/app/Cargo.toml`) and re-add
+  Hermes with `--command` pointing at `rust/app/target/release/shardx-mcp.exe`;
+  it finds the checkout's `mcp/index.js` itself. Run alone, `index.js` warns on
+  stderr that the API tools are missing.
 - MCP runtime sync backup:
   `C:\Users\Administrator\AppData\Local\Temp\shardx-backups\mcp-runtime-pre-sync-2.2.5-20260919-102734.tar.gz`.
 - MCP tool count is **114**: 110 after the 2.2.5 merge, plus the automation
@@ -247,8 +253,9 @@ npm ci
 not contain a lockfile. Launcher Settings detects that distinction and copies
 one appropriate command.
 
-Hermes Desktop launches the selected `index.js` with Node. Settings can inspect the
-`shardbrowser` registration, expected `index.js`, and `SHARDX_API`; it reports
+Hermes Desktop launches the selected folder's `shardx-mcp.exe`, which starts
+`index.js` with Node for the browser tools. Settings can inspect the `shardbrowser`
+registration, expected `shardx-mcp.exe`, and `SHARDX_API`; it reports
 only whether a token is configured, never the token itself.
 
 ## Helper contract

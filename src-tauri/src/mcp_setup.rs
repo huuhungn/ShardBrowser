@@ -3,9 +3,9 @@
 // + registers it with their MCP client themselves (see
 // rust/shardx-launcher/mcp/README.md).
 //
-// The bundle ships pre-packed at ~12 KB (just index.js + package.json
-// + README.md), so the download is instant and contains no
-// node_modules / .gitignore noise.
+// The bundle ships pre-packed: the shardx-mcp front door for Windows and
+// Linux, the index.js it runs for the browser tools, package.json and
+// README.md, with no node_modules / .gitignore noise.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,13 @@ const MCP_ARCHIVE_URL: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "/ShardX-MCP.tar.gz"
 );
+
+/// The MCP server clients run. It starts index.js beside it for the tools it forwards.
+pub const SERVER_BINARY: &str = if cfg!(windows) {
+    "shardx-mcp.exe"
+} else {
+    "shardx-mcp"
+};
 
 /// Top-level directory inside the tarball that wraps the actual files.
 const MCP_TOP_DIR: &str = "ShardX-MCP";
@@ -62,17 +69,36 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
             .strip_prefix(MCP_TOP_DIR)
             .unwrap_or(&path)
             .to_path_buf();
-        if rel.as_os_str().is_empty() {
+        // The archive now carries an executable: nothing may land outside dest/ or as a link.
+        let kind = entry.header().entry_type();
+        if rel.as_os_str().is_empty()
+            || !(kind.is_dir() || kind.is_file())
+            || !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
             continue;
         }
         let out = dest.join(&rel);
-        if entry.header().entry_type().is_dir() {
+        if kind.is_dir() {
             std::fs::create_dir_all(&out)?;
         } else {
             if let Some(parent) = out.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            entry.unpack(&out)?;
+            // Windows will not replace a running shardx-mcp.exe but lets it be renamed.
+            let aside = out.with_extension("old");
+            let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
+                let _ = std::fs::remove_file(&aside);
+                std::fs::rename(&out, &aside).is_ok()
+            };
+            if let Err(err) = entry.unpack(&out) {
+                // Put the old binary back so clients still start.
+                if moved {
+                    let _ = std::fs::rename(&aside, &out);
+                }
+                return Err(err.into());
+            }
             extracted += 1;
         }
     }
@@ -95,6 +121,13 @@ pub fn package_version(dir: &Path) -> Option<String> {
     let body = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let package = serde_json::from_str::<serde_json::Value>(&body).ok()?;
     package.get("version")?.as_str().map(str::to_owned)
+}
+
+/// The folder matches this Launcher only with its front door: a git checkout or an
+/// older download has index.js and package.json but no shardx-mcp, and needs repair.
+pub fn is_current(dir: &Path) -> bool {
+    package_version(dir).as_deref() == Some(env!("CARGO_PKG_VERSION"))
+        && dir.join(SERVER_BINARY).is_file()
 }
 
 /// True when every runtime dependency declared by the downloaded MCP package
@@ -165,7 +198,10 @@ pub fn find_existing_mcp() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dependencies_installed, download_destination, is_mcp_dir, package_version};
+    use super::{
+        dependencies_installed, download_destination, is_current, is_mcp_dir, package_version,
+        SERVER_BINARY,
+    };
     use std::path::Path;
 
     #[test]
@@ -285,6 +321,30 @@ mod tests {
         .unwrap();
 
         assert_eq!(package_version(&dir).as_deref(), Some("0.1.11"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn current_version_without_front_door_is_not_current() {
+        let dir =
+            std::env::temp_dir().join(format!("shardx-mcp-current-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.js"), "").unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            format!(
+                r#"{{ "name": "shardx-mcp", "version": "{}" }}"#,
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .unwrap();
+
+        assert!(is_mcp_dir(&dir));
+        assert!(!is_current(&dir));
+        std::fs::write(dir.join(SERVER_BINARY), "").unwrap();
+        assert!(is_current(&dir));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,19 +17,25 @@ export const MCP_RELEASE_FILES = [
   "README.md",
 ];
 
+// The Rust front door clients run, one per release platform. It starts index.js
+// next to it for the tools it does not answer itself.
+export const MCP_RELEASE_BINARIES = ["shardx-mcp", "shardx-mcp.exe"];
+
+const MCP_RELEASE_ENTRIES = [...MCP_RELEASE_FILES, ...MCP_RELEASE_BINARIES];
+
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDir, "..");
 const sourceRoot = path.join(repositoryRoot, "mcp");
 
 function manifestTreeEntries() {
   const directories = new Set();
-  for (const file of MCP_RELEASE_FILES) {
+  for (const file of MCP_RELEASE_ENTRIES) {
     const parts = file.split("/");
     for (let index = 1; index < parts.length; index += 1) {
       directories.add(`${parts.slice(0, index).join("/")}/`);
     }
   }
-  return [...directories, ...MCP_RELEASE_FILES];
+  return [...directories, ...MCP_RELEASE_ENTRIES];
 }
 
 function assertArchiveRoot(archiveRoot) {
@@ -98,15 +104,25 @@ async function directoryEntries(root, relative = "") {
 export async function verifyReleaseDirectory(targetRoot) {
   const actualEntries = await directoryEntries(targetRoot);
   assertExactEntries(actualEntries, manifestTreeEntries(), "MCP");
-  for (const file of MCP_RELEASE_FILES) {
+  for (const file of MCP_RELEASE_ENTRIES) {
     const metadata = await lstat(path.join(targetRoot, file));
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`MCP release entry must be a regular file: ${file}`);
     }
   }
+  // Windows has no execute bit to check; tar keeps the one Linux needs.
+  if (process.platform !== "win32") {
+    const { mode } = await stat(path.join(targetRoot, "shardx-mcp"));
+    if (!(mode & 0o111)) {
+      throw new Error("MCP release binary must be executable: shardx-mcp");
+    }
+  }
 }
 
-export async function stageRelease(targetRoot) {
+export async function stageRelease(targetRoot, binariesRoot) {
+  if (typeof binariesRoot !== "string") {
+    throw new Error("MCP release needs the directory holding the shardx-mcp binaries");
+  }
   await mkdir(targetRoot, { recursive: true });
   const existing = await readdir(targetRoot);
   if (existing.length) {
@@ -117,6 +133,11 @@ export async function stageRelease(targetRoot) {
     await stat(source);
     await mkdir(path.dirname(path.join(targetRoot, file)), { recursive: true });
     await copyFile(source, path.join(targetRoot, file));
+  }
+  for (const binary of MCP_RELEASE_BINARIES) {
+    // Artifact downloads drop the execute bit: set it here.
+    await copyFile(path.join(binariesRoot, binary), path.join(targetRoot, binary));
+    await chmod(path.join(targetRoot, binary), 0o755);
   }
   await verifyReleaseDirectory(targetRoot);
 }
@@ -141,16 +162,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const [command, value] = args;
   const usage =
-    "usage: node scripts/stage-mcp-release.mjs <target-directory>|--list|--verify-directory <directory>|--verify-archive-entries [archive-root]";
+    "usage: node scripts/stage-mcp-release.mjs <target-directory> <binaries-directory>|--list|--verify-directory <directory>|--verify-archive-entries [archive-root]";
   if (command === "--list" && args.length === 1) {
-    process.stdout.write(`${MCP_RELEASE_FILES.join("\n")}\n`);
+    process.stdout.write(`${MCP_RELEASE_ENTRIES.join("\n")}\n`);
   } else if (command === "--verify-directory" && value && args.length === 2) {
     await verifyReleaseDirectory(path.resolve(value));
   } else if (command === "--verify-archive-entries" && args.length <= 2) {
     const archiveRoot = value || "ShardX-MCP";
     verifyArchiveEntries(parseEntryList(await readStandardInput()), archiveRoot);
-  } else if (command && !command.startsWith("--") && args.length === 1) {
-    await stageRelease(path.resolve(command));
+  } else if (command && !command.startsWith("--") && value && args.length === 2) {
+    await stageRelease(path.resolve(command), path.resolve(value));
   } else {
     throw new Error(usage);
   }

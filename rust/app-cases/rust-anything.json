@@ -9,6 +9,11 @@
     "api": "http://127\\.0\\.0\\.1:\\d+"
   },
   "timeout_secs": 30,
+  "unordered": {
+    "health-check-token": [
+      "effects"
+    ]
+  },
   "effects": {
     "http": true,
     "env": {
@@ -202,6 +207,8 @@
     "envelope-extra-field",
     "envelope-task-string",
     "envelope-task-object",
+    "params-extra-key",
+    "arguments-string",
     "envelope-meta-progress-array",
     "health-check-token",
     "health-check-no-token",

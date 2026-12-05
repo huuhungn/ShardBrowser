@@ -3,8 +3,7 @@
 //!
 //! The tools that only call the launcher API (`tools::RUST_TOOLS`) run here; every other
 //! message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
-//! through unchanged. Without Node the Rust tools still work. `RUST_ANYTHING_UNIT_MCP_API=original`
-//! runs the Node server alone, as before this front door.
+//! through unchanged. Without Node the Rust tools still work.
 
 mod http;
 mod js;
@@ -44,13 +43,16 @@ fn node_entry() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("SHARDX_MCP_NODE_ENTRY") {
         return Some(PathBuf::from(path)).filter(|p| p.is_file());
     }
-    // Next to the binary in a package; `<repo>/mcp/index.js` above `rust/app/target/<profile>`.
+    // Next to the binary in a package; `<repo>/mcp/index.js` above `rust/app/target/[<triple>/]<profile>`.
+    // Six levels reach the repository and never a drive root, where any local user may plant `mcp/`.
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
     std::iter::once(exe_dir.join("index.js"))
         .chain(
             exe_dir
                 .ancestors()
+                .take_while(|dir| dir.parent().is_some())
+                .take(6)
                 .map(|dir| dir.join("mcp").join("index.js")),
         )
         .find(|p| p.is_file())
@@ -91,21 +93,6 @@ fn js_number(text: &str) -> Option<f64> {
 #[tokio::main]
 async fn main() {
     let entry = node_entry();
-    // The kill switch: Node alone, on this process's own stdio, so it ends when the client does.
-    if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") {
-        let child = Command::new("node")
-            .arg(entry.unwrap_or_else(|| "mcp/index.js".into()))
-            .spawn();
-        let code = match child {
-            Ok(mut child) => {
-                bind_lifetime(&child);
-                child.wait().await.ok().and_then(|s| s.code())
-            }
-            Err(_) => None,
-        };
-        std::process::exit(code.unwrap_or(1));
-    }
-
     let api = Arc::new(tools::Api::from_env());
     let (out, mut lines_out) = mpsc::unbounded_channel::<String>();
     if let Some(port) = http_port() {
@@ -191,6 +178,8 @@ impl Router {
             command
                 .arg(entry)
                 .env_remove("MCP_HTTP_PORT")
+                // index.js warns when it runs without this: its API tools live here.
+                .env("SHARDX_MCP_FRONT_DOOR", "1")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 // Copied below: a child without a console cannot write to ours.
@@ -293,10 +282,10 @@ impl Router {
         };
         match (method, id) {
             (Some("tools/call"), Some(id))
-                // Other params keys (`task`) carry SDK validation and semantics: Node keeps them.
+                // `task` carries SDK validation and semantics: Node keeps it. zod drops other keys.
                 if params
                     .and_then(Value::as_object)
-                    .is_some_and(|p| p.keys().all(|k| ["name", "arguments", "_meta"].contains(&k.as_str())))
+                    .is_some_and(|p| !p.contains_key("task"))
                     && tools::RUST_TOOLS.contains(&name)
                     && args.is_some() =>
             {

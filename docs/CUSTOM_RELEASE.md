@@ -15,7 +15,9 @@ not exactly match `v<package version>`.
 
 The MCP archive is also gated by exact entry equality against
 `scripts/stage-mcp-release.mjs`: missing, duplicate, nested-extra, and other
-unexpected entries fail before checksums, provenance, or publication.
+unexpected entries fail before checksums, provenance, or publication. It holds
+the `shardx-mcp` front door each build job compiles for its platform (Linux and
+Windows) next to the MCP source; those binaries ship only inside the archive.
 
 ## Updater signing inputs
 

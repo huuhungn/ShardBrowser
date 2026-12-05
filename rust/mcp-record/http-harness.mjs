@@ -3,7 +3,7 @@
 // server against that recording. rust-anything's app cases are one stdio run each; HTTP needs
 // a session (mcp-session-id) across requests, so this drives whole sessions instead.
 //
-//   node rust/mcp-record/http-harness.mjs record              # node mcp/index.js -> rust/app-cases-http/
+//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js -> rust/app-cases-http/
 //   node rust/mcp-record/http-harness.mjs replay <cmd> [args] # compare <cmd> with the recording
 //
 // Each scenario starts the server once with a fake token against a mock launcher API that
@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const casesDir = path.join(repo, "rust", "app-cases-http");
+const ORIGINAL_COMMIT = "c9bb73ef";
 const TOKEN = "fake-token-for-recording";
 const AUTH = `Bearer ${TOKEN}`;
 const UNKNOWN_SESSION = "00000000-0000-4000-8000-000000000000";
@@ -161,7 +162,8 @@ const scenarios = [
       { name: "batch-ping-and-rust-tool", body: `[${ping(103)},{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"list_folders","arguments":{}}}]` },
       // Duplicate ids: the SDK answers the first and drops the second ("No connection established").
       { name: "batch-duplicate-ping-ids", body: `[${ping(105)},${ping(105)}]` },
-      { name: "batch-duplicate-rust-tool-ids", body: `[${RUST_TOOL(106)},${RUST_TOOL(106)}]` },
+      // The dropped duplicate still calls the API, possibly after the reply: wait for it.
+      { name: "batch-duplicate-rust-tool-ids", body: `[${RUST_TOOL(106)},${RUST_TOOL(106)}]`, settle: 300 },
       // Not recorded: two different methods under one id, where whichever reply comes first
       // wins (Node: the ping; Rust: either). A race only a client breaking JSON-RPC can start.
       { name: "ping-after-duplicates", body: ping(108) },
@@ -180,7 +182,9 @@ const scenarios = [
       { name: "get-stream", method: "GET", headers: { accept: "text/event-stream" }, keepOpen: "standalone" },
       { name: "get-second-stream", method: "GET", headers: { accept: "text/event-stream" } },
       { name: "ping-while-stream-open", body: ping(1) },
-      { name: "duplicate-ids-while-stream-open", body: `[${ping(3)},${ping(3)},${RUST_TOOL(4)},${RUST_TOOL(4)}]` },
+      // One backend only: with Node's pings and the front door's tools in one batch, which
+      // duplicate reply lands before the stream closes is a race.
+      { name: "duplicate-ids-while-stream-open", body: `[${RUST_TOOL(4)},${RUST_TOOL(4)}]`, settle: 300 },
       { name: "close-stream", close: "standalone" },
       { name: "get-unknown-session", method: "GET", headers: { accept: "text/event-stream", "mcp-session-id": UNKNOWN_SESSION } },
       { name: "delete-without-session", method: "DELETE", headers: { "mcp-session-id": null } },
@@ -195,6 +199,15 @@ const scenarios = [
 ];
 
 // ---------- driving a server ----------
+
+// The replies of one batch share an SSE stream in the order they finish: Node answers a ping
+// before a tool that waits on the API, the front door either first. Clients match them by id.
+function sortEvents(body) {
+  const events = body.split(/(?<=\n\n)/);
+  return events.length > 1 && events.every((e) => e.startsWith("event: message\n"))
+    ? [...events].sort().join("")
+    : body;
+}
 
 function freePort() {
   return new Promise((resolve) => {
@@ -302,6 +315,7 @@ async function runScenario(command, scenario) {
         const res = await send(port, { ...step, headers }, step.keepOpen);
         if (step.keepOpen) open[step.keepOpen] = res.req;
         if (step.captureSession) session = res.headers["mcp-session-id"] ?? null;
+        if (step.settle) await new Promise((r) => setTimeout(r, step.settle));
         // Concurrent API calls (health_check's Promise.all) arrive in any order.
         const calls = api.seen.slice(from).map((c) => normalize(JSON.stringify(c))).sort();
         result.steps.push({
@@ -319,7 +333,7 @@ async function runScenario(command, scenario) {
           response: {
             status: res.status,
             headers: Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, normalize(v)])),
-            body: normalize(res.body),
+            body: sortEvents(normalize(res.body)),
           },
           api: calls.map((c) => JSON.parse(c)),
         });
@@ -374,16 +388,27 @@ function firstDifference(a, b, at = "") {
 const [mode, ...command] = process.argv.slice(2);
 if (mode === "record") {
   fs.mkdirSync(casesDir, { recursive: true });
+  // The recording is the original's: index.js as of the last commit with the API tools in JS
+  // (as in record.sh), beside the current one so its relative imports resolve and nothing tracked is overwritten.
+  const original = path.join("mcp", ".index-original.js");
+  fs.writeFileSync(
+    path.join(repo, original),
+    execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/index.js`], { cwd: repo }),
+  );
   let bad = 0;
-  for (const scenario of scenarios) {
-    const result = await runScenario(["node", "mcp/index.js"], scenario);
-    const problems = checkAgainstStdio(result);
-    if (problems.length) {
-      bad += problems.length;
-      console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
+  try {
+    for (const scenario of scenarios) {
+      const result = await runScenario(["node", original], scenario);
+      const problems = checkAgainstStdio(result);
+      if (problems.length) {
+        bad += problems.length;
+        console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
+      }
+      fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
+      console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
     }
-    fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
-    console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
+  } finally {
+    fs.rmSync(path.join(repo, original), { force: true });
   }
   process.exit(bad ? 1 : 0);
 } else if (mode === "replay" && command.length) {
