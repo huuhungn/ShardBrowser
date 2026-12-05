@@ -16,7 +16,6 @@ const SCREENS = [
   ["bookmarks", "Dấu trang"],
   ["trash", "Thùng rác"],
   ["automation", "Tự động hoá"],
-  ["patchlog", "Nhật ký vá"],
   ["proxyshard", "ProxyShard"],
   ["settings", "Cài đặt"],
 ];

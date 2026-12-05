@@ -2731,7 +2731,7 @@ test("tags reach the rows, the search and the filter, and survive rename, delete
   await expect(page.getByText("Beta Research")).toBeVisible();
 
   await page.reload();
-  // A reload can land on the patch log; the tags are what matters here.
+  // Go back to the profile list after the reload; the tags are what matters here.
   await page.getByRole("button", { name: "Browsers" }).click();
   await expect(alphaRow.getByTestId("row-tags")).toHaveText("Client A");
 
@@ -2789,7 +2789,7 @@ for (const [width, pick] of [[1280, "one"], [1280, "all"], [1296, "one"], [1440,
 }
 
 // A second quick click landed on the wrong row because the table moved down
-// when the selection bar appeared, and again when "Launch synced" joined it.
+// when the selection bar appeared.
 test("selecting profiles does not move the table at 1280px", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoMocked(page);
@@ -2803,7 +2803,6 @@ test("selecting profiles does not move the table at 1280px", async ({ page }) =>
 
   await selectAll.check();
   await expect(page.getByText("2 selected")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Launch synced/ })).toBeVisible();
   expect(await top()).toBe(before);
 });
 

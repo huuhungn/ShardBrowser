@@ -6,7 +6,6 @@ import { DownloadIcon } from "../../shared/icons";
 import { Topbar } from "../../shared/ui/Topbar";
 import { CopyField } from "../../shared/ui/CopyField";
 import { toast } from "../../shared/model/toast";
-import { useNav } from "../../shared/model/navigation";
 import { safeUiError, withUtm } from "../../shared/lib/utils";
 import type { Settings, ApiInfo, StartupStatus, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../entities/settings";
 import { helperKinds } from "../../entities/settings";
@@ -69,7 +68,6 @@ export function SettingsPage() {
     hermesMcpStatus().then((v) => { setHermes(v); setHermesError(null); })
       .catch((e) => setHermesError(safeUiError(e)));
 
-  const setSection = useNav((n) => n.setSection);
 
   useEffect(() => {
     settingsGet().then((v) => { setS(v); setBaseline(v); });
@@ -384,25 +382,6 @@ export function SettingsPage() {
       </SettingsCard>
 
 
-
-      <SettingsCard title={t("settings.whatsNew.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.whatsNew.help")} />
-        </p>
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="neutral"
-            mode="stroke"
-            size="small"
-            onClick={() => setSection("patchlog")}
-          >
-            {t("settings.whatsNew.view")}
-          </Button>
-          <span className="text-paragraph-xs text-text-soft-400">
-            {t("settings.whatsNew.alsoInSidebar")}
-          </span>
-        </div>
-      </SettingsCard>
 
       <div
         role="region"

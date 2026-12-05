@@ -11,7 +11,6 @@ import { PassphraseHost } from "../widgets/PassphraseHost/PassphraseHost";
 import { StarModal } from "../widgets/StarModal/StarModal";
 import { HelperWatcher } from "../widgets/HelperWatcher";
 import { OpenLinkWatcher } from "../widgets/OpenLinkWatcher";
-import { WhatsNewGate } from "../widgets/WhatsNewGate";
 import { BrowsersPage } from "../pages/browsers";
 import { ProxiesPage } from "../pages/proxies";
 import { ProxyShardPage } from "../pages/proxyshard";
@@ -21,7 +20,6 @@ import { AutomationPage } from "../pages/automation";
 import { BookmarksPage } from "../pages/bookmarks";
 import { TrashPage } from "../pages/trash";
 import { SettingsPage } from "../pages/settings";
-import { PatchLogPage } from "../pages/patchlog";
 import { TeamPage } from "../pages/team";
 import { useNav } from "../shared/model/navigation";
 
@@ -54,7 +52,6 @@ export function App() {
     <>
       <TitleBar />
       <HelperWatcher />
-      <WhatsNewGate />
       <FirstRunGate>
         <OpenLinkWatcher />
         <div
@@ -71,7 +68,6 @@ export function App() {
             {section === "automation" && <AutomationPage />}
             {section === "bookmarks" && <BookmarksPage />}
             {section === "trash" && <TrashPage />}
-            {section === "patchlog" && <PatchLogPage />}
             {section === "team" && <TeamPage />}
             {section === "settings" && <SettingsPage />}
           </main>

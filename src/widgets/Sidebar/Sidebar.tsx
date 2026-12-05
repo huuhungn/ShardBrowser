@@ -9,7 +9,6 @@ import {
   NavShopIcon,
   NavFingerprintsIcon,
   NavSettingsIcon,
-  NavPatchLogIcon,
   NavExtensionsIcon,
   NavAutomationIcon,
   NavBookmarksIcon,
@@ -56,7 +55,6 @@ export function Sidebar() {
       label: t("sidebar.system"),
       items: [
         { id: "trash", label: t("sidebar.trash"), svg: <NavTrashIcon className="size-[18px]" /> },
-        { id: "patchlog", label: t("sidebar.patchLog"), svg: <NavPatchLogIcon className="size-[18px]" /> },
         { id: "team", label: t("sidebar.team"), svg: <NavTeamIcon className="size-[18px]" /> },
         { id: "settings", label: t("sidebar.settings"), svg: <NavSettingsIcon className="size-[18px]" /> },
       ],

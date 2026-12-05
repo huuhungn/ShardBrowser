@@ -1272,7 +1272,6 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "automation_list":
     case "extension_list":
     case "trash_list":
-    case "patch_log_list":
     case "helper_profiles":
     case "sync_group_list":
       return [];
