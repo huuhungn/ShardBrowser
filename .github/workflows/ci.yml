@@ -65,12 +65,10 @@ jobs:
 
       # Each ignore is a reviewed disposition in docs/dependency-review.md; a
       # new advisory, or one of these reaching a new path, fails the build.
-      - name: Launcher, server and shared RustSec audit
+      - name: Launcher and shared RustSec audit
         run: |
           cargo +stable audit --deny unsound --deny yanked --file shared/Cargo.lock \
             --ignore RUSTSEC-2026-0459
-          cargo +stable audit --deny unsound --deny yanked --file server/Cargo.lock \
-            --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
           cargo +stable audit --deny unsound --deny yanked --file src-tauri/Cargo.lock \
             --ignore RUSTSEC-2026-0459 \
             --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195 \
@@ -108,14 +106,13 @@ jobs:
         with:
           workspaces: |
             shared -> target
-            server -> target
             src-tauri -> target
             sdks/rust -> target
           key: windows-stable
 
       # The supported-filesystem gate (ADR 0002 Q-30) must refuse an SMB
       # share. The runner is elevated, so it shares an empty directory; the
-      # volume tests of all three crates read SHARDX_TEST_SMB_DIR and only
+      # volume tests of both crates read SHARDX_TEST_SMB_DIR and only
       # query the share, never write to it.
       - name: Create a temporary SMB share
         shell: pwsh
@@ -128,18 +125,11 @@ jobs:
       - name: Shared core tests
         run: cargo test --manifest-path shared/Cargo.toml
 
-      # The Team server's own tests are out of scope (owner, 2026-11-27). Only
-      # the binary is built: the launcher's enrollment tests spawn it.
-      - name: Build team server for integration tests
-        run: cargo build --manifest-path server/Cargo.toml
-
       # Holds the only Windows-gated test in the tree
       # (windows_resume_uses_the_autostart_argument), which no Linux runner
       # can execute.
-      # Team tests (custodian_it, custody_tests, team::) are skipped: Team is out
-      # of scope (owner, 2026-11-27) and custodian_it alone took most of this step.
       - name: Launcher tests
-        run: 'cargo test --manifest-path src-tauri/Cargo.toml -- --skip custodian_it:: --skip custody_tests:: --skip team::'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
       # The SDK's Windows-gated branches (host paths, runtime process control)
       # are otherwise compiled only on Linux.
@@ -177,7 +167,6 @@ jobs:
           workspaces: |
             src-tauri -> target
             shared -> target
-            server -> target
 
       # Cheap and first: a formatting slip is reported in seconds rather than
       # after the Tauri dependencies, the build, and the browser download.
@@ -186,7 +175,6 @@ jobs:
         run: |
           cargo fmt --check --manifest-path src-tauri/Cargo.toml
           cargo fmt --check --manifest-path shared/Cargo.toml
-          cargo fmt --check --manifest-path server/Cargo.toml
           cargo fmt --check --manifest-path sdks/rust/Cargo.toml
 
       - name: Install Tauri build dependencies
@@ -208,7 +196,6 @@ jobs:
         run: |
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path shared/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
 
       - name: Install frontend dependencies
         run: npm ci
@@ -335,23 +322,15 @@ jobs:
       - name: Shared core tests
         run: cargo test --manifest-path shared/Cargo.toml
 
-      # The Team server's own tests are out of scope (owner, 2026-11-27).
-
-      # The launcher's enrollment test drives a real team-server process, so
-      # the binary has to exist before the test run.
-      - name: Build team server for integration tests
-        run: cargo build --manifest-path server/Cargo.toml
-
-      # Team tests are skipped here too, as in the Windows job.
       - name: Rust tests
-        run: 'cargo test --manifest-path src-tauri/Cargo.toml -- --skip custodian_it:: --skip custody_tests:: --skip team::'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
-  # G2-62: shared, server and src-tauri each build on the `rust-version` their
+  # G2-62: shared and src-tauri each build on the `rust-version` their
   # Cargo.toml declares, read from the manifest so the two cannot drift. A
   # separate job, so it can change apart from the jobs above.
-  custody-msrv:
+  msrv:
     runs-on: ubuntu-22.04
-    name: Launcher, server and shared MSRV
+    name: Launcher and shared MSRV
     timeout-minutes: 45
 
     steps:
@@ -365,7 +344,6 @@ jobs:
         with:
           workspaces: |
             shared -> target
-            server -> target
             src-tauri -> target
           key: msrv
 
@@ -381,7 +359,7 @@ jobs:
 
       - name: Check each crate on its declared rust-version
         run: |
-          for crate in shared server src-tauri; do
+          for crate in shared src-tauri; do
             msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$crate/Cargo.toml")
             test -n "$msrv" || { echo "$crate declares no rust-version"; exit 1; }
             rustup toolchain install "$msrv" --profile minimal

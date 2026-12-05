@@ -1,5 +1,9 @@
 # Dependency review (G2-62)
 
+> 2026-12-05: `server/` was deleted with Team. Its rows below are history; CI
+> now audits `shared/` and `src-tauri/` in the `Launcher and shared RustSec
+> audit` step.
+
 Reviewed on 2026-10-26 with `cargo-audit 0.22.2` against the RustSec database
 at commit `21d909e4` (2026-10-24), for the three lockfiles that ship team
 custody code: `shared/`, `server/` and `src-tauri/`. The Rust SDK keeps its own

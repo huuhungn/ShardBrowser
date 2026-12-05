@@ -69,21 +69,13 @@ const TARGET = BASE ?? "http://127.0.0.1:4199";
 // fallback is prose and not a bare key.
 const CASES = [
   ["launch.browserMissing", "[[shardx:launch.browserMissing]]", "vi"],
-  ["fleet.closeProfilesFirst", "[[shardx:fleet.closeProfilesFirst]]", "vi"],
   ["updater.waitForDownload", "[[shardx:updater.waitForDownload]]", "vi"],
   ["bookmarks.needsUrl+proxy", "[[shardx:bookmarks.needsUrl]] http://alice:S3cret@10.0.0.9:8080", "vi"],
   ["unknown code", "[[shardx:no.such.code]]", "vi"],
-  // A real fleet_client chain: anyhow joins the outer context to the inner
-  // cause, so the marker arrives mid-sentence and must still translate.
+  // A coded refusal carrying its own argument.
   [
-    "fleet chain mid-sentence",
-    "[[shardx:fleet.unreachableUploadChunk]]: connection refused",
-    "vi",
-  ],
-  // A coded refusal carrying the server's own status and words.
-  [
-    "fleet refusal with args",
-    "[[shardx:fleet.refusedClaim|status=409|detail=held by another device]]",
+    "refusal with args",
+    "[[shardx:profile.nameTaken|name=Shop 01]]",
     "vi",
   ],
   // Rust text with no code cannot be translated; it must still reach the user.

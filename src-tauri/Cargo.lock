@@ -45,15 +45,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aead-stream"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a901e5bcd15b4a9555a8f17a608d28ef92cf77bc4aa3b4a0c1a3fce1a9cc0bac"
-dependencies = [
- "aead 0.6.1",
-]
-
-[[package]]
 name = "aes"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2201,23 +2192,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hpke"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd5130e119706b4d8c2180da6126f7e60b6c38c2d340d539219f57051f0a7af7"
-dependencies = [
- "aead 0.6.1",
- "chacha20poly1305",
- "hkdf",
- "hybrid-array",
- "rand_core 0.10.1",
- "sha2 0.11.0",
- "subtle",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2737,15 +2711,6 @@ dependencies = [
  "bitflags 2.11.1",
  "serde",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "keyring-core"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb1e621458ca9c51aa110bd0339d4751a056b9576bf1253aee1aa560dda0fc9d"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -4573,7 +4538,6 @@ dependencies = [
 name = "shardx-core"
 version = "0.1.0"
 dependencies = [
- "aead-stream",
  "aes",
  "aes-gcm",
  "anyhow",
@@ -4586,7 +4550,6 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "hkdf",
- "hpke",
  "pbkdf2",
  "rusqlite",
  "serde",
@@ -4616,7 +4579,6 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac 0.12.1",
  "jsonwebtoken",
- "keyring-core",
  "libc",
  "minisign-verify",
  "pbkdf2",
@@ -4650,7 +4612,6 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots",
- "windows-native-keyring-store",
  "windows-sys 0.59.0",
  "zeroize",
  "zip",
@@ -6639,19 +6600,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
-name = "windows-native-keyring-store"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "063426e76fdec7438d56bb777f67e318a84a25c707b07e575cb8b78e10c028f8"
-dependencies = [
- "byteorder",
- "keyring-core",
- "regex",
- "windows-sys 0.61.2",
- "zeroize",
-]
-
-[[package]]
 name = "windows-numerics"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7188,16 +7136,6 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
-
-[[package]]
-name = "x25519-dalek"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
-dependencies = [
- "curve25519-dalek",
- "rand_core 0.10.1",
-]
 
 [[package]]
 name = "xattr"

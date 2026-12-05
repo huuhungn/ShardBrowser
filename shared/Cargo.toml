@@ -20,14 +20,10 @@ flate2 = "1"
 chacha20poly1305 = { version = "=0.11.0", features = ["alloc"] }
 ed25519-dalek = { version = "=3.0.0" }
 zeroize = { version = "=1.8.2", features = ["derive"] }
-hpke = { version = "=0.14.0", default-features = false, features = ["alloc", "x25519", "chacha", "hkdfsha2"] }
 getrandom04 = { package = "getrandom", version = "=0.4.3" }
 # Argon2id for passphrase-derived local backup keys. Pinned: the cost
 # parameters and algorithm version are part of the on-disk backup format.
 argon2 = { version = "=0.5.3", features = ["std", "zeroize"] }
-# STREAM (LE31) over XChaCha20-Poly1305 for envelope suite 2 (ADR 0003,
-# provider A). Pinned like the AEAD it wraps.
-aead-stream = { version = "=0.6.0", features = ["alloc"] }
 # HKDF-SHA256 for the profile label subkey (RFC 5869). Both are already built
 # for hpke, which needs digest 0.11, so sha2 is renamed beside the 0.10 one.
 hkdf = { version = "=0.13.0", default-features = false }

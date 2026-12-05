@@ -480,6 +480,12 @@ impl Tracker {
     }
 }
 
+/// Held by tests that put children in `Tracker::shared()` and by tests that
+/// need it to hold none of theirs, such as the data root move's.
+#[cfg(test)]
+pub(crate) static SHARED_TRACKER_TEST_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RunningProfile {
     pub profile_id: String,
@@ -500,6 +506,7 @@ mod tests {
     use tokio::process::Command;
 
     async fn assert_immediate_exit_is_finalized(temporary: bool) {
+        let _shared = super::SHARED_TRACKER_TEST_LOCK.lock().await;
         let profile_id = format!(
             "process-immediate-exit-{}-{}",
             if temporary { "temporary" } else { "persistent" },
@@ -543,6 +550,7 @@ mod tests {
     /// can never clear, because the child it refers to is already gone.
     #[tokio::test(flavor = "current_thread")]
     async fn exit_is_finalized_even_when_profile_bookkeeping_fails() {
+        let _shared = super::SHARED_TRACKER_TEST_LOCK.lock().await;
         // No profile of this id exists on disk, so add_runtime's load fails.
         let profile_id = format!("process-missing-profile-{}", uuid::Uuid::new_v4());
         let mut command = if cfg!(windows) {
@@ -650,6 +658,7 @@ mod tests {
     /// goes, not drop to Idle with its window open.
     #[tokio::test(flavor = "current_thread")]
     async fn a_handed_over_browser_keeps_the_profile_running_until_its_lock_goes() {
+        let _shared = super::SHARED_TRACKER_TEST_LOCK.lock().await;
         let udd = tempfile::tempdir().unwrap();
         let held = hold_lock(udd.path());
         let profile_id = format!("process-handover-{}", uuid::Uuid::new_v4());

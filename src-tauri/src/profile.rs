@@ -773,11 +773,8 @@ pub fn save_raw(stored: &mut StoredProfile) -> Result<()> {
     Ok(())
 }
 
-/// Deletes `id` for good, with no trash. Its Team binding goes first: a
-/// refused unbind removes nothing, and a removal that then fails leaves an
-/// unbound local profile, which a retry deletes.
+/// Deletes `id` for good, with no trash.
 pub fn delete(id: &str) -> Result<()> {
-    crate::team::sync::unbind_removed(id)?;
     remove(id)?;
     // Not in the trash's `remove`: a trashed profile's cache comes back with it.
     store::remove_browser_cache(&store::user_data_root()?.join(id));
@@ -789,9 +786,6 @@ pub fn delete(id: &str) -> Result<()> {
 pub(crate) fn remove(id: &str) -> Result<()> {
     let path = path_for(id)?;
     let udd = store::user_data_root()?.join(id);
-    // The trash settles a pending swap first and fails closed; reached
-    // without it (a folder delete's fallback) the profile is gone for good.
-    crate::team::sync::discard_revert_for_removal(&udd)?;
     let mut config_deleted = false;
     if path.exists() {
         fs::remove_file(&path)?;
@@ -996,15 +990,9 @@ pub fn delete_folder(name: &str, delete_profiles: bool) -> Result<usize> {
         } else {
             // Through the trash, like every other delete — a folder wiped by
             // mistake is exactly the case the week of retention is there for.
-            // The fallback fails closed as the trash does on a swap that
-            // cannot land or a team database that does not open.
             match crate::trash::move_to_trash(&id) {
                 Ok(_) => Ok(()),
-                Err(_) => store::user_data_root()
-                    .and_then(|root| {
-                        crate::team::sync::discard_revert_for_deletion(&id, &root.join(&id))
-                    })
-                    .and_then(|()| delete(&id)),
+                Err(_) => delete(&id),
             }
         };
         result.with_context(|| {
@@ -1289,9 +1277,6 @@ pub fn delete_tag(name: &str) -> Result<usize> {
 pub fn user_data_dir(id: &str) -> Result<PathBuf> {
     if id.contains(['/', '\\', '.']) {
         anyhow::bail!(crate::errcode::code("profile.invalidId"));
-    }
-    if crate::team::downgrade::in_flow(id) {
-        anyhow::bail!(crate::errcode::code("downgrade.profileInFlow"));
     }
     let p = store::user_data_root()?.join(id);
     std::fs::create_dir_all(&p)?;
@@ -1733,6 +1718,8 @@ mod tests {
     #[test]
     fn a_data_root_move_and_a_launch_or_change_never_overlap() {
         let (dir, _config, _lifecycle) = scratch_profiles();
+        // The move refuses while any tracked browser runs, so no other test's child may be tracked.
+        let _shared = crate::process::SHARED_TRACKER_TEST_LOCK.blocking_lock();
         let id = new_profile("Moving", &[]);
         let trashed = new_profile("Trashed", &[]);
         crate::trash::move_to_trash(&trashed).unwrap();
@@ -1820,59 +1807,6 @@ mod tests {
         assert!(other_cache.exists(), "another profile's cache stays");
         assert!(load_raw(&other).is_ok());
         store::set_cache_mapping(None);
-    }
-
-    #[test]
-    fn a_folder_delete_never_bypasses_the_trash_without_the_team_database() {
-        let (_dir, _config, _lifecycle) = scratch_profiles();
-        let db = crate::team::db::Db::path().unwrap();
-        fs::create_dir_all(db.parent().unwrap()).unwrap();
-        fs::write(&db, b"not a database").unwrap();
-        let mut stored = StoredProfile::default();
-        stored.meta.folder = "Unreadable ledger".into();
-        save_raw(&mut stored).unwrap();
-        let id = stored.meta.id;
-        let udd = store::user_data_root().unwrap().join(&id);
-        fs::create_dir_all(&udd).unwrap();
-        fs::write(udd.join("marker"), b"local").unwrap();
-
-        let err = delete_folder("Unreadable ledger", true).unwrap_err();
-        let text = format!("{err:#}");
-        assert!(
-            crate::errcode::has_code(&text, "team.trustLedgerUnreadable"),
-            "{text}"
-        );
-        assert!(load_raw(&id).is_ok() && udd.exists(), "nothing deleted");
-        assert!(crate::trash::list().unwrap().is_empty(), "nothing trashed");
-    }
-
-    #[test]
-    fn a_delete_for_good_removes_revert_staging_without_the_team_database() {
-        let (_dir, _config, _lifecycle) = scratch_profiles();
-        let db = crate::team::db::Db::path().unwrap();
-        fs::create_dir_all(db.parent().unwrap()).unwrap();
-        fs::write(&db, b"not a database").unwrap();
-        let id = new_profile("Staged", &[]);
-        let udd = store::user_data_root().unwrap().join(&id);
-        let dirs = [
-            ".revert-staging",
-            ".revert-old",
-            ".revert-staging.incoming",
-            ".revert-staging.backup",
-        ]
-        .map(|suffix| {
-            let dir = crate::team::sync::beside(&udd, suffix);
-            fs::create_dir_all(&dir).unwrap();
-            dir
-        });
-        // The trash keeps a restorable profile, so it still fails closed.
-        crate::trash::move_to_trash(&id).unwrap_err();
-        assert!(load_raw(&id).is_ok());
-        assert!(dirs.iter().all(|d| d.exists()));
-
-        delete(&id).unwrap();
-        assert!(load_raw(&id).is_err());
-        assert!(dirs.iter().all(|d| !d.exists()), "removed with the profile");
     }
 
     #[test]

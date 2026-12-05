@@ -69,7 +69,6 @@ fn paths_for(id: &str) -> Result<(PathBuf, PathBuf)> {
 pub fn move_to_trash(id: &str) -> Result<TrashEntry> {
     let stored = profile::load_raw(id)?;
     let udd = store::user_data_root()?.join(id);
-    crate::team::sync::discard_revert_for_deletion(id, &udd)?;
     let (zip_path, meta_path) = paths_for(id)?;
 
     let file =
@@ -242,14 +241,10 @@ pub fn restore(id: &str) -> Result<profile::ProfileMeta> {
     })
 }
 
-/// Delete one archive for good, and the Team binding of a profile that was
-/// not restored; a refused unbind keeps the archive.
+/// Delete one archive for good.
 pub fn purge(id: &str) -> Result<()> {
     let (zip_path, meta_path) = paths_for(id)?;
     let live = profile::path_for(id).is_ok_and(|record| record.exists());
-    if !live {
-        crate::team::sync::unbind_removed(id)?;
-    }
     let _ = fs::remove_file(zip_path);
     let _ = fs::remove_file(meta_path);
     if !live {
