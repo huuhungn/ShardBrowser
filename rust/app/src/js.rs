@@ -4,8 +4,46 @@
 use serde_json::{Map, Value};
 
 /// `JSON.parse`: `None` where it would throw. Keys come out in JS order.
+///
+/// shortcut: a lone UTF-16 surrogate escape (half an emoji, which `JSON.stringify` writes)
+/// becomes U+FFFD, since a Rust string cannot hold it; JS keeps the half.
 pub fn parse(text: &str) -> Option<Value> {
-    serde_json::from_str(text).ok().map(js_order)
+    serde_json::from_str(text)
+        .ok()
+        .or_else(|| serde_json::from_str(&replace_lone_surrogates(text)?).ok())
+        .map(js_order)
+}
+
+/// `text` with each `\uD800`-`\uDFFF` escape that is not half of a pair replaced by
+/// `�`; `None` when there is none.
+fn replace_lone_surrogates(text: &str) -> Option<String> {
+    let surrogate = |s: &str, low: bool| {
+        s.strip_prefix("\\u")
+            .and_then(|hex| u16::from_str_radix(hex.get(..4)?, 16).ok())
+            .is_some_and(|u| (u & 0xFC00) == if low { 0xDC00 } else { 0xD800 })
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut replaced = false;
+    while let Some(i) = rest.find('\\') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if surrogate(rest, false) && surrogate(&rest[6..], true) {
+            out.push_str(&rest[..12]);
+            rest = &rest[12..];
+        } else if surrogate(rest, false) || surrogate(rest, true) {
+            out.push_str("\\uFFFD");
+            rest = &rest[6..];
+            replaced = true;
+        } else {
+            // Any other escape, `\\` included: the backslash and the character after it.
+            let len = rest[1..].chars().next().map_or(1, |c| 1 + c.len_utf8());
+            out.push_str(&rest[..len]);
+            rest = &rest[len..];
+        }
+    }
+    out.push_str(rest);
+    replaced.then_some(out)
 }
 
 /// JS objects list array-index keys first, ascending, then the others in insertion order.
@@ -242,6 +280,17 @@ mod tests {
             strict_eq(Some(&json!(42)), Some(&json!(42.0)))
                 && !strict_eq(Some(&json!({})), Some(&json!({})))
         );
+    }
+
+    #[test]
+    fn lone_surrogates_parse() {
+        // JSON.stringify writes half an emoji as an escape; such a line must still parse.
+        for text in [r#"{"t":"a\ud83d"}"#, r#"{"t":"\udc00b"}"#, r#""\ud800""#] {
+            assert!(parse(text).is_some(), "{text}");
+        }
+        assert_eq!(parse(r#""a\ud83d""#).unwrap(), "a\u{fffd}");
+        assert_eq!(parse(r#""😀\\ud83d""#).unwrap(), "😀\\ud83d");
+        assert_eq!(parse(r#""\\\ud83d""#).unwrap(), "\\\u{fffd}");
     }
 
     #[test]

@@ -5,13 +5,13 @@
 
 use crate::js;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use http_body_util::{BodyExt, Full, Limited, combinators::BoxBody};
 use hyper::body::{Frame, Incoming};
 use hyper::header::{AUTHORIZATION, HeaderMap};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 
 type Body = BoxBody<Bytes, Infallible>;
 
-const SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [
+pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [
     "2025-11-25",
     "2025-06-18",
     "2025-03-26",
@@ -36,16 +36,20 @@ const SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [
 const MAX_BATCH_SIZE: usize = 100;
 const MAX_REQUEST_BODY_SIZE: f64 = 4.0 * 1024.0 * 1024.0;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_CONNECTIONS: usize = 256;
+/// V8's longest string, about 512 MiB: index.js cannot read a longer body either.
+const MAX_BODY_TEXT: usize = (1 << 29) - 24;
 
 /// Serves until the process ends. `inbox` takes client messages, one JSON line each;
 /// `outgoing` gives back what the router answers.
 pub async fn serve(
+    listener: TcpListener,
     port: u16,
     token: &str,
     inbox: mpsc::UnboundedSender<Vec<u8>>,
     mut outgoing: mpsc::UnboundedReceiver<String>,
-) -> std::io::Result<()> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+) {
     eprintln!("[shardx-mcp] HTTP transport on http://127.0.0.1:{port}/mcp");
     let server = Arc::new(Server {
         expected: digest(format!("Bearer {token}").as_bytes()),
@@ -59,7 +63,13 @@ pub async fn serve(
             session.lock().unwrap().deliver(&line);
         }
     });
+    // Unauthenticated clients can hold connections open: cap them, and close a connection
+    // that sends no complete header within 60 s (Node's `headersTimeout`).
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
+        let Ok(slot) = slots.clone().acquire_owned().await else {
+            return;
+        };
         let Ok((stream, _)) = listener.accept().await else {
             // Out of sockets or similar: wait instead of spinning.
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -67,11 +77,14 @@ pub async fn serve(
         };
         let server = server.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             let service = service_fn(move |req| {
                 let server = server.clone();
                 async move { Ok::<_, Infallible>(server.handle(req).await) }
             });
             let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(HEADER_READ_TIMEOUT)
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
@@ -102,12 +115,12 @@ impl Server {
             );
         }
         let (parts, body) = req.into_parts();
-        let Ok(body) = body.collect().await else {
-            // The client went away while sending: nobody reads this.
-            return reply(StatusCode::BAD_REQUEST, &[], "");
+        // index.js: `raw ? JSON.parse(raw) : undefined`, with a parse failure as undefined. A body
+        // beyond V8's longest string fails there too; one the client abandoned gets no reader.
+        let parsed = match Limited::new(body, MAX_BODY_TEXT).collect().await {
+            Ok(body) => js::parse(&String::from_utf8_lossy(&body.to_bytes())),
+            Err(_) => None,
         };
-        // index.js: `raw ? JSON.parse(raw) : undefined`, with a parse failure as undefined.
-        let parsed = js::parse(&String::from_utf8_lossy(&body.to_bytes()));
         let mut session = self.session.lock().unwrap();
         session.request(self, &parts.method, &parts.headers, parsed)
     }

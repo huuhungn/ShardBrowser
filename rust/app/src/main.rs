@@ -60,14 +60,32 @@ fn node_entry() -> Option<PathBuf> {
 #[derive(Default)]
 struct Node {
     alive: bool,
+    /// The client is gone and Node was told to stop.
+    closing: bool,
     /// id key → (method, id, params)
     pending: HashMap<String, (String, Value, Option<Value>)>,
 }
 
 /// `MCP_HTTP_PORT` as index.js reads it: `Number(...)`, serving HTTP when that is truthy.
 fn http_port() -> Option<f64> {
-    let port: f64 = std::env::var("MCP_HTTP_PORT").ok()?.trim().parse().ok()?;
+    let port = js_number(&std::env::var("MCP_HTTP_PORT").ok()?)?;
     (port.is_finite() && port != 0.0).then_some(port)
+}
+
+/// `Number(text)` for the forms a port takes: decimal, or `0x`/`0o`/`0b` integers.
+fn js_number(text: &str) -> Option<f64> {
+    let text = js::trim(text);
+    let radix = |prefix: &[&str], radix| {
+        prefix
+            .iter()
+            .find_map(|p| text.strip_prefix(p))
+            .and_then(|digits| u64::from_str_radix(digits, radix).ok())
+            .map(|n| n as f64)
+    };
+    radix(&["0x", "0X"], 16)
+        .or_else(|| radix(&["0o", "0O"], 8))
+        .or_else(|| radix(&["0b", "0B"], 2))
+        .or_else(|| text.parse().ok())
 }
 
 #[tokio::main]
@@ -96,6 +114,13 @@ async fn main() {
             eprintln!("[shardx-mcp] MCP_HTTP_PORT must be a port number, got {port}");
             std::process::exit(1);
         };
+        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => listener,
+            Err(e) => {
+                eprintln!("[shardx-mcp] cannot listen on 127.0.0.1:{port}: {e}");
+                std::process::exit(1);
+            }
+        };
         let (inbox, mut messages) = mpsc::unbounded_channel::<Vec<u8>>();
         let mut router = Router::start(entry, api.clone(), out);
         tokio::spawn(async move {
@@ -103,10 +128,7 @@ async fn main() {
                 router.handle(&raw).await;
             }
         });
-        if let Err(e) = http::serve(port, &api.token, inbox, lines_out).await {
-            eprintln!("[shardx-mcp] cannot listen on 127.0.0.1:{port}: {e}");
-            std::process::exit(1);
-        }
+        http::serve(listener, port, &api.token, inbox, lines_out).await;
         return;
     }
 
@@ -158,14 +180,26 @@ impl Router {
         let initialized = Arc::new(watch::channel(true).0);
         let node: Arc<Mutex<Node>> = Arc::default();
         let mut child = entry.and_then(|entry| {
-            Command::new("node")
+            let mut command = Command::new("node");
+            command
                 .arg(entry)
                 .env_remove("MCP_HTTP_PORT")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
-                .spawn()
-                .ok()
+                // Copied below: a child without a console cannot write to ours.
+                .stderr(std::process::Stdio::piped());
+            #[cfg(windows)]
+            command.creation_flags(CREATE_NO_WINDOW);
+            command.spawn().ok()
         });
+        if let Some(child) = &child {
+            bind_lifetime(child);
+        }
+        if let Some(mut stderr) = child.as_mut().and_then(|c| c.stderr.take()) {
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut stderr, &mut tokio::io::stderr()).await;
+            });
+        }
         let child_stdin = child.as_mut().and_then(|c| c.stdin.take());
         let child_reader = child.as_mut().and_then(|c| c.stdout.take()).map(|stdout| {
             node.lock().unwrap().alive = true;
@@ -190,6 +224,9 @@ impl Router {
                 let left = {
                     let mut node = node.lock().unwrap();
                     node.alive = false;
+                    if !node.closing {
+                        eprintln!("[shardx-mcp] mcp/index.js exited: serving the Rust tools only");
+                    }
                     std::mem::take(&mut node.pending)
                 };
                 for (method, id, params) in left.into_values() {
@@ -283,12 +320,10 @@ impl Router {
                 let request_id = params.and_then(|p| p.get("requestId"));
                 if !rust_calls_cancel(&self.rust_calls, request_id) {
                     // Node sends nothing for a request it cancelled: stop waiting for it.
-                    if let Some(request_id) = request_id {
-                        self.node
-                            .lock()
-                            .unwrap()
-                            .pending
-                            .remove(&id_key(request_id));
+                    let cancelled = request_id
+                        .and_then(|id| self.node.lock().unwrap().pending.remove(&id_key(id)));
+                    if cancelled.is_some_and(|(method, ..)| method == "initialize") {
+                        self.initialized.send_replace(true);
                     }
                     forward(&mut self.child_stdin, raw).await;
                 }
@@ -317,6 +352,7 @@ impl Router {
 
     /// The client is gone: Node finishes what it has and exits, as the Rust tools do.
     async fn finish(mut self) {
+        self.node.lock().unwrap().closing = true;
         drop(self.child_stdin.take());
         while self.tasks.join_next().await.is_some() {}
         if let Some(reader) = self.child_reader.take() {
@@ -326,6 +362,46 @@ impl Router {
             let _ = child.wait().await;
         }
     }
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Node must not outlive this process, even when it is killed: a pending fetch or a CDP
+/// connection keeps Node running after its stdin closes.
+#[cfg(windows)]
+fn bind_lifetime(child: &Child) {
+    // A job whose last handle closes, at this process's exit however it ends, kills Node.
+    let mut limits = win32job::ExtendedLimitInfo::new();
+    limits.limit_kill_on_job_close();
+    let assigned = win32job::Job::create_with_limit_info(&limits).and_then(|job| {
+        job.assign_process(child.raw_handle().map_or(0, |h| h as isize))?;
+        Ok(job.into_handle())
+    });
+    if let Err(e) = assigned {
+        eprintln!("[shardx-mcp] cannot tie mcp/index.js to this process: {e}");
+    }
+}
+
+/// Unix: SIGTERM, SIGINT and SIGHUP stop Node too. SIGKILL cannot be caught.
+#[cfg(unix)]
+fn bind_lifetime(child: &Child) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let Some(pid) = child.id() else { return };
+    tokio::spawn(async move {
+        let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::hangup()),
+        ) else {
+            return;
+        };
+        tokio::select! { _ = term.recv() => {}, _ = int.recv() => {}, _ = hup.recv() => {} }
+        let _ = std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .status();
+        std::process::exit(143);
+    });
 }
 
 /// Stops a Rust tool call the client cancelled: like the SDK, it then sends no response.
@@ -342,9 +418,11 @@ fn fallback(method: &str, id: &Value, params: Option<&Value>) -> String {
     let param = |key: &str| params.and_then(|p| p.get(key));
     match method {
         "initialize" => {
+            // The SDK keeps a version it supports and offers its latest otherwise.
             let version = param("protocolVersion")
-                .cloned()
-                .unwrap_or(json!("2025-06-18"));
+                .and_then(Value::as_str)
+                .filter(|v| http::SUPPORTED_PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(http::SUPPORTED_PROTOCOL_VERSIONS[0]);
             let result = json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": true } },

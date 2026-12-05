@@ -253,9 +253,9 @@ async function runScenario(command, scenario) {
 
   let session = null;
   const normalize = (s) => {
-    let out = s.replaceAll(`127.0.0.1:${api.port}`, "<api>").replaceAll(String(port), "<port>");
-    if (session) out = out.replaceAll(session, "<session>");
-    return out;
+    // The session id first: the port's digits may occur inside it.
+    let out = session ? s.replaceAll(session, "<session>") : s;
+    return out.replaceAll(`127.0.0.1:${api.port}`, "<api>").replaceAll(String(port), "<port>");
   };
   const result = { scenario: scenario.name, steps: [] };
   try {
@@ -380,6 +380,7 @@ if (mode === "record") {
       [`${scenario.name}/exit`, want.exit, got.exit],
       [`${scenario.name}/stderr`, want.stderr, got.stderr],
       [`${scenario.name}/stdout`, want.stdout, got.stdout],
+      [`${scenario.name}/step-count`, want.steps.length, got.steps.length],
     ];
     for (const [name, a, b] of units) {
       total++;

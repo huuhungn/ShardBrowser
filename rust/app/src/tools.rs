@@ -763,7 +763,7 @@ fn user_env(_name: &str) -> String {
 
 /// The value column of `reg query` output: fields are separated by two or more spaces.
 #[cfg_attr(
-    not(windows),
+    all(not(windows), not(test)),
     expect(dead_code, reason = "only Windows reads the registry")
 )]
 fn reg_value(output: &str, name: &str) -> String {
