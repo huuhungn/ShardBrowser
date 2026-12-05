@@ -22,7 +22,7 @@
           "x-accel-buffering": "no",
           "mcp-session-id": "<session>"
         },
-        "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"shardx\",\"version\":\"2.12.2\"}},\"jsonrpc\":\"2.0\",\"id\":0}\n\n"
+        "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"shardx\",\"version\":\"<version>\"}},\"jsonrpc\":\"2.0\",\"id\":0}\n\n"
       },
       "api": []
     },

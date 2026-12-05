@@ -286,6 +286,8 @@ async function runScenario(command, scenario) {
   const normalize = (s) => {
     // The session id first: the port's digits may occur inside it.
     let out = session ? s.replaceAll(session, "<session>") : s;
+    // The server version follows package.json, so a release bump must not change the recording.
+    out = out.replace(/("serverInfo":\{"name":"shardx","version":")[^"]+"/g, "$1<version>\"");
     return out.replaceAll(`127.0.0.1:${api.port}`, "<api>").replaceAll(String(port), "<port>");
   };
   const result = { scenario: scenario.name, steps: [] };
