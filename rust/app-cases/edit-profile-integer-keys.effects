@@ -1,0 +1,4 @@
+http PATCH http://sink/profiles/p-1
+content-type: application/json
+
+{"fingerprint":{"0":3,"7":2,"z":1,"01":4}}

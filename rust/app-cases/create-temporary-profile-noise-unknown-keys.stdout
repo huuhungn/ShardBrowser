@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool create_temporary_profile: Unrecognized keys: \"a\", \"b\" at noise"}],"isError":true},"jsonrpc":"2.0","id":1}

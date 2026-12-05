@@ -1,0 +1,4 @@
+http POST http://sink/proxies
+content-type: application/json
+
+{"host":"h","port":1.5}

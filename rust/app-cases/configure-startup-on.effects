@@ -1,0 +1,4 @@
+http PUT http://sink/startup
+content-type: application/json
+
+{"enabled":true}

@@ -1,0 +1,4 @@
+http POST http://sink/bookmarks
+content-type: application/json
+
+{"id":"b1","url":"https://example.test","title":"t","folder":""}

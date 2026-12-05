@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"ok\": false,\n  \"api\": \"[..]\",\n  \"launcher\": {\n    \"ok\": true,\n    \"version\": \"0.0.0-test\",\n    \"capabilities\": [\n      \"launch-instance-ownership-v1\"\n    ]\n  },\n  \"token_present\": false,\n  \"authenticated\": false\n}"}]},"jsonrpc":"2.0","id":1}

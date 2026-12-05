@@ -1,0 +1,504 @@
+{
+  "schema": "rust-anything-cases/1",
+  "original": {
+    "runtime": "node v24.22.3"
+  },
+  "cases": {
+    "add-extension-empty": {
+      "digest": "87e48a5cd3dbf08d1219027167822ab0334fc8eeb4409b22f71ac3fb9999b7e6",
+      "wild": []
+    },
+    "add-extension-path": {
+      "digest": "eb8f800dfd9dea3c75391cc58adf5238ce6058ae3b23f908e63566a29bc16ed7",
+      "wild": []
+    },
+    "add-extension-url": {
+      "digest": "2ab3169974d74980c42d4fad837d3ade40523968945f35cea77e47d3e53f7082",
+      "wild": []
+    },
+    "add-proxy-bad": {
+      "digest": "96b24916c03ddbb0436f0db86d6d74bb67fdc03d162fad9f3d42982867c02662",
+      "wild": []
+    },
+    "add-proxy-fields": {
+      "digest": "385c76da79bb4ef2b27ac249db191467138418a9c34c5224c4021ada77e18873",
+      "wild": []
+    },
+    "add-proxy-frac-port": {
+      "digest": "d0ef898adf9e2eda8f51e6de1c02aff12231ce17430eb207c3abf68f163514c8",
+      "wild": []
+    },
+    "add-proxy-string": {
+      "digest": "18b687b00006ff1f35ce1e982572085903724b0974511df3829d4b94852c4929",
+      "wild": []
+    },
+    "arguments-array": {
+      "digest": "c0a8a5a1dd244674689f07b52f077c2a23cce35d63a9f68e5eccefb6c4d97366",
+      "wild": []
+    },
+    "arguments-null": {
+      "digest": "a1219db849defb3eb28dd24e1bc8136683133d2274ae84354837e103d608e583",
+      "wild": []
+    },
+    "configure-startup-bad": {
+      "digest": "f62bee7af7989fdc6d1b8cb60d6aaac166c8b06ee9a61f808355ca5687194c6d",
+      "wild": []
+    },
+    "configure-startup-missing": {
+      "digest": "cfa9bfe4af6408ac0c60be0f3d6461e4318d1db3f44b0acdd3d47ee6abd852fc",
+      "wild": []
+    },
+    "configure-startup-off-min": {
+      "digest": "426b21224836e7e2d9eee56bdc2e2d396ef10de05f3dea79e38499a6abc664d5",
+      "wild": []
+    },
+    "configure-startup-on": {
+      "digest": "29ff6c2d0caf54d648fed331f1884c2d296b2f7a909bfcf70e143f069b2b32be",
+      "wild": []
+    },
+    "create-profile-bad": {
+      "digest": "da73e335b683dd23cbf5c616ba94417222683b215d6f55d8c864c17606f0961d",
+      "wild": []
+    },
+    "create-profile-fp-array-launch": {
+      "digest": "b66661bd5c33b237331b47bb93b0c4d4633b56e5e1914c8929b9ff88b604d223",
+      "wild": []
+    },
+    "create-profile-fp-bool-launch": {
+      "digest": "7ca7f6080e73a2eaa1be8e684ded1471a053897a47049902f0386e6626d4c2b2",
+      "wild": []
+    },
+    "create-profile-fp-null": {
+      "digest": "d1ee30359b31cfd20c36ba1516b629c91181197986849df67980733281342dd6",
+      "wild": []
+    },
+    "create-profile-fp-number-launch": {
+      "digest": "d5ad7a985f8ed083c36fe974afd7171ca3aa2e80508c20d9bfc2ef96d17b6b57",
+      "wild": []
+    },
+    "create-profile-fp-string-launch": {
+      "digest": "034764bf888aa47124251ba24cb751d7530cbae71a363c7e773149ca737e76fd",
+      "wild": []
+    },
+    "create-profile-fp-zero": {
+      "digest": "4430db3062bdb28e1314ecae9798e47a99e4e014ff60acb0c5043d351c641159",
+      "wild": []
+    },
+    "create-profile-full": {
+      "digest": "f9487c4c3d10fbc8cc07e2557b4df3369dd29127e2caa06b532f6a0a700f7e59",
+      "wild": []
+    },
+    "create-profile-launch": {
+      "digest": "3088a768e60466a9e3f4e2c7040981effa33d3d8968c9f84c046f7f60a9eac9e",
+      "wild": []
+    },
+    "create-profile-minimal": {
+      "digest": "f7e69c6b31d067ba4fef04b56fa7503eba9002256dccae836592c26ddd1c675c",
+      "wild": []
+    },
+    "create-profile-no-token": {
+      "digest": "1ac5b8c79f5ac01ffff91dd50f70f2ea7fe60c1653078c5368f968745390d617",
+      "wild": []
+    },
+    "create-temporary-profile-empty": {
+      "digest": "c7164d65171ee3baf3c4a2273cdd2e785db81b7c64f81d9e48d3fc1a047650d3",
+      "wild": []
+    },
+    "create-temporary-profile-full": {
+      "digest": "07a6be421565251d12c73dfb3f89eab9bd354d3ca88c5f3f6e2409a2771d6d14",
+      "wild": []
+    },
+    "create-temporary-profile-noise-array": {
+      "digest": "d01499e22f1a85cc44f0da570756951322d64199d0401550b216ab2525d2b2da",
+      "wild": []
+    },
+    "create-temporary-profile-noise-bad": {
+      "digest": "e7ba71cd04bf71849248d3d3d01130b7fc6337d0a84fcabab71d80172b0c3070",
+      "wild": []
+    },
+    "create-temporary-profile-noise-order": {
+      "digest": "cc1bf984e32696c0a6dc695093922ec8f65f5f758e463a60d0a3cdf03a07050c",
+      "wild": []
+    },
+    "create-temporary-profile-noise-unknown-keys": {
+      "digest": "de8687fa73b2b3bdb62ae805b4545bbca71a89c4ab3dae56c5f2e61df33d8f26",
+      "wild": []
+    },
+    "delete-bookmark-ok": {
+      "digest": "8f5eb337e9ca83714b6ec3c8c9870914ca66cf8582dc86c9fc60bfaffa9e56d4",
+      "wild": []
+    },
+    "delete-extension-ok": {
+      "digest": "90babd05c0f92e5c059ab613238a374f33abae82b59ea725cd95cf05ecf5631b",
+      "wild": []
+    },
+    "delete-folder-delete": {
+      "digest": "0ff0d652f589e4c121b8b7a62f9ed292a52e16ebd175ee66f6f36f485f6e0488",
+      "wild": []
+    },
+    "delete-folder-keep": {
+      "digest": "5080f3f082ae1249db17dbc87857ecc7859640592df98e4a972ae4e23688da85",
+      "wild": []
+    },
+    "delete-profile-ok": {
+      "digest": "ae33d6435d775529b165547501fc1ffb64580d8acaa2ae554ff6350e4f0a08f2",
+      "wild": []
+    },
+    "delete-proxy-ok": {
+      "digest": "f7779b25a587f5da57caf8c32cd7177ce74d855c9702249c0e2a8b7befa3880f",
+      "wild": []
+    },
+    "delete-tag-encoded": {
+      "digest": "bba0281115131863107c579b81fc290f2401e19c3882b790e3a09a6217724a84",
+      "wild": []
+    },
+    "delete-tag-no-content": {
+      "digest": "b90d3ebc7c3a6967d92f2e212b1edab78e9a7fa6566cf62aa6c61f056765416b",
+      "wild": []
+    },
+    "edit-profile-clear": {
+      "digest": "66d7ee4734090cdd0ebd40129ed2f98871a90df018fd7f17b18b5302d434b563",
+      "wild": []
+    },
+    "edit-profile-fingerprint": {
+      "digest": "c5c0073154f9ba7f5f4763dd4371b1db6605e67781626863e26d01517c1f4a30",
+      "wild": []
+    },
+    "edit-profile-integer-keys": {
+      "digest": "e913776369f1e3fd1eedccab7f2a07d9a496e675b07c2198cedd36a5b20a411e",
+      "wild": []
+    },
+    "edit-profile-missing-id": {
+      "digest": "9ab102f52458a8be58d1995a6cd49ea1156489a8bd949b4649dd25842a0164fe",
+      "wild": []
+    },
+    "edit-profile-partial": {
+      "digest": "43ff0f25745222e07cc9047b203ce349fb79f948896cebf12d15b71d16691d45",
+      "wild": []
+    },
+    "ensure-profile-started-bad-headless": {
+      "digest": "82ad09794ce275a1a97123e5fb7eecf15b606c522da546d9fec55ed065429c0e",
+      "wild": []
+    },
+    "ensure-profile-started-empty": {
+      "digest": "7764b804255d8633b5f7fb41585d4591231e7bcb5455a23799b2abbed7b518d3",
+      "wild": []
+    },
+    "ensure-profile-started-empty-id-uses-query": {
+      "digest": "3ba435b6857b8a827e8d2e462443af43d2560405c6d18a78ecfc0cdc44d19b93",
+      "wild": []
+    },
+    "ensure-profile-started-not-running": {
+      "digest": "dcf4efc1c2be2daa4d8f6fce9e154ea2072b74bbdc1a8f24395f88ba72203197",
+      "wild": []
+    },
+    "ensure-profile-started-numeric-id-match": {
+      "digest": "988751a1719151ca8c3dc7f72610cf55dd9d11d8310191ff87b0d8607ae8e615",
+      "wild": []
+    },
+    "ensure-profile-started-query-ambiguous": {
+      "digest": "0c9df6cb3052130b31dd2c22f9526045c3da194d4c8032cbcf08188816a6dbaa",
+      "wild": []
+    },
+    "ensure-profile-started-query-none": {
+      "digest": "47b09d33d82d92e7a04b81481daaaf353a35bf3cf0cc021e44dcf43c8e8ac73e",
+      "wild": []
+    },
+    "ensure-profile-started-query-unique": {
+      "digest": "e6e7e90e54196b77467c6f43cb9f80c714b73d1555842ed26f486dfb557cb3be",
+      "wild": []
+    },
+    "ensure-profile-started-running-no-cdp": {
+      "digest": "cfe8e5396b46a886aad56dc5ede87041c8d8321f4f85d29902a6587775775c23",
+      "wild": []
+    },
+    "ensure-profile-started-running-with-cdp": {
+      "digest": "c2d0c7ae5243f4d9c30ca1d4c73c5d0336d7263ebb055f69efa192155c5297e4",
+      "wild": []
+    },
+    "export-cookies-ok": {
+      "digest": "96341245f0cd990c076166529b72c6c012ce1610677f27947b4eb00f9d5a245c",
+      "wild": []
+    },
+    "find-profile-by-name-bad-query": {
+      "digest": "06ecab72b949adf08a1215370398807d0129e7c4d22656a8bbdf3e8eafde38d4",
+      "wild": []
+    },
+    "find-profile-by-name-blank": {
+      "digest": "a2303290d3d445acf4457fbb549849930ed357e7026d0afa37b4948b722ae6e1",
+      "wild": []
+    },
+    "find-profile-by-name-by-id": {
+      "digest": "ce74977d24d026979820bc1c010f1623768895660d3dbe5b5dd075ed6e2c78fd",
+      "wild": []
+    },
+    "find-profile-by-name-dotted-i": {
+      "digest": "9e2f84138591e0bf00ec305f923e952769a48e553457c96e6899425571c74eae",
+      "wild": []
+    },
+    "find-profile-by-name-exact": {
+      "digest": "6a9df7eb0f452c02945faa0dcd3b7ba00a2ca08f39863a1d77cca44464752968",
+      "wild": []
+    },
+    "find-profile-by-name-exact-miss": {
+      "digest": "cd9e531c80f835644593a4db135228ca53a4c51095e514af898db803a796f738",
+      "wild": []
+    },
+    "find-profile-by-name-extra-key": {
+      "digest": "386e5f5349bbe5e7c9dde5046c0865e797cab6f19475419e5350dc3f0d008858",
+      "wild": []
+    },
+    "find-profile-by-name-js-trim": {
+      "digest": "d7b4f1f5ec6f92d114ad6d73650adf4dafd5f89a1bd8e8c42c7876f513709837",
+      "wild": []
+    },
+    "find-profile-by-name-kelvin": {
+      "digest": "dacecabcc407c75765fa251df6be966d88354962a8d666fa721c1492d56bfd81",
+      "wild": []
+    },
+    "find-profile-by-name-limit-0": {
+      "digest": "118189fc7427adbd438e1105550f12ccaacf87d83504e1123fc4153a51445459",
+      "wild": []
+    },
+    "find-profile-by-name-limit-1": {
+      "digest": "155a037ecdc9293239a53fd6be015864c4a802a1915cbb5968b67da5e2c28a8d",
+      "wild": []
+    },
+    "find-profile-by-name-limit-50": {
+      "digest": "31a33b090a07a04a595c6bfad5e33cbb17bcb4a39e491f816603b0c6a5b2b654",
+      "wild": []
+    },
+    "find-profile-by-name-limit-51": {
+      "digest": "c5fc7683507ded91f84c48c513f8a497e699bfebc3343b72273d9a926a6e6226",
+      "wild": []
+    },
+    "find-profile-by-name-limit-frac": {
+      "digest": "7dd62bd239a512ca4d2388e779398d64152a6ccb12e46b7ad6e8e361ae8f7072",
+      "wild": []
+    },
+    "find-profile-by-name-limit-neg-frac": {
+      "digest": "95c5c1e6b20de25053683d9c57adf889876b9cd66f2ec6011ab132ac72ca73be",
+      "wild": []
+    },
+    "find-profile-by-name-limit-string": {
+      "digest": "687dc5624581305723effc0d9b93e4a31f462d7df5cfa0a2da3f73f567d89861",
+      "wild": []
+    },
+    "find-profile-by-name-nel-not-trimmed": {
+      "digest": "f66b17bac76344919c4ba661648c7e409e9972e6b26f62d413aa476a7e82e400",
+      "wild": []
+    },
+    "find-profile-by-name-numeric-id": {
+      "digest": "c8d636eb5fb10689958fead93b781642627732910fe0d2ad3673c0a3fd379f7e",
+      "wild": []
+    },
+    "find-profile-by-name-sigma": {
+      "digest": "b27ee4500fcbde521ab88eedad327dc3946a9164a7dc2fff5f5608c1288c8892",
+      "wild": []
+    },
+    "find-profile-by-name-substring": {
+      "digest": "17973a54101f3e0d1fafd384fe36420f68ff74da0cd8ab0b773104b192fdfff3",
+      "wild": []
+    },
+    "float-id": {
+      "digest": "8f81dd25c9b6946fa2587b50effc071bd47e8924c45b7abc39c1e3c950e84a6e",
+      "wild": []
+    },
+    "forwarded-stop-profile": {
+      "digest": "a34a7aef3a87cb998479cabfb1fa7bc509688433570b8eaef089da82bc8a5be7",
+      "wild": []
+    },
+    "get-automation-project-missing": {
+      "digest": "5c333ba8f926b7e83f33c13f9ed957cc78a918c4464476c94e9552b3bdb643db",
+      "wild": []
+    },
+    "get-automation-project-ok": {
+      "digest": "dc9e3583234e098fb6ce7ad97695cb51735a1a14cf975063894621d32e209770",
+      "wild": []
+    },
+    "get-profile-404": {
+      "digest": "f779d36d764ef3f82f8cbf38d1b58523d854c0fc37ef463cf35e3c542acedcc7",
+      "wild": []
+    },
+    "get-profile-500-json-no-error": {
+      "digest": "2a590d707c0b3d832768240c5117420771c34f4b3f97f65f3fd661e50b8087b7",
+      "wild": []
+    },
+    "get-profile-500-text": {
+      "digest": "4d33859827c6b493972879f276678972ce63451b4328b7ae9b7e0da9cfcc2d05",
+      "wild": []
+    },
+    "get-profile-empty-body": {
+      "digest": "f8413fa4b4305f2099406cff375fc8647e608b36953be0b1874523729eb79883",
+      "wild": []
+    },
+    "get-profile-missing-id": {
+      "digest": "b66e274542a58441aa1716bac3faa37e5588824e3499b15bfda527cdfac21370",
+      "wild": []
+    },
+    "get-profile-null-id": {
+      "digest": "92299523d2d74d74adccf8a3f7c7aabb17bf2c0b72cbe28ad9143874639cd3ae",
+      "wild": []
+    },
+    "get-profile-number-id": {
+      "digest": "ecf97f79340c08db4eab17c9febb15bd91a3b3807fa8d6b66d687006d3bb13b6",
+      "wild": []
+    },
+    "get-profile-ok": {
+      "digest": "50cb013c1168b41455477db6ad9d06751dfafcb91912a319d17eada8120f4cb6",
+      "wild": []
+    },
+    "get-profile-path-normalize": {
+      "digest": "2b0e790a3b6368404ca48b44d7aa92ff889d7774f54de23121719bc05539b60e",
+      "wild": []
+    },
+    "get-profile-text-body": {
+      "digest": "2d1f5ba43745a1aad139bf724bbfa767efab1c1a6366962494e41177805ee82a",
+      "wild": []
+    },
+    "get-profile-unicode": {
+      "digest": "99cf2b4f99b93c80435b72503fe99ee9947eeb9d57ada6d5e6c4e87984f3eaa8",
+      "wild": []
+    },
+    "health-check-no-token": {
+      "digest": "2c1689cee68cab394a09f72d920e4f9ab31470b940f1905bfec7f308bff48ffd",
+      "wild": []
+    },
+    "health-check-token": {
+      "digest": "6dbe02620a108c9c1fe30cfc80400ee60ef51c945c01d43cb89f9b579325ed46",
+      "wild": []
+    },
+    "list-automation-projects-ok": {
+      "digest": "e4270aa0cf06b7ed14f4be6da612d388704a2bbbb9cd603726a68e09caaaf5be",
+      "wild": []
+    },
+    "list-bookmarks-ok": {
+      "digest": "8dbff6cb3b1eb8d483700d3fb1cb3821bf5049620cc40fb20cf7db2e97ca98f2",
+      "wild": []
+    },
+    "list-extensions-ok": {
+      "digest": "5c2aaf3558cc5d53853b3fb353d7908ae28f74046ed6744507df85401ff18b09",
+      "wild": []
+    },
+    "list-fingerprints-ok": {
+      "digest": "be1f0735f363ae049ad82ec1a5702de7ad4f8bf3eeff9edb053bcf38ed2795f0",
+      "wild": []
+    },
+    "list-folders-ok": {
+      "digest": "43b3c38eabc3638197deef41786b9cc6f20a18f0dc1eeab9a1f9bbfb17dc633f",
+      "wild": []
+    },
+    "list-profiles-no-args": {
+      "digest": "ab9d328908fb32bb1cab5b9f2c83d010d07bbe36e0ed0aa5f1d46049a6db1b68",
+      "wild": []
+    },
+    "list-profiles-no-token": {
+      "digest": "2d9fb9891232d65906b209d128f43bde75979bb216b0951566ba5363397e8ef4",
+      "wild": []
+    },
+    "list-profiles-ok": {
+      "digest": "719825b938c4be17aa82445f2022bee960573a92a11574b62b492db8c6df7380",
+      "wild": []
+    },
+    "list-proxies-ok": {
+      "digest": "1f156fd653bfaff8539e30ee7ba10d87a5e600b5b1960b5af74afa243c3e1c39",
+      "wild": []
+    },
+    "list-running-ok": {
+      "digest": "e2caa93bf5d9427919fd478bd0bf797e0d98e750003af16d56b91c4d41181e59",
+      "wild": []
+    },
+    "list-tags-ok": {
+      "digest": "bf9d46085a8281c844d7c069b2a5779eb8ae77cb1cb8290f5ecffd334a801459",
+      "wild": []
+    },
+    "list-trash-ok": {
+      "digest": "817d86ecafe400191cc6a8725d5c1a2d201751b660a29de8996bf1c67014017f",
+      "wild": []
+    },
+    "new-fingerprint-bad": {
+      "digest": "908bb68fbe11f0eaacb651ed20a3629e5305ee4d360e85433a5a883a02e19fe3",
+      "wild": []
+    },
+    "new-fingerprint-default": {
+      "digest": "3e354a865b144275663283175ea29a8a98b3a9443df7aeaa7cd6344f63db60db",
+      "wild": []
+    },
+    "new-fingerprint-macos": {
+      "digest": "8ceaacac7103713da3bc92fe2e2e24808562f93dccec5863cbc62f18ee6c048d",
+      "wild": []
+    },
+    "ping": {
+      "digest": "c974ede8a5821418bd76e464389ae72b538b0392a485ce37fa892e47239425c5",
+      "wild": []
+    },
+    "purge-profile-gone": {
+      "digest": "d11c5c88af04b615f7c59f403d2dd9909efb407a25aae62295a844057e6fd9ef",
+      "wild": []
+    },
+    "purge-profile-ok": {
+      "digest": "47bc04b92edd953d1e41cc8ec902dfcc6897ad1fed6e8b06557e6da5464b6ca6",
+      "wild": []
+    },
+    "rename-folder-ok": {
+      "digest": "6a321511e9dd7a08c409b71901d647fc788405280212683a41c88fc9a62fe0d4",
+      "wild": []
+    },
+    "restore-profile-ok": {
+      "digest": "2499ee18a45755ba19ae0bb9f14dd803fca5ca670d92a877e5474e004cf75ca5",
+      "wild": []
+    },
+    "save-bookmark-missing-url": {
+      "digest": "9b416761dc5bb64fe7edcbdefcb66989581e84100a79caa52c87abe7af0ef400",
+      "wild": []
+    },
+    "save-bookmark-ok": {
+      "digest": "8cee362f2365b527abbd1ef93f62bf02e58f9e04a8d32e5d03f7a864aeb32a66",
+      "wild": []
+    },
+    "save-tag-missing": {
+      "digest": "0984c17600b7bea6d0f136178f86b5c311aa1719c905e13c8588b8f3ba10e7db",
+      "wild": []
+    },
+    "save-tag-ok": {
+      "digest": "7809804eec021be0399bc38e1a22658e8abbf6099b84bd13901f025292d604de",
+      "wild": []
+    },
+    "set-profile-tags-bad": {
+      "digest": "14dd0609b44cf306fef0e8ff1e0c933a2f0ff89f2ffe9ec43802af2d086d6bb7",
+      "wild": []
+    },
+    "set-profile-tags-clear": {
+      "digest": "005c6db8bfd23727e5e89a609f07b6f5256e5ea06f6e30e67d8356a2293c49d3",
+      "wild": []
+    },
+    "set-profile-tags-ok": {
+      "digest": "fd456ccf25eb488668e8c4e813475ad83455b84d6729a324ba5d83baa0133f67",
+      "wild": []
+    },
+    "start-profile-headless": {
+      "digest": "7592e5cc18e7806f4aa39c3cc0588bfd5627a75cbd229bdfc025dd8b28c996e4",
+      "wild": []
+    },
+    "start-profile-redacts": {
+      "digest": "4912a08b75456817134e3a9380a3ad33670c3a6d53eb35d3f346f8fc7ee0c44e",
+      "wild": []
+    },
+    "startup-status-ok": {
+      "digest": "85d0d2523602434c3c20f01cc03116c319bb66c0ea256709accf6ae0fc4beae2",
+      "wild": []
+    },
+    "string-id": {
+      "digest": "90467e65cf07c058fdbafb3293a4102ab632c3c1df4f17926f0e279b9abff866",
+      "wild": []
+    },
+    "tools-list": {
+      "digest": "af2b56e4368149d81c7c0ecc406a86c2c5f4ed620bf9a73745981c5c1a220666",
+      "wild": []
+    },
+    "unknown-tool": {
+      "digest": "462dd99529c0e2313c4a742341ceb7468023f3814add8d27e99cae7916823ce7",
+      "wild": []
+    }
+  }
+}

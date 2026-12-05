@@ -1,0 +1,317 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "index",
+  "run": [
+    "node",
+    "mcp/index.js"
+  ],
+  "normalizers": {
+    "api": "http://127\\.0\\.0\\.1:\\d+"
+  },
+  "timeout_secs": 30,
+  "effects": {
+    "http": true,
+    "env": {
+      "SHARDX_API": "http-url"
+    },
+    "http_responses": [
+      {
+        "method": "GET",
+        "path": "/health",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"ok\":true,\"version\":\"0.0.0-test\",\"capabilities\":[\"launch-instance-ownership-v1\"]}\n"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[\n  {\"id\":\"p-1\",\"name\":\"Alpha Shop\",\"folder\":\"Work\",\"running\":false,\"cdp\":null,\"tags\":[\"vip\"],\"score\":1.0,\"big\":12345678901234567890,\"neg\":-0.0,\"tiny\":1e-7,\"huge\":1e21,\"exp\":1.5e300},\n  {\"id\":\"p-2\",\"name\":\"alpha shop 2\",\"folder\":null,\"running\":true,\"cdp\":{\"http_url\":\"http://127.0.0.1:9222\",\"web_socket_debugger_url\":\"ws://127.0.0.1:9222/devtools/browser/x\"}},\n  {\"id\":\"p-3\",\"name\":\"Ñandú ΣΟΦΟΣ\",\"running\":1},\n  {\"id\":\"p-4\",\"name\":\"İstanbul Store\",\"folder\":\"Ünï\"},\n  {\"id\":\"p-5\",\"name\":\"Kelvin Lab\",\"running\":0},\n  {\"id\":42,\"name\":\"Numeric Id\"},\n  {\"id\":\"p-7\",\"name\":\"Line Sep \\\"quoted\\\" \\\\ back\\ttab \\u0001 😀\"}\n]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/running",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[\n  {\"profile_id\":\"p-2\",\"pid\":111,\"cdp\":{\"http_url\":\"http://127.0.0.1:9222\",\"web_socket_debugger_url\":\"ws://127.0.0.1:9222/devtools/browser/x\"}},\n  {\"profile_id\":\"p-3\",\"pid\":222}\n]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/startup",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"enabled\":false,\"registered\":false,\"start_minimized\":true,\"api\":\"embedded\",\"mcp\":\"client-spawned\"}\n"
+      },
+      {
+        "method": "PUT",
+        "path": "/startup",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"enabled\":false,\"registered\":false,\"start_minimized\":true,\"api\":\"embedded\",\"mcp\":\"client-spawned\"}\n"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/missing",
+        "status": 404,
+        "content_type": "application/json",
+        "body": "{\"error\":\"profile not found\"}"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/text",
+        "status": 200,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "hello plain text"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/empty",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/boom",
+        "status": 500,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "Internal oops"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/boom-json",
+        "status": 502,
+        "content_type": "application/json",
+        "body": "{\"detail\":\"bad gateway\"}"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/*/cookies",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"name\":\"sid\",\"value\":\"fake-cookie-value\",\"domain\":\".example.test\",\"path\":\"/\",\"expires\":1767225600.5,\"secure\":true,\"httpOnly\":true}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/profiles/*",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"id\":\"p-1\",\"name\":\"Alpha Shop\",\"notes\":\"fake\",\"fingerprint\":{\"platform\":\"Windows\",\"screen\":{\"width\":1920,\"height\":1080,\"dpr\":1.25}},\"launch\":{},\"order\":{\"b\":1,\"10\":2,\"2\":3,\"01\":4,\"-1\":5,\"4294967295\":6,\"4294967294\":7,\"1.5\":8,\"0\":9},\"dup\":1,\"dup\":2,\"bom\":\"﻿\"}\n"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/*/start",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"pid\":333,\"cdp\":{\"http_url\":\"http://127.0.0.1:9333\",\"web_socket_debugger_url\":\"ws://127.0.0.1:9333/devtools/browser/y\"},\"launch_instance_token\":\"fake-launch-instance-token\",\"headless\":false}\n"
+      },
+      {
+        "method": "GET",
+        "path": "/fingerprint/new*",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"fingerprint\":{\"platform\":\"Linux\",\"platform_version\":\"6.1.0\",\"cpu\":8,\"ram\":16,\"screen\":{\"width\":1366,\"height\":768}}}\n"
+      },
+      {
+        "method": "DELETE",
+        "path": "/tags/gone",
+        "status": 204
+      },
+      {
+        "method": "DELETE",
+        "path": "/trash/gone",
+        "status": 410,
+        "content_type": "application/json",
+        "body": "{\"error\":\"already purged\"}"
+      },
+      {
+        "method": "GET",
+        "path": "/automation/projects/*",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"id\":\"a/b\",\"name\":\"Demo flow\",\"blocks\":[{\"id\":\"b1\",\"type\":\"navigate\",\"url\":\"https://example.test\"}]}\n"
+      },
+      {
+        "method": "GET",
+        "path": "/tags",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/fingerprints",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/folders",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/proxies",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/extensions",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/bookmarks",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/trash",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      },
+      {
+        "method": "GET",
+        "path": "/automation/projects",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "[{\"id\":\"x-1\",\"name\":\"Sample\",\"count\":3},{\"id\":\"x-2\",\"name\":\"Mẫu thử\",\"count\":0}]\n"
+      }
+    ]
+  },
+  "recorded": [
+    "tools-list",
+    "ping",
+    "unknown-tool",
+    "forwarded-stop-profile",
+    "arguments-array",
+    "arguments-null",
+    "string-id",
+    "float-id",
+    "health-check-token",
+    "health-check-no-token",
+    "list-profiles-no-token",
+    "create-profile-no-token",
+    "startup-status-ok",
+    "configure-startup-on",
+    "configure-startup-off-min",
+    "configure-startup-bad",
+    "configure-startup-missing",
+    "list-profiles-ok",
+    "list-profiles-no-args",
+    "find-profile-by-name-substring",
+    "find-profile-by-name-exact",
+    "find-profile-by-name-exact-miss",
+    "find-profile-by-name-by-id",
+    "find-profile-by-name-numeric-id",
+    "find-profile-by-name-blank",
+    "find-profile-by-name-js-trim",
+    "find-profile-by-name-nel-not-trimmed",
+    "find-profile-by-name-sigma",
+    "find-profile-by-name-dotted-i",
+    "find-profile-by-name-kelvin",
+    "find-profile-by-name-limit-1",
+    "find-profile-by-name-limit-50",
+    "find-profile-by-name-bad-query",
+    "find-profile-by-name-limit-0",
+    "find-profile-by-name-limit-51",
+    "find-profile-by-name-limit-frac",
+    "find-profile-by-name-limit-neg-frac",
+    "find-profile-by-name-limit-string",
+    "find-profile-by-name-extra-key",
+    "ensure-profile-started-running-with-cdp",
+    "ensure-profile-started-running-no-cdp",
+    "ensure-profile-started-not-running",
+    "ensure-profile-started-query-unique",
+    "ensure-profile-started-query-ambiguous",
+    "ensure-profile-started-query-none",
+    "ensure-profile-started-empty",
+    "ensure-profile-started-empty-id-uses-query",
+    "ensure-profile-started-numeric-id-match",
+    "ensure-profile-started-bad-headless",
+    "get-profile-ok",
+    "get-profile-404",
+    "get-profile-text-body",
+    "get-profile-empty-body",
+    "get-profile-500-text",
+    "get-profile-500-json-no-error",
+    "get-profile-path-normalize",
+    "get-profile-unicode",
+    "get-profile-missing-id",
+    "get-profile-null-id",
+    "get-profile-number-id",
+    "new-fingerprint-default",
+    "new-fingerprint-macos",
+    "new-fingerprint-bad",
+    "create-profile-minimal",
+    "create-profile-launch",
+    "create-profile-full",
+    "create-profile-fp-string-launch",
+    "create-profile-fp-number-launch",
+    "create-profile-fp-bool-launch",
+    "create-profile-fp-array-launch",
+    "create-profile-fp-zero",
+    "create-profile-fp-null",
+    "create-profile-bad",
+    "create-temporary-profile-empty",
+    "create-temporary-profile-full",
+    "create-temporary-profile-noise-bad",
+    "create-temporary-profile-noise-array",
+    "create-temporary-profile-noise-unknown-keys",
+    "create-temporary-profile-noise-order",
+    "edit-profile-partial",
+    "edit-profile-clear",
+    "edit-profile-fingerprint",
+    "edit-profile-missing-id",
+    "edit-profile-integer-keys",
+    "delete-profile-ok",
+    "start-profile-redacts",
+    "start-profile-headless",
+    "list-running-ok",
+    "list-fingerprints-ok",
+    "list-tags-ok",
+    "save-tag-ok",
+    "save-tag-missing",
+    "delete-tag-encoded",
+    "delete-tag-no-content",
+    "set-profile-tags-ok",
+    "set-profile-tags-clear",
+    "set-profile-tags-bad",
+    "list-folders-ok",
+    "rename-folder-ok",
+    "delete-folder-keep",
+    "delete-folder-delete",
+    "list-proxies-ok",
+    "add-proxy-string",
+    "add-proxy-fields",
+    "add-proxy-frac-port",
+    "add-proxy-bad",
+    "delete-proxy-ok",
+    "list-extensions-ok",
+    "add-extension-url",
+    "add-extension-path",
+    "add-extension-empty",
+    "delete-extension-ok",
+    "list-bookmarks-ok",
+    "save-bookmark-ok",
+    "save-bookmark-missing-url",
+    "delete-bookmark-ok",
+    "list-trash-ok",
+    "restore-profile-ok",
+    "purge-profile-gone",
+    "purge-profile-ok",
+    "export-cookies-ok",
+    "list-automation-projects-ok",
+    "get-automation-project-ok",
+    "get-automation-project-missing"
+  ]
+}

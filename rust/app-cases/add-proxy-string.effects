@@ -1,0 +1,4 @@
+http POST http://sink/proxies
+content-type: application/json
+
+{"proxy":"socks5://u:p@h:1080"}

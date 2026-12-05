@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"[\n  {\n    \"id\": \"x-1\",\n    \"name\": \"Sample\",\n    \"count\": 3\n  },\n  {\n    \"id\": \"x-2\",\n    \"name\": \"Mẫu thử\",\n    \"count\": 0\n  }\n]"}]},"jsonrpc":"2.0","id":7}
