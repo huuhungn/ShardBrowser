@@ -1,0 +1,24 @@
+[package]
+name = "shardx-mcp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Rust front door for the ShardX MCP server (stdio and Streamable HTTP): serves the API-only tools and forwards the rest to mcp/index.js."
+
+[dependencies]
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+percent-encoding = "2.3"
+# Plain HTTP only: the launcher API is on loopback.
+reqwest = { version = "0.13", default-features = false }
+ryu-js = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"

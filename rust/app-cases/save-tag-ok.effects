@@ -1,0 +1,4 @@
+http POST http://sink/tags
+content-type: application/json
+
+{"name":"vip","color":"teal"}

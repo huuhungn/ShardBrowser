@@ -1,0 +1,4 @@
+http POST http://sink/folders/Work%20Stuff%2F%C3%A9/profiles
+content-type: application/json
+
+{"name":"n","notes":"x","proxy":"socks5://h:1","proxy_id":"px","color":"teal","extensions":["e1"],"fingerprint":{"z":1,"a":2}}

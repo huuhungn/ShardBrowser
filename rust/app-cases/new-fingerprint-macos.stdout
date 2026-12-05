@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"fingerprint\": {\n    \"platform\": \"Linux\",\n    \"platform_version\": \"6.1.0\",\n    \"cpu\": 8,\n    \"ram\": 16,\n    \"screen\": {\n      \"width\": 1366,\n      \"height\": 768\n    }\n  }\n}"}]},"jsonrpc":"2.0","id":1}

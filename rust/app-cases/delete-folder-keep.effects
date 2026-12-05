@@ -1,0 +1,1 @@
+http DELETE http://sink/folders/F?delete_profiles=false

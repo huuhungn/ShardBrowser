@@ -1,0 +1,4 @@
+http POST http://sink/profiles/temporary
+content-type: application/json
+
+{"fingerprint_id":"f","platform":"Windows","proxy":"http://h:2","launch":{"k":"v"},"name":"t","folder":"F","noise":{"webgl":true,"canvas":{"enabled":true,"seed":3}}}

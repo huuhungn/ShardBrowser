@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"Server does not support task creation (required for tools/call)"}}
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{},"jsonrpc":"2.0","id":2}

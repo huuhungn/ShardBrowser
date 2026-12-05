@@ -1,0 +1,684 @@
+{
+  "scenario": "guards",
+  "steps": [
+    {
+      "name": "post-no-authorization",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "post-wrong-token",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer wrong",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "post-lowercase-scheme",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "post-token-without-scheme",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "<token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "get-other-path-no-authorization",
+      "request": {
+        "method": "GET",
+        "path": "/health",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "accept": "application/json, text/event-stream"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "foreign-host",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "evil.example",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Invalid Host header: evil.example\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "host-without-port",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Invalid Host header: 127.0.0.1\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "foreign-host-no-authorization",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "evil.example",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "www-authenticate": "Bearer"
+        },
+        "body": "{\"error\":\"unauthorized\"}"
+      },
+      "api": []
+    },
+    {
+      "name": "localhost-host-not-initialized",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "localhost:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "not-initialized",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "notification-not-initialized",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "accept-json-only",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 406,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Not Acceptable: Client must accept both application/json and text/event-stream\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "no-accept",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 406,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Not Acceptable: Client must accept both application/json and text/event-stream\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "content-type-text",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "text/plain"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Unsupported Media Type: Content-Type must be application/json\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "no-content-type",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Unsupported Media Type: Content-Type must be application/json\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "content-type-charset",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "invalid-json",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{not json"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "empty-body",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": ""
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "json-null",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "null"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON-RPC message\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "not-jsonrpc",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"hello\":1}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON-RPC message\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "wrong-jsonrpc-version",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error: Invalid JSON-RPC message\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "empty-batch",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "[]"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "batch-over-limit",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":28,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":36,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":37,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":38,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":39,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":44,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":45,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":46,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":47,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":48,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":49,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":50,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":51,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":52,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":54,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":56,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":57,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":58,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":59,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":62,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":63,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":64,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":65,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":66,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":67,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":68,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":74,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":75,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":76,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":79,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":83,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":84,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":85,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":86,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":87,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":88,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":89,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":94,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":95,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":96,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":97,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":98,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"ping\"}]"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request: Batch must not exceed 100 messages\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "batch-with-two-initialize",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}},{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request: Only one initialization request is allowed\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "get-not-initialized",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "get-wrong-accept",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 406,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Not Acceptable: Client must accept text/event-stream\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "delete-not-initialized",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "put",
+      "request": {
+        "method": "PUT",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 405,
+        "headers": {
+          "content-type": "application/json",
+          "allow": "GET, POST, DELETE"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Method not allowed.\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "options",
+      "request": {
+        "method": "OPTIONS",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream"
+        }
+      },
+      "response": {
+        "status": 405,
+        "headers": {
+          "content-type": "application/json",
+          "allow": "GET, POST, DELETE"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Method not allowed.\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "initialize-on-other-path",
+      "request": {
+        "method": "POST",
+        "path": "/anything?x=1",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"shardx\",\"version\":\"2.12.2\"}},\"jsonrpc\":\"2.0\",\"id\":0}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "ping-on-root-path",
+      "request": {
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Mcp-Session-Id header is required\"},\"id\":null}"
+      },
+      "api": []
+    }
+  ],
+  "stdout": "",
+  "stderr": "[shardx-mcp] HTTP transport on http://127.0.0.1:<port>/mcp\n"
+}

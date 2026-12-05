@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"pid\": 333,\n  \"cdp\": {\n    \"http_url\": \"[..]\",\n    \"web_socket_debugger_url\": \"ws://127.0.0.1:9333/devtools/browser/y\"\n  },\n  \"headless\": false\n}"}]},"jsonrpc":"2.0","id":1}

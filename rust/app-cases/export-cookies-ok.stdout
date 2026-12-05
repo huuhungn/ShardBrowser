@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"shardx","version":"2.12.2"}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"[\n  {\n    \"name\": \"sid\",\n    \"value\": \"fake-cookie-value\",\n    \"domain\": \".example.test\",\n    \"path\": \"/\",\n    \"expires\": 1767225600.5,\n    \"secure\": true,\n    \"httpOnly\": true\n  }\n]"}]},"jsonrpc":"2.0","id":1}

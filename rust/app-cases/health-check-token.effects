@@ -1,0 +1,4 @@
+http GET http://sink/health
+http GET http://sink/profiles
+http GET http://sink/running
+http GET http://sink/startup

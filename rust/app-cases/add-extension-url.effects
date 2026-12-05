@@ -1,0 +1,4 @@
+http POST http://sink/extensions
+content-type: application/json
+
+{"url":"abcdefghijklmnopabcdefghijklmnop"}

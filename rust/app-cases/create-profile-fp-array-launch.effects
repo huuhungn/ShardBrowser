@@ -1,0 +1,4 @@
+http POST http://sink/profiles
+content-type: application/json
+
+{"fingerprint":[1]}

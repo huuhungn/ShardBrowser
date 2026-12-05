@@ -1,0 +1,4 @@
+http PUT http://sink/profiles/p%201%2Fx/tags
+content-type: application/json
+
+{"tags":["a","b"]}

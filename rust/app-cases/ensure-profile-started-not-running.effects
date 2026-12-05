@@ -1,0 +1,5 @@
+http GET http://sink/running
+http POST http://sink/profiles/p-9/start
+content-type: application/json
+
+{"headless":false}

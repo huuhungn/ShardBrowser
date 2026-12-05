@@ -1,0 +1,4 @@
+http POST http://sink/profiles/temporary
+content-type: application/json
+
+{"noise":{"fonts":false,"audio":{"intensity":0.5,"max_offset":2.5},"sensors":true}}

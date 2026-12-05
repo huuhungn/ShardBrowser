@@ -1,0 +1,4 @@
+http PATCH http://sink/profiles/p-1
+content-type: application/json
+
+{"folder":"","proxy_id":"","color":""}

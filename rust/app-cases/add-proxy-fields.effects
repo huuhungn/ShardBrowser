@@ -1,0 +1,4 @@
+http POST http://sink/proxies
+content-type: application/json
+
+{"kind":"http","host":"h","port":8080,"username":"u","password":"p","name":"n","country":"VN","notes":"x"}

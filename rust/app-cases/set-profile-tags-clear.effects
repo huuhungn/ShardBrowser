@@ -1,0 +1,4 @@
+http PUT http://sink/profiles/p-1/tags
+content-type: application/json
+
+{"tags":[]}

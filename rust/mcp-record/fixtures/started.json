@@ -1,0 +1,1 @@
+{"pid":333,"cdp":{"http_url":"http://127.0.0.1:9333","web_socket_debugger_url":"ws://127.0.0.1:9333/devtools/browser/y"},"launch_instance_token":"fake-launch-instance-token","headless":false}

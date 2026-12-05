@@ -1,0 +1,4 @@
+http PATCH http://sink/folders/Old%2F%C3%A9
+content-type: application/json
+
+{"name":"New"}

@@ -1,0 +1,9 @@
+[
+  {"id":"p-1","name":"Alpha Shop","folder":"Work","running":false,"cdp":null,"tags":["vip"],"score":1.0,"big":12345678901234567890,"neg":-0.0,"tiny":1e-7,"huge":1e21,"exp":1.5e300},
+  {"id":"p-2","name":"alpha shop 2","folder":null,"running":true,"cdp":{"http_url":"http://127.0.0.1:9222","web_socket_debugger_url":"ws://127.0.0.1:9222/devtools/browser/x"}},
+  {"id":"p-3","name":"Ñandú ΣΟΦΟΣ","running":1},
+  {"id":"p-4","name":"İstanbul Store","folder":"Ünï"},
+  {"id":"p-5","name":"Kelvin Lab","running":0},
+  {"id":42,"name":"Numeric Id"},
+  {"id":"p-7","name":"Line Sep \"quoted\" \\ back\ttab \u0001 😀"}
+]
