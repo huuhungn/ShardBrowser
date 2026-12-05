@@ -1,7 +1,34 @@
 # Changelog
 
-## Unreleased
+## v2.13.0
 
+A feature release for this fork: Team and the Patch log page are gone, the MCP
+server is a native `shardx-mcp` binary, the launcher checks every archive it
+downloads against a SHA-256, and the engine moves to Chromium 158.0.8127.36.
+
+- Team removed: the team server, fleet sync, shared credentials and the Team
+  pages are gone from this fork, along with the `shardx-team-server` release
+  assets. Local profiles, automation, window sync, backup and the SDKs are
+  unchanged.
+- The Patch log page is removed; this changelog is the release record.
+- MCP: clients run `shardx-mcp` (`shardx-mcp.exe` on Windows), shipped in
+  `ShardX-MCP.tar.gz` for Windows and Linux. It answers the 37 tools that only
+  call the automation API natively, over stdio and over the HTTP mode
+  (`MCP_HTTP_PORT`), and starts `index.js` beside it for the browser tools.
+  `tools/list` keeps all 118 tools in the same order. Register it with
+  `command` set to the binary and no `args`; the launcher reports a Codex or
+  Hermes entry that still runs `node index.js` as needing repair, and an MCP
+  folder without the binary as needing an update. Action needed: re-register
+  every other MCP client (Claude Code, Claude Desktop, Cursor, your own
+  config) with `shardx-mcp` as the command; an entry that still runs
+  `node index.js` loses the 37 API tools.
+- Security: the launcher refuses a `ShardX-MCP.tar.gz` whose SHA-256 does not
+  match the release's `SHA256SUMS.txt`, or that the manifest does not list,
+  before extracting anything. Extraction also skips links and any path that
+  leaves the MCP folder.
+- Security: the MCP package moves to `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), and the launcher's build tooling
+  to `cross-spawn` 7.1.2 and `minimatch` 11.0.10 (GHSA-cf2h-pxjq-68xw).
 - Automation API and MCP: tags can be made, recolored, deleted and assigned.
   `POST /tags` (name and color), `DELETE /tags/{name}` and
   `PUT /profiles/{id}/tags` join `GET /tags`, and the MCP server gains
@@ -27,9 +54,9 @@
 - Security: the MCP server's HTTP mode (`MCP_HTTP_PORT`) requires
   `Authorization: Bearer <SHARDX_TOKEN>` and a loopback `Host`, and does not
   start without `SHARDX_TOKEN`. The default stdio mode is unchanged.
-- Security: the launcher and the team server move to `url` 2.5.9 (stack overflow
-  in `Url::origin()` on nested `blob:` URLs, RUSTSEC-2026-0592), and the launcher
-  to `cookie` 0.18.3 (repeating private-cookie nonces after a fork,
+- Security: the launcher moves to `url` 2.5.9 (stack overflow
+  in `Url::origin()` on nested `blob:` URLs, RUSTSEC-2026-0592) and
+  `cookie` 0.18.3 (repeating private-cookie nonces after a fork,
   RUSTSEC-2026-0594).
 - Engine: **Chromium 158.0.8127.36 (upstream v2.1.6).** The shared engine
   bucket has served this build since 2026-11-23 while `runtime.json` named 157,
