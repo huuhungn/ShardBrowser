@@ -9,7 +9,7 @@
 // Each scenario starts the server once with a fake token against a mock launcher API that
 // answers like rust-anything's sink in record.sh (same routes, same fixtures).
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -22,6 +22,16 @@ const casesDir = path.join(repo, "rust", "app-cases-http");
 const TOKEN = "fake-token-for-recording";
 const AUTH = `Bearer ${TOKEN}`;
 const UNKNOWN_SESSION = "00000000-0000-4000-8000-000000000000";
+
+// An empty SHARDX_TOKEN falls back to HKCU\Environment on Windows (index.js and Rust alike),
+// so the no-token cases would test the authenticated branch: refuse instead.
+if (process.platform === "win32") {
+  try {
+    execFileSync("reg", ["query", "HKCU\\Environment", "/v", "SHARDX_TOKEN"], { stdio: "ignore" });
+    console.error("SHARDX_TOKEN is set in HKCU\\Environment: the no-token cases cannot run here. Use a machine or user without it.");
+    process.exit(2);
+  } catch {}
+}
 const KEPT_HEADERS = [
   "content-type",
   "cache-control",
