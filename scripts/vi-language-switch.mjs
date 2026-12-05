@@ -25,8 +25,7 @@ const SCREENS = [
   ["settings", "Cài đặt"],
 ];
 
-// Words that are English on purpose: product names, protocol tokens, and the
-// patch log's upstream commit subjects.
+// Words that are English on purpose: product names and protocol tokens.
 const ALLOWED = [
   "ShardX", "ProxyShard", "Chrome", "Chromium", "Windows", "Linux", "macOS",
   "HTTP", "HTTPS", "SOCKS5", "Header", "User-Agent", "WebGL", "WebRTC", "Canvas",

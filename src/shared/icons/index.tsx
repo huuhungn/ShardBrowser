@@ -42,9 +42,7 @@ import {
   Link04Icon,
   Link01Icon,
   PauseIcon as HugePauseIcon,
-  SparklesIcon,
   StarIcon,
-  LockIcon,
   PuzzleIcon,
   Bookmark02Icon,
   Delete03Icon,
@@ -71,7 +69,6 @@ export const NavShopIcon = make(ShoppingCart01Icon);
 export const NavFingerprintsIcon = make(FingerPrintIcon);
 export const NavSettingsIcon = make(Settings01Icon);
 export const DocsIcon = make(BookOpen01Icon);
-export const NavPatchLogIcon = make(SparklesIcon);
 export const NavExtensionsIcon = make(PuzzleIcon);
 export const NavBookmarksIcon = make(Bookmark02Icon);
 export const NavTrashIcon = make(Delete03Icon);
@@ -102,7 +99,6 @@ export const FolderIcon = make(Folder01Icon);
 export const InfoIcon = make(InformationCircleIcon);
 export const WarningIcon = make(Alert02Icon);
 export const StarOutlineIcon = make(StarIcon);
-export const LockedIcon = make(LockIcon);
 export const ChevronDownIcon = make(ArrowDown01Icon);
 export const DeleteIcon = make(Delete02Icon);
 export const GlobeIcon = make(Globe02Icon);

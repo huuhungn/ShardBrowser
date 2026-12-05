@@ -8,7 +8,6 @@ export type Section =
   | "extensions"
   | "bookmarks"
   | "trash"
-  | "patchlog"
   | "team"
   | "settings";
 
