@@ -70,8 +70,16 @@ fn http_mode() -> bool {
 #[tokio::main]
 async fn main() {
     let entry = node_entry();
-    // The kill switch, and HTTP mode, which only the Node server offers: run it alone.
-    if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") || http_mode() {
+    // Only the Node server offers HTTP. Run it directly: a child of this process would outlive
+    // it on Windows when this process is killed, keeping the port.
+    if http_mode() {
+        eprintln!(
+            "[shardx-mcp] HTTP mode (MCP_HTTP_PORT) is served by mcp/index.js: run `node mcp/index.js`"
+        );
+        std::process::exit(1);
+    }
+    // The kill switch: Node alone, on this process's own stdio, so it ends when the client does.
+    if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") {
         let status = std::process::Command::new("node")
             .arg(entry.unwrap_or_else(|| "mcp/index.js".into()))
             .status();
@@ -211,8 +219,16 @@ async fn main() {
                 });
                 in_flight.insert(key, task);
             }
-            (Some("notifications/cancelled"), None)
-                if rust_calls_cancel(&rust_calls, params.and_then(|p| p.get("requestId"))) => {}
+            (Some("notifications/cancelled"), None) => {
+                let request_id = params.and_then(|p| p.get("requestId"));
+                if !rust_calls_cancel(&rust_calls, request_id) {
+                    // Node sends nothing for a request it cancelled: stop waiting for it.
+                    if let Some(request_id) = request_id {
+                        node.lock().unwrap().pending.remove(&id_key(request_id));
+                    }
+                    forward(&mut child_stdin, &raw).await;
+                }
+            }
             (Some(method), Some(id)) => {
                 let forwarded = {
                     let mut node = node.lock().unwrap();
