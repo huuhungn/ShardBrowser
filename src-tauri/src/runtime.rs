@@ -657,9 +657,6 @@ fn migrate_all_to(
     android_version: Option<&str>,
     desktop_versions: Option<&DesktopVersions>,
 ) -> usize {
-    // Profile files are rewritten here without a claim; a downgrade in flight
-    // is moving them, so the two take turns.
-    let _flow = crate::team::downgrade::exclusive();
     let mut n = 0;
     if let Ok(d) = crate::store::profiles_dir() {
         n += migrate_dir_to(
@@ -1861,61 +1858,6 @@ mod tests {
         assert_eq!(applied_after(true, "new", Some("old")), Some("new"));
         assert_eq!(applied_after(false, "new", Some("old")), Some("old"));
         assert_eq!(applied_after(false, "new", None), None);
-    }
-
-    /// NEW-D: waiting for a downgrade flow does not hold up an async thread.
-    #[test]
-    fn the_profile_migration_waits_off_the_async_thread() {
-        let _config = crate::store::config_root_test_lock()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        crate::store::set_config_root(Some(dir.path().join("config")));
-        let flow = crate::team::downgrade::exclusive();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let worker = tokio::spawn(migrate_all_blocking(
-                "1.0.0".into(),
-                None,
-                None,
-                None,
-                None,
-                None,
-            ));
-            // The only async thread is free to run other work meanwhile.
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            assert!(!worker.is_finished());
-            drop(flow);
-            worker.await.unwrap();
-        });
-        crate::store::set_config_root(None);
-    }
-
-    /// The migration rewrites profile files without a claim, so it waits for a
-    /// downgrade that is moving them.
-    #[test]
-    fn the_profile_migration_waits_for_a_downgrade_in_flight() {
-        let _config = crate::store::config_root_test_lock()
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        crate::store::set_config_root(Some(dir.path().join("config")));
-        let flow = crate::team::downgrade::exclusive();
-        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = finished.clone();
-        let worker = std::thread::spawn(move || {
-            migrate_all_to("1.0.0", None, None, None, None, None);
-            seen.store(true, std::sync::atomic::Ordering::SeqCst);
-        });
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
-        drop(flow);
-        worker.join().unwrap();
-        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
-        crate::store::set_config_root(None);
     }
 
     /// #114: a network that accepts the connection and never answers used to

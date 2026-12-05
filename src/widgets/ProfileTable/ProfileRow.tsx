@@ -7,7 +7,6 @@ import { CountryFlag } from "../../shared/ui/CountryFlag";
 import { fmtTs, fmtUptime } from "../../shared/lib/utils";
 import { useProfile, type ProfileMeta } from "../../entities/profile";
 import { TagChip } from "../../entities/tag";
-import { useTeam, canSyncProfiles, syncBlockedReason } from "../../entities/team";
 import type { ProxyEntry } from "../../entities/proxy";
 import { ProfileInlineEditor, ProfileRowActions } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
@@ -37,12 +36,6 @@ export function ProfileRow({ profile, proxy, onMenu }: {
   const exportCookies = useProfile((s) => s.exportCookies);
   const backupProfile = useProfile((s) => s.backupProfile);
   const restoreProfile = useProfile((s) => s.restoreProfile);
-  const pushProfile = useProfile((s) => s.pushProfile);
-  const pullProfile = useProfile((s) => s.pullProfile);
-  const teamReady = useTeam(canSyncProfiles);
-  // An enrolled device that still cannot sync gets the entries, greyed with
-  // the reason, rather than silently missing menu items.
-  const syncBlocked = useTeam(syncBlockedReason);
   const importCookies = useProfile((s) => s.importCookies);
   const copyCdpHttpUrl = useProfile((s) => s.copyCdpHttpUrl);
   const copyDevToolsInspectUrl = useProfile((s) => s.copyDevToolsInspectUrl);
@@ -83,21 +76,6 @@ export function ProfileRow({ profile, proxy, onMenu }: {
       onClick: () => restoreProfile(p),
       disabledReason: isRunning ? t("profileTable.stopTheProfileFirst") : undefined,
     },
-    ...(teamReady || syncBlocked
-      ? [
-          { sep: true, label: "", onClick: () => {} },
-          {
-            label: t("profileTable.pushToTeam"),
-            onClick: () => pushProfile(p),
-            disabledReason: syncBlocked ?? (isRunning ? t("profileTable.stopTheProfileFirst") : undefined),
-          },
-          {
-            label: t("profileTable.pullFromTeam"),
-            onClick: () => pullProfile(p),
-            disabledReason: syncBlocked ?? (isRunning ? t("profileTable.stopTheProfileFirst") : undefined),
-          },
-        ]
-      : []),
     { sep: true, label: "", onClick: () => {} },
     // Only meaningful while the engine is up and exposing a debugger port.
     {

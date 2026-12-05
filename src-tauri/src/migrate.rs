@@ -53,16 +53,10 @@ pub fn run(app: &tauri::AppHandle, dst: &Path) -> Result<u64> {
     out
 }
 
-/// Runs `work` as the one move of the data root: the flag is up for all of it,
-/// no downgrade flow runs meanwhile (it holds their lock, and they refuse
-/// while the flag is up), none is recorded, as checked under that lock, and no
-/// profile launches or changes (it holds every profile's claim).
+/// Runs `work` as the one move of the data root: the flag is up for all of it
+/// and no profile launches or changes (it holds every profile's claim).
 pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     let _flag = Migrating::raise()?;
-    let Some(_flow) = crate::team::downgrade::try_exclusive() else {
-        anyhow::bail!(crate::errcode::code("migrate.downgradeRunning"));
-    };
-    refuse_while_journals()?;
     let _profiles = crate::profile::begin_data_root_move()?;
     work()
 }
@@ -83,24 +77,6 @@ impl Drop for Migrating {
     fn drop(&mut self) {
         MIGRATING.store(false, Ordering::SeqCst);
     }
-}
-
-/// A saved downgrade or restore names paths inside the current data root, and
-/// a rollback or resume that finds them elsewhere would leave a profile
-/// stranded: the root does not move while one is recorded.
-pub(crate) fn refuse_while_journals() -> Result<()> {
-    if crate::team::downgrade::journals_exist()? {
-        anyhow::bail!(crate::errcode::code("migrate.downgradeJournal"));
-    }
-    // A clone kept by a rolled-back downgrade lives in the archive of the
-    // current root; a person decides what becomes of it before the root moves.
-    if let Some(kept) = crate::team::downgrade::retired_clone()? {
-        anyhow::bail!(crate::errcode::code_with(
-            "migrate.retiredClone",
-            &[("path", &kept.display().to_string())]
-        ));
-    }
-    Ok(())
 }
 
 fn do_run(app: &tauri::AppHandle, dst: &Path) -> Result<u64> {

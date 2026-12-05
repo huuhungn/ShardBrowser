@@ -8,7 +8,6 @@ export type Section =
   | "extensions"
   | "bookmarks"
   | "trash"
-  | "team"
   | "settings";
 
 export type ToastAction = { label: string; onClick: () => void };

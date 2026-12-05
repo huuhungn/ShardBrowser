@@ -16,7 +16,6 @@ import {
   profileSetPin, profileSetFolder, profileSetTags, profileBindProxy, profileImport,
   profileCreateFromTemplate, processList, processKill, launch, launchCancel, syncLaunch,
   folderDelete, cookiesExportToFile, cookiesImport,
-  profileSyncStatus, profileSyncPush, profileSyncPull,
   profileBackupCreate, profileBackupInspect, profileBackupRestore,
   devtoolsContext, devtoolsActivate, type CdpInfo,
 } from "../model/api";
@@ -125,8 +124,6 @@ export type ProfileStore = {
   exportCookies: (p: ProfileMeta) => Promise<void>;
   backupProfile: (p: ProfileMeta) => Promise<void>;
   restoreProfile: (p: ProfileMeta) => Promise<void>;
-  pushProfile: (p: ProfileMeta) => Promise<void>;
-  pullProfile: (p: ProfileMeta) => Promise<void>;
   importCookies: (p: ProfileMeta) => Promise<void>;
 
   setProfileFolder: (id: string, f: string) => Promise<void>;
@@ -511,61 +508,6 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       await profileBackupRestore(p.id, path, passphrase);
       toast.ok(t("profile.profileRestored"));
       get().reload();
-    } catch (e) { toast.err(safeUiError(e)); }
-  },
-
-  // Push a profile to the team server. The passphrase is the shared secret
-  // between devices: whoever pulls this profile must type the same one.
-  pushProfile: async (p) => {
-    if (get().running[p.id]) { toast.err(t("profile.stopTheProfileBeforePushingIt")); return; }
-    try {
-      // Read the remote version first. Pushing from a stale base is what the
-      // server refuses, and showing the version is how the user learns that
-      // another device published in the meantime.
-      const remote = await profileSyncStatus(p.id);
-      const base = remote?.version ?? 0;
-      // Always ask: push never seals under a fleet key cached from the team
-      // server, which cannot yet prove who issued it.
-      const passphrase = await passphraseModal({
-        title: base === 0 ? t("profile.encryptProfileForTheTeam") : t("profile.pushOverVersion", { v: base }),
-        message:
-          t("profile.passphraseShared") +
-          t("profile.itIsNotStoredAnywhereAndCannotBeRecove"),
-        confirm: base === 0,
-      });
-      if (passphrase === null) return;
-      const res = await profileSyncPush(p.id, passphrase, base);
-      toast.ok(t("profile.pushedVersion", { v: res.version, size: fmtBytes(res.container_bytes) }));
-    } catch (e) { toast.err(safeUiError(e)); }
-  },
-
-  // Pull the team's current version over the local profile.
-  pullProfile: async (p) => {
-    if (get().running[p.id]) { toast.err(t("profile.stopTheProfileBeforePullingIt")); return; }
-    try {
-      const remote = await profileSyncStatus(p.id);
-      if (!remote) { toast.err(t("profile.theTeamServerHasNoSnapshotForThisProfi")); return; }
-      if (!(await confirmModal({
-        title: t("profile.pullVersion", { v: remote.version }),
-        message:
-          t("profile.thisReplacesTheCurrentProfileDataWithT") +
-          t("profile.anythingNotInThatSnapshotIsLost"),
-        buttons: [
-          { label: t("common.cancel"), value: false },
-          { label: t("profile.pullAndReplace"), value: true, danger: true },
-        ],
-      }))) return;
-      // Always ask. Fleet keys an earlier version cached are still tried
-      // first, so an older snapshot may open without the passphrase.
-      const passphrase = await passphraseModal({
-        title: t("profile.passphraseForThisProfile"),
-        message:
-          t("profile.thePassphraseUsedWhenThisProfileWas") + " " +
-          t("profile.olderSnapshotsMayOpenWithThisDevicesKey"),
-      });
-      if (passphrase === null) return;
-      const bytes = await profileSyncPull(p.id, passphrase);
-      toast.ok(t("profile.pulledVersion", { v: remote.version, size: fmtBytes(bytes) }));
     } catch (e) { toast.err(safeUiError(e)); }
   },
 

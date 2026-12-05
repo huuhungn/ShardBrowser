@@ -121,15 +121,8 @@ jobs:
             --ignore RUSTSEC-2026-0368 \
             --ignore RUSTSEC-2026-0369 \
             --ignore RUSTSEC-2026-0429
-          # shared builds into the launcher as shardx-core, and server is
-          # published as a release asset, so both ship and both are audited.
+          # shared builds into the launcher as shardx-core, so it ships and is audited.
           cargo +stable audit --file shared/Cargo.lock --ignore RUSTSEC-2026-0459
-          # RUSTSEC-2023-0071 has no fixed release. rsa reaches the lockfile
-          # only through sqlx's unused mysql feature: server enables just
-          # sqlite, and a release build produces no rsa artifact. Drop this
-          # ignore if the server ever enables a MySQL backend.
-          cargo +stable audit --file server/Cargo.lock \
-            --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
 
       - name: Verify Rust SDK MSRV gates
         env:
@@ -339,41 +332,6 @@ jobs:
           fi
           cp -v "$src" "staging/ShardX-Launcher-portable-${{ matrix.label }}.exe"
 
-      - name: Build the team server
-        shell: bash
-        run: cargo build --release --locked --target ${{ matrix.target }} --manifest-path server/Cargo.toml
-
-      - name: Collect the team server binary
-        shell: bash
-        run: |
-          # The grant and generation endpoints live in the server, not the
-          # Launcher. Without shipping it, those features are source-only and a
-          # release cannot actually deliver them.
-          rel="server/target/${{ matrix.target }}/release"
-          ext=""
-          if [ "${{ runner.os }}" = "Windows" ]; then ext=".exe"; fi
-          src="$rel/shardx-team-server$ext"
-          if [ ! -f "$src" ]; then
-            echo "team server binary not found at $src" >&2
-            ls -la "$rel" >&2 || true
-            exit 1
-          fi
-          cp -v "$src" "staging/shardx-team-server-${{ matrix.label }}$ext"
-
-      - name: Verify the team server binary was collected
-        shell: bash
-        run: |
-          # The publish job checks the merged set, but that job is skipped on a
-          # dry run, so a packaging break would only surface during a real
-          # release. Check here too, where every dry run reaches it.
-          set -euo pipefail
-          found=$(find staging -name 'shardx-team-server-*' | head -n 1)
-          if [ -z "$found" ]; then
-            echo "No server binary in staging for ${{ matrix.label }}." >&2
-            ls -la staging >&2
-            exit 1
-          fi
-          echo "Server binary staged: $found"
       - name: Upload updater-signed build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -469,26 +427,6 @@ jobs:
       - name: Verify updater signatures against the shipped public key
         run: node scripts/verify-updater-signatures.mjs --dist dist
 
-      - name: Verify the server binaries are present
-        shell: bash
-        run: |
-          # The grant and generation endpoints are server-side. A release that
-          # quietly lost these would ship a Launcher that cannot reach them,
-          # which is exactly what v0.2.3 did.
-          missing=0
-          for label in linux-x64 win-x64; do
-            ext=""
-            if [ "$label" = win-x64 ]; then ext=".exe"; fi
-            if [ ! -f "dist/shardx-team-server-$label$ext" ]; then
-              echo "missing server binary for $label" >&2
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            ls -la dist/ >&2
-            exit 1
-          fi
-
       - name: Generate SHA-256 checksums
         run: |
           cd dist
@@ -530,7 +468,6 @@ jobs:
           * **Windows** — the installer and portable executable are not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
           * **Linux** — .AppImage or .deb.
           * **MCP** — ShardX-MCP.tar.gz contains the matching MCP source and host helpers. Launcher Settings downloads this asset from this exact fork release.
-          * **Team server** — shardx-team-server-<platform> is the self-hosted server. It serves the v2 fleet, enrollment, root key generation, and grant endpoints that the Launcher's Team features talk to.
 
           Verify downloaded assets with SHA256SUMS.txt, latest.json signatures, or the GitHub build-provenance attestation.
           EOF

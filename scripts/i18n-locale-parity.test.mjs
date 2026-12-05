@@ -30,8 +30,6 @@ const SAME_IN_EVERY_LANGUAGE = new Set([
   "settings.helper.title",
   "helper.email",
   "ps.relay",
-  "team.linux",
-  "team.windows",
   // Words Vietnamese borrowed outright: the proxy screens say "proxy" and
   // "residential", and a translated coinage would read as a different product.
   "profileTable.proxy",

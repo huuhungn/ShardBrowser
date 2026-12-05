@@ -20,18 +20,13 @@ import { AutomationPage } from "../pages/automation";
 import { BookmarksPage } from "../pages/bookmarks";
 import { TrashPage } from "../pages/trash";
 import { SettingsPage } from "../pages/settings";
-import { TeamPage } from "../pages/team";
 import { useNav } from "../shared/model/navigation";
 
-import { useTeam } from "../entities/team";
 import { toast } from "../shared/model/toast";
 import { t } from "../shared/i18n";
 
 export function App() {
   const section = useNav((s) => s.section);
-  // Profile rows ask whether team actions apply; load it once here.
-  const loadTeam = useTeam((s) => s.refresh);
-  useEffect(() => { void loadTeam(); }, [loadTeam]);
   // The backend refuses to quit while a browser it started is open.
   useEffect(() => {
     let disposed = false;
@@ -68,7 +63,6 @@ export function App() {
             {section === "automation" && <AutomationPage />}
             {section === "bookmarks" && <BookmarksPage />}
             {section === "trash" && <TrashPage />}
-            {section === "team" && <TeamPage />}
             {section === "settings" && <SettingsPage />}
           </main>
           <ToastHost />

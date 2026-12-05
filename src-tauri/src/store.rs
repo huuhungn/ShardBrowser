@@ -253,34 +253,6 @@ pub fn tags_path() -> Result<PathBuf> {
 /// ProxyShard billing-API config (Bearer key). Kept in its own file so the
 /// Settings page (which round-trips the whole Settings struct) can never
 /// clobber the saved key.
-/// Team server connection + this device's enrollment. Its own file for the
-/// same reason as psapi.json: a Settings round-trip must not be able to drop
-/// the device identity.
-pub fn team_config_path() -> Result<PathBuf> {
-    Ok(config_root()?.join("team.json"))
-}
-
-/// Where collected fleet keys are cached.
-///
-/// Kept out of `team.json` deliberately: that file is round-tripped by the
-/// Settings page, and key material must not ride along with settings a UI
-/// save could rewrite.
-pub fn fleet_keys_path() -> Result<PathBuf> {
-    Ok(config_root()?.join("fleet-keys.json"))
-}
-
-/// Where the first-device custody bootstrap keeps its exact requests between
-/// attempts. The tenant root key is not here: only its credential reference.
-pub fn custody_bootstrap_path() -> Result<PathBuf> {
-    Ok(config_root()?.join("custody-bootstrap.json"))
-}
-
-/// Where Create fleet key keeps its exact requests between attempts. The
-/// fleet key is not here: only the nonce of its credential reference.
-pub fn fleet_custody_path() -> Result<PathBuf> {
-    Ok(config_root()?.join("fleet-custody.json"))
-}
-
 pub fn psapi_path() -> Result<PathBuf> {
     Ok(config_root()?.join("psapi.json"))
 }

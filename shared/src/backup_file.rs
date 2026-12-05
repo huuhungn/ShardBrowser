@@ -35,12 +35,6 @@ use crate::snapshot;
 /// corrupt container.
 const FILE_MAGIC: &[u8; 8] = b"SHXBAK01";
 
-/// Magic for a container sealed under a fleet key (FKEK) rather than a
-/// passphrase. Distinct from `FILE_MAGIC` so the two can never be confused:
-/// feeding a fleet container to the passphrase path would otherwise fail as
-/// "wrong passphrase", which is a misleading thing to tell someone.
-const FLEET_FILE_MAGIC: &[u8; 8] = b"SHXFLT01";
-
 /// What a completed backup produced, for the UI to show and the user to record.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BackupFileInfo {
@@ -61,8 +55,7 @@ fn os_random<const N: usize>() -> Result<[u8; N]> {
 
 /// Derive the deterministic identity fields for a local backup.
 ///
-/// A local backup has no tenant, fleet or lease — those exist for fleet sync.
-/// Rather than invent fake ids, every id is derived from the profile id so the
+/// A local backup has no tenant, fleet or lease. Rather than invent fake ids, every id is derived from the profile id so the
 /// binding is stable and reproducible: reading the same profile twice produces
 /// the same intent ids, and two different profiles never collide.
 fn local_id(profile_id: &str, label: &str) -> [u8; 16] {
@@ -96,10 +89,6 @@ pub fn create(
 }
 
 /// A sealed profile container held in memory.
-///
-/// Fleet sync needs the same bytes `create` writes to disk, but must hand them
-/// to an uploader instead. Both paths go through here so the wire format
-/// cannot drift between a local backup and a synced snapshot.
 pub struct SealedProfile {
     pub bytes: Vec<u8>,
     pub info: BackupFileInfo,
@@ -110,33 +99,14 @@ pub struct SealedProfile {
 pub fn seal_profile(profile_id: &str, udd: &Path, passphrase: &str) -> Result<SealedProfile> {
     let salt: [u8; BACKUP_SALT_LEN] = os_random()?;
     let fkek = derive_backup_fkek(passphrase, &salt).map_err(|e| anyhow!("{e}"))?;
-    seal_profile_with_fkek_and_magic(profile_id, udd, &fkek, salt, FILE_MAGIC)
+    seal_with_fkek(profile_id, udd, &fkek, salt)
 }
 
-/// Seal a profile under a fleet key.
-///
-/// The FKEK arrives from a fleet key grant this device opened, so there is no
-/// passphrase and nothing to derive. The salt is still random and still
-/// written, because the container format carries one; it just does not feed a
-/// key derivation here.
-///
-/// The resulting file is byte-compatible with the passphrase container apart
-/// from its magic, so the same reader handles both once the key is known.
-pub fn seal_profile_with_fkek(
-    profile_id: &str,
-    udd: &Path,
-    fkek: &[u8; 32],
-) -> Result<SealedProfile> {
-    let salt: [u8; BACKUP_SALT_LEN] = os_random()?;
-    seal_profile_with_fkek_and_magic(profile_id, udd, fkek, salt, FLEET_FILE_MAGIC)
-}
-
-fn seal_profile_with_fkek_and_magic(
+fn seal_with_fkek(
     profile_id: &str,
     udd: &Path,
     fkek: &[u8; 32],
     salt: [u8; BACKUP_SALT_LEN],
-    magic: &[u8; 8],
 ) -> Result<SealedProfile> {
     let plaintext = snapshot::pack(udd).context("pack profile for backup")?;
     let fkek = *fkek;
@@ -186,8 +156,8 @@ fn seal_profile_with_fkek_and_magic(
 
     // The verifying key travels with the file: a local backup has no directory
     // to look a signer up in, and `open` must be given the expected key id.
-    let mut file = Vec::with_capacity(magic.len() + BACKUP_SALT_LEN + 32 + sealed.len());
-    file.extend_from_slice(magic);
+    let mut file = Vec::with_capacity(FILE_MAGIC.len() + BACKUP_SALT_LEN + 32 + sealed.len());
+    file.extend_from_slice(FILE_MAGIC);
     file.extend_from_slice(&salt);
     file.extend_from_slice(&vk);
     file.extend_from_slice(&sealed);
@@ -213,94 +183,15 @@ pub fn restore(src: &Path, udd: &Path, passphrase: &str) -> Result<u64> {
 }
 
 /// Open an in-memory container and restore it over `udd`.
-///
-/// This is `restore` without the file read, for containers that arrived from a
-/// team server rather than from disk. Authentication and staging are identical.
 pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
-    open_passphrase(bytes, udd, passphrase, None)
-}
-
-/// `open_profile` for a container that must have been sealed for
-/// `profile_id`, such as one a team server returned for that profile.
-pub fn open_profile_for(
-    bytes: &[u8],
-    udd: &Path,
-    passphrase: &str,
-    profile_id: &str,
-) -> Result<u64> {
-    open_passphrase(bytes, udd, passphrase, Some(profile_id))
-}
-
-fn open_passphrase(
-    bytes: &[u8],
-    udd: &Path,
-    passphrase: &str,
-    profile_id: Option<&str>,
-) -> Result<u64> {
-    let (salt, vk, body) = split_container(bytes, FILE_MAGIC)?;
+    let (salt, vk, body) = split_container(bytes)?;
     let fkek = derive_backup_fkek(passphrase, &salt).map_err(|e| anyhow!("{e}"))?;
-    open_body(body, udd, &fkek, &vk, profile_id)
-}
-
-/// Open a container sealed under a fleet key for `profile_id`.
-///
-/// Used for profile sync, where the key comes from a fleet key grant rather
-/// than from a passphrase the user typed. The server chooses which bytes to
-/// return, so a container sealed for any other profile is refused.
-pub fn open_profile_with_fkek(
-    bytes: &[u8],
-    udd: &Path,
-    fkek: &[u8; 32],
-    profile_id: &str,
-) -> Result<u64> {
-    let (_salt, vk, body) = split_container(bytes, FLEET_FILE_MAGIC)?;
-    open_body(body, udd, fkek, &vk, Some(profile_id))
-}
-
-/// Split a container into its salt, signer key and sealed body, checking the
-/// magic first so the wrong kind of file is named as such.
-fn split_container<'a>(
-    bytes: &'a [u8],
-    magic: &[u8; 8],
-) -> Result<([u8; BACKUP_SALT_LEN], [u8; 32], &'a [u8])> {
-    let header_len = magic.len() + BACKUP_SALT_LEN + 32;
-    if bytes.len() < header_len {
-        bail!("not a ShardX backup file: too short");
-    }
-    if &bytes[..magic.len()] != magic {
-        if magic == FLEET_FILE_MAGIC && &bytes[..FILE_MAGIC.len()] == FILE_MAGIC {
-            bail!("this is a passphrase-sealed backup, not a fleet snapshot");
-        }
-        if magic == FILE_MAGIC && &bytes[..FLEET_FILE_MAGIC.len()] == FLEET_FILE_MAGIC {
-            bail!("this snapshot is sealed to a fleet key, not a passphrase");
-        }
-        bail!("not a ShardX backup file: bad magic");
-    }
-
-    let mut salt = [0u8; BACKUP_SALT_LEN];
-    salt.copy_from_slice(&bytes[magic.len()..magic.len() + BACKUP_SALT_LEN]);
-    let mut vk = [0u8; 32];
-    vk.copy_from_slice(&bytes[magic.len() + BACKUP_SALT_LEN..header_len]);
-    Ok((salt, vk, &bytes[header_len..]))
-}
-
-/// Decrypt a sealed body into `udd`, refusing it first if it was sealed for a
-/// profile other than `profile_id`.
-fn open_body(
-    body: &[u8],
-    udd: &Path,
-    fkek: &[u8; 32],
-    vk: &[u8; 32],
-    profile_id: Option<&str>,
-) -> Result<u64> {
-    let fkek = *fkek;
-    let vk = *vk;
 
     // Recover into memory. See the module note: `open` can emit plaintext
     // before it detects truncation, so nothing may touch the profile until
     // this returns Ok.
     let mut plaintext = Vec::new();
-    let opened = backup::open(
+    backup::open(
         &mut Cursor::new(body),
         &mut plaintext,
         &fkek,
@@ -309,14 +200,27 @@ fn open_body(
     .map_err(|e| {
         anyhow!("could not open backup — wrong passphrase, or the file is damaged: {e}")
     })?;
-    if let Some(p) = profile_id {
-        if opened.profile_id != local_id(p, "profile") {
-            bail!("this snapshot was sealed for another profile — refusing to restore it");
-        }
-    }
 
     snapshot::unpack(&plaintext, udd).context("restore profile from backup")?;
     Ok(plaintext.len() as u64)
+}
+
+/// Split a container into its salt, signer key and sealed body, checking the
+/// magic first so the wrong kind of file is named as such.
+fn split_container(bytes: &[u8]) -> Result<([u8; BACKUP_SALT_LEN], [u8; 32], &[u8])> {
+    let header_len = FILE_MAGIC.len() + BACKUP_SALT_LEN + 32;
+    if bytes.len() < header_len {
+        bail!("not a ShardX backup file: too short");
+    }
+    if &bytes[..FILE_MAGIC.len()] != FILE_MAGIC {
+        bail!("not a ShardX backup file: bad magic");
+    }
+
+    let mut salt = [0u8; BACKUP_SALT_LEN];
+    salt.copy_from_slice(&bytes[FILE_MAGIC.len()..FILE_MAGIC.len() + BACKUP_SALT_LEN]);
+    let mut vk = [0u8; 32];
+    vk.copy_from_slice(&bytes[FILE_MAGIC.len() + BACKUP_SALT_LEN..header_len]);
+    Ok((salt, vk, &bytes[header_len..]))
 }
 
 /// Inspect a backup file without a passphrase.
@@ -378,94 +282,22 @@ mod tests {
         fs::write(dir.join("Default").join("Preferences"), b"{\"k\":1}").expect("write");
     }
 
-    /// A fleet-sealed snapshot round-trips under the same fleet key.
+    /// A backup opens with its passphrase and with no other.
     #[test]
-    fn a_fleet_snapshot_round_trips() {
-        let tmp = std::env::temp_dir().join(format!("shx-fleet-rt-{}", std::process::id()));
+    fn a_backup_round_trips_under_its_passphrase_only() {
+        let tmp = std::env::temp_dir().join(format!("shx-backup-rt-{}", std::process::id()));
         let src = tmp.join("src");
         let dst = tmp.join("dst");
         let _ = fs::remove_dir_all(&tmp);
         sample_profile(&src);
 
-        let fkek = [0x31u8; 32];
-        let sealed = seal_profile_with_fkek("p1", &src, &fkek).expect("seal");
-        open_profile_with_fkek(&sealed.bytes, &dst, &fkek, "p1").expect("open");
+        let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        assert!(open_profile(&sealed.bytes, &dst, "wrong horse").is_err());
+        assert!(!dst.exists(), "a refused backup restores nothing");
+        open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
 
         let restored = fs::read(dst.join("Default").join("Preferences")).expect("read");
         assert_eq!(restored, b"{\"k\":1}", "restored profile must match");
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    /// A different fleet key must not open the snapshot. This is the whole
-    /// point of per-fleet keys: another fleet's key is simply a wrong key.
-    #[test]
-    fn another_fleet_key_cannot_open_it() {
-        let tmp = std::env::temp_dir().join(format!("shx-fleet-wrong-{}", std::process::id()));
-        let src = tmp.join("src");
-        let dst = tmp.join("dst");
-        let _ = fs::remove_dir_all(&tmp);
-        sample_profile(&src);
-
-        let sealed = seal_profile_with_fkek("p1", &src, &[0x31u8; 32]).expect("seal");
-        let err = open_profile_with_fkek(&sealed.bytes, &dst, &[0x32u8; 32], "p1");
-        assert!(
-            err.is_err(),
-            "a foreign fleet key must not open the snapshot"
-        );
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    /// The two container kinds must not be confused for one another. Sending a
-    /// passphrase file down the fleet path should say so, not report a bad key.
-    #[test]
-    fn the_two_container_kinds_are_told_apart() {
-        let tmp = std::env::temp_dir().join(format!("shx-fleet-magic-{}", std::process::id()));
-        let src = tmp.join("src");
-        let dst = tmp.join("dst");
-        let _ = fs::remove_dir_all(&tmp);
-        sample_profile(&src);
-
-        let by_passphrase = seal_profile("p1", &src, "correct horse").expect("seal");
-        let err = open_profile_with_fkek(&by_passphrase.bytes, &dst, &[0x31u8; 32], "p1")
-            .expect_err("must refuse");
-        assert!(
-            err.to_string().contains("passphrase-sealed"),
-            "error should name the actual problem, got: {err}"
-        );
-
-        let by_fleet = seal_profile_with_fkek("p1", &src, &[0x31u8; 32]).expect("seal");
-        let err = open_profile(&by_fleet.bytes, &dst, "correct horse").expect_err("must refuse");
-        assert!(
-            err.to_string().contains("fleet key"),
-            "error should name the actual problem, got: {err}"
-        );
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    /// A server that returns another profile's genuine snapshot, under the
-    /// same fleet key or passphrase, is caught before the profile is touched.
-    #[test]
-    fn a_snapshot_sealed_for_another_profile_is_refused() {
-        let tmp = std::env::temp_dir().join(format!("shx-fleet-swap-{}", std::process::id()));
-        let src = tmp.join("src");
-        let dst = tmp.join("dst");
-        let _ = fs::remove_dir_all(&tmp);
-        sample_profile(&src);
-        let fkek = [0x31u8; 32];
-
-        let other = seal_profile_with_fkek("p2", &src, &fkek).expect("seal");
-        let err = open_profile_with_fkek(&other.bytes, &dst, &fkek, "p1").expect_err("swap");
-        assert!(err.to_string().contains("another profile"), "{err}");
-        assert!(
-            !dst.exists(),
-            "nothing may be restored from a swapped snapshot"
-        );
-
-        let other = seal_profile("p2", &src, "correct horse").expect("seal");
-        let err = open_profile_for(&other.bytes, &dst, "correct horse", "p1").expect_err("swap");
-        assert!(err.to_string().contains("another profile"), "{err}");
-        assert!(!dst.exists());
-        open_profile_for(&other.bytes, &dst, "correct horse", "p2").expect("own profile");
         let _ = fs::remove_dir_all(&tmp);
     }
 }
