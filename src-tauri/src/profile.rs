@@ -1718,6 +1718,8 @@ mod tests {
     #[test]
     fn a_data_root_move_and_a_launch_or_change_never_overlap() {
         let (dir, _config, _lifecycle) = scratch_profiles();
+        // The move refuses while any tracked browser runs, so no other test's child may be tracked.
+        let _shared = crate::process::SHARED_TRACKER_TEST_LOCK.blocking_lock();
         let id = new_profile("Moving", &[]);
         let trashed = new_profile("Trashed", &[]);
         crate::trash::move_to_trash(&trashed).unwrap();
