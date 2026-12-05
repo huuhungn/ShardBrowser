@@ -352,6 +352,102 @@
       ]
     },
     {
+      "name": "batch-duplicate-ping-ids",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":105,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":105,\"method\":\"ping\"}]"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":105}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "batch-duplicate-rust-tool-ids",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":106,\"method\":\"tools/call\",\"params\":{\"name\":\"list_folders\",\"arguments\":{}}},{\"jsonrpc\":\"2.0\",\"id\":106,\"method\":\"tools/call\",\"params\":{\"name\":\"list_folders\",\"arguments\":{}}}]"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"[\\n  {\\n    \\\"id\\\": \\\"x-1\\\",\\n    \\\"name\\\": \\\"Sample\\\",\\n    \\\"count\\\": 3\\n  },\\n  {\\n    \\\"id\\\": \\\"x-2\\\",\\n    \\\"name\\\": \\\"Mẫu thử\\\",\\n    \\\"count\\\": 0\\n  }\\n]\"}]},\"jsonrpc\":\"2.0\",\"id\":106}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/folders",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/folders",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "ping-after-duplicates",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":108,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":108}\n\n"
+      },
+      "api": []
+    },
+    {
       "name": "stdio:tools-list",
       "request": {
         "method": "POST",

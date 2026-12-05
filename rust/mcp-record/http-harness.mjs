@@ -98,6 +98,7 @@ const stdioInputs = fs
 const INIT = stdioInputs[0].stdin.split("\n")[0];
 const INITIALIZED = '{"jsonrpc":"2.0","method":"notifications/initialized"}';
 const ping = (id) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"method":"ping"}`;
+const RUST_TOOL = (id) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"list_folders","arguments":{}}}`;
 // HTTP mode needs a token, so the stdio cases without one have no HTTP counterpart.
 const toolCases = stdioInputs.filter((c) => c.env.SHARDX_TOKEN === TOKEN);
 
@@ -158,6 +159,12 @@ const scenarios = [
       { name: "batch-two-pings", body: `[${ping(101)},${ping(102)}]` },
       { name: "batch-notifications-only", body: `[${INITIALIZED}]` },
       { name: "batch-ping-and-rust-tool", body: `[${ping(103)},{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"list_folders","arguments":{}}}]` },
+      // Duplicate ids: the SDK answers the first and drops the second ("No connection established").
+      { name: "batch-duplicate-ping-ids", body: `[${ping(105)},${ping(105)}]` },
+      { name: "batch-duplicate-rust-tool-ids", body: `[${RUST_TOOL(106)},${RUST_TOOL(106)}]` },
+      // Not recorded: two different methods under one id, where whichever reply comes first
+      // wins (Node: the ping; Rust: either). A race only a client breaking JSON-RPC can start.
+      { name: "ping-after-duplicates", body: ping(108) },
       ...toolCases.map((c) => ({
         name: `stdio:${c.name}`,
         stdio: c.name,
@@ -173,6 +180,7 @@ const scenarios = [
       { name: "get-stream", method: "GET", headers: { accept: "text/event-stream" }, keepOpen: "standalone" },
       { name: "get-second-stream", method: "GET", headers: { accept: "text/event-stream" } },
       { name: "ping-while-stream-open", body: ping(1) },
+      { name: "duplicate-ids-while-stream-open", body: `[${ping(3)},${ping(3)},${RUST_TOOL(4)},${RUST_TOOL(4)}]` },
       { name: "close-stream", close: "standalone" },
       { name: "get-unknown-session", method: "GET", headers: { accept: "text/event-stream", "mcp-session-id": UNKNOWN_SESSION } },
       { name: "delete-without-session", method: "DELETE", headers: { "mcp-session-id": null } },
