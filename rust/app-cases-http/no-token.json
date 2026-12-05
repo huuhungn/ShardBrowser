@@ -1,0 +1,7 @@
+{
+  "scenario": "no-token",
+  "steps": [],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "[shardx-mcp] HTTP mode needs SHARDX_TOKEN: clients send it as their Bearer token\n"
+}

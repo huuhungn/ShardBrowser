@@ -1,0 +1,306 @@
+{
+  "scenario": "streams",
+  "steps": [
+    {
+      "name": "initialize",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"shardx\",\"version\":\"2.12.2\"}},\"jsonrpc\":\"2.0\",\"id\":0}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "initialized",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": ""
+      },
+      "api": []
+    },
+    {
+      "name": "get-stream",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "text/event-stream",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": ""
+      },
+      "api": []
+    },
+    {
+      "name": "get-second-stream",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "text/event-stream",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Conflict: Only one SSE stream is allowed per session\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "ping-while-stream-open",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "close-stream"
+    },
+    {
+      "name": "get-unknown-session",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "text/event-stream",
+          "mcp-session-id": "00000000-0000-4000-8000-000000000000",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Session not found\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "delete-without-session",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Mcp-Session-Id header is required\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "delete-unknown-session",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "mcp-session-id": "00000000-0000-4000-8000-000000000000",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Session not found\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "delete-unsupported-protocol-version",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "1999-01-01"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Unsupported protocol version: 1999-01-01 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "delete",
+      "request": {
+        "method": "DELETE",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": ""
+      },
+      "api": []
+    },
+    {
+      "name": "ping-after-delete",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Session not found\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "get-after-delete",
+      "request": {
+        "method": "GET",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "text/event-stream",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Session not found\"},\"id\":null}"
+      },
+      "api": []
+    },
+    {
+      "name": "initialize-after-delete",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"record\",\"version\":\"1\"}}}"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Session not found\"},\"id\":null}"
+      },
+      "api": []
+    }
+  ],
+  "stdout": "",
+  "stderr": "[shardx-mcp] HTTP transport on http://127.0.0.1:<port>/mcp\n"
+}

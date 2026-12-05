@@ -1,10 +1,12 @@
-//! `shardx-mcp`: the MCP stdio server for the ShardX Launcher.
+//! `shardx-mcp`: the MCP server for the ShardX Launcher, on stdio or, with `MCP_HTTP_PORT`,
+//! Streamable HTTP.
 //!
 //! The tools that only call the launcher API (`tools::RUST_TOOLS`) run here; every other
-//! message goes to `node mcp/index.js` running underneath, whose replies pass through
-//! unchanged. Without Node the Rust tools still work. `RUST_ANYTHING_UNIT_MCP_API=original`
+//! message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
+//! through unchanged. Without Node the Rust tools still work. `RUST_ANYTHING_UNIT_MCP_API=original`
 //! runs the Node server alone, as before this front door.
 
+mod http;
 mod js;
 mod tools;
 
@@ -13,9 +15,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
 /// The Rust tools' definitions from Node's tools/list, each with its index there
 /// (regenerate with `node rust/app/freeze-tools.mjs`).
@@ -62,22 +64,15 @@ struct Node {
     pending: HashMap<String, (String, Value, Option<Value>)>,
 }
 
-/// `MCP_HTTP_PORT` makes index.js serve HTTP instead of stdio (`Number(...)` truthy).
-fn http_mode() -> bool {
-    std::env::var("MCP_HTTP_PORT").is_ok_and(|p| p.trim().parse::<f64>().is_ok_and(|n| n != 0.0))
+/// `MCP_HTTP_PORT` as index.js reads it: `Number(...)`, serving HTTP when that is truthy.
+fn http_port() -> Option<f64> {
+    let port: f64 = std::env::var("MCP_HTTP_PORT").ok()?.trim().parse().ok()?;
+    (port.is_finite() && port != 0.0).then_some(port)
 }
 
 #[tokio::main]
 async fn main() {
     let entry = node_entry();
-    // Only the Node server offers HTTP. Run it directly: a child of this process would outlive
-    // it on Windows when this process is killed, keeping the port.
-    if http_mode() {
-        eprintln!(
-            "[shardx-mcp] HTTP mode (MCP_HTTP_PORT) is served by mcp/index.js: run `node mcp/index.js`"
-        );
-        std::process::exit(1);
-    }
     // The kill switch: Node alone, on this process's own stdio, so it ends when the client does.
     if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") {
         let status = std::process::Command::new("node")
@@ -86,7 +81,35 @@ async fn main() {
         std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
 
+    let api = Arc::new(tools::Api::from_env());
     let (out, mut lines_out) = mpsc::unbounded_channel::<String>();
+    if let Some(port) = http_port() {
+        if api.token.is_empty() {
+            eprintln!(
+                "[shardx-mcp] HTTP mode needs SHARDX_TOKEN: clients send it as their Bearer token"
+            );
+            std::process::exit(1);
+        }
+        let Some(port) =
+            (port.fract() == 0.0 && (1.0..=65535.0).contains(&port)).then_some(port as u16)
+        else {
+            eprintln!("[shardx-mcp] MCP_HTTP_PORT must be a port number, got {port}");
+            std::process::exit(1);
+        };
+        let (inbox, mut messages) = mpsc::unbounded_channel::<Vec<u8>>();
+        let mut router = Router::start(entry, api.clone(), out);
+        tokio::spawn(async move {
+            while let Some(raw) = messages.recv().await {
+                router.handle(&raw).await;
+            }
+        });
+        if let Err(e) = http::serve(port, &api.token, inbox, lines_out).await {
+            eprintln!("[shardx-mcp] cannot listen on 127.0.0.1:{port}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
         while let Some(line) = lines_out.recv().await {
@@ -96,75 +119,112 @@ async fn main() {
             }
         }
     });
-
-    // Closed while Node has not answered `initialize`: Rust replies wait, as clients do.
-    let (initialized, _) = watch::channel(true);
-    let initialized = Arc::new(initialized);
-    let node: Arc<Mutex<Node>> = Arc::default();
-    // Rust tool calls in flight, by id key, so `notifications/cancelled` can stop them.
-    let rust_calls: Arc<Mutex<HashMap<String, AbortHandle>>> = Arc::default();
-
-    let mut child = entry.and_then(|entry| {
-        Command::new("node")
-            .arg(entry)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .ok()
-    });
-    let mut child_stdin = child.as_mut().and_then(|c| c.stdin.take());
-    let child_reader = child.as_mut().and_then(|c| c.stdout.take()).map(|stdout| {
-        node.lock().unwrap().alive = true;
-        let (out, initialized, node) = (out.clone(), initialized.clone(), node.clone());
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let answered = js::parse(&line)
-                    .filter(|m| m.get("method").is_none())
-                    .and_then(|m| m.get("id").map(id_key))
-                    .and_then(|key| node.lock().unwrap().pending.remove(&key))
-                    .map(|(method, ..)| method);
-                let _ = out.send(match answered.as_deref() {
-                    Some("tools/list") => merge_tools(&line).unwrap_or(line),
-                    _ => line,
-                });
-                if answered.as_deref() == Some("initialize") {
-                    initialized.send_replace(true);
-                }
-            }
-            // Node is gone: answer what it left open, and serve alone from here on.
-            let left = {
-                let mut node = node.lock().unwrap();
-                node.alive = false;
-                std::mem::take(&mut node.pending)
-            };
-            for (method, id, params) in left.into_values() {
-                let _ = out.send(match method.as_str() {
-                    "initialize" | "ping" | "tools/list" => fallback(&method, &id, params.as_ref()),
-                    _ => error_response(
-                        &id,
-                        json!({ "code": -32000, "message": "Connection closed" }),
-                    ),
-                });
-            }
-            initialized.send_replace(true);
-        })
-    });
-
-    let api = Arc::new(tools::Api::from_env());
-    let mut tasks = JoinSet::new();
+    let mut router = Router::start(entry, api, out);
     let mut stdin = BufReader::new(tokio::io::stdin());
     let mut raw = Vec::new();
     loop {
-        while tasks.try_join_next().is_some() {}
         raw.clear();
         match stdin.read_until(b'\n', &mut raw).await {
             Ok(0) | Err(_) => break,
-            Ok(_) => {}
+            Ok(_) => router.handle(&raw).await,
         }
+    }
+    router.finish().await;
+    let _ = writer.await;
+}
+
+/// Routes client messages: the Rust tools run here, everything else goes to Node.
+struct Router {
+    out: mpsc::UnboundedSender<String>,
+    /// Closed while Node has not answered `initialize`: Rust replies wait, as clients do.
+    initialized: Arc<watch::Sender<bool>>,
+    node: Arc<Mutex<Node>>,
+    /// Rust tool calls in flight, by id key, so `notifications/cancelled` can stop them.
+    rust_calls: Arc<Mutex<HashMap<String, AbortHandle>>>,
+    api: Arc<tools::Api>,
+    child: Option<Child>,
+    child_stdin: Option<ChildStdin>,
+    child_reader: Option<JoinHandle<()>>,
+    tasks: JoinSet<()>,
+}
+
+impl Router {
+    /// Starts Node underneath, always on stdio, when its entry point is there.
+    fn start(
+        entry: Option<PathBuf>,
+        api: Arc<tools::Api>,
+        out: mpsc::UnboundedSender<String>,
+    ) -> Self {
+        let initialized = Arc::new(watch::channel(true).0);
+        let node: Arc<Mutex<Node>> = Arc::default();
+        let mut child = entry.and_then(|entry| {
+            Command::new("node")
+                .arg(entry)
+                .env_remove("MCP_HTTP_PORT")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .ok()
+        });
+        let child_stdin = child.as_mut().and_then(|c| c.stdin.take());
+        let child_reader = child.as_mut().and_then(|c| c.stdout.take()).map(|stdout| {
+            node.lock().unwrap().alive = true;
+            let (out, initialized, node) = (out.clone(), initialized.clone(), node.clone());
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let answered = js::parse(&line)
+                        .filter(|m| m.get("method").is_none())
+                        .and_then(|m| m.get("id").map(id_key))
+                        .and_then(|key| node.lock().unwrap().pending.remove(&key))
+                        .map(|(method, ..)| method);
+                    let _ = out.send(match answered.as_deref() {
+                        Some("tools/list") => merge_tools(&line).unwrap_or(line),
+                        _ => line,
+                    });
+                    if answered.as_deref() == Some("initialize") {
+                        initialized.send_replace(true);
+                    }
+                }
+                // Node is gone: answer what it left open, and serve alone from here on.
+                let left = {
+                    let mut node = node.lock().unwrap();
+                    node.alive = false;
+                    std::mem::take(&mut node.pending)
+                };
+                for (method, id, params) in left.into_values() {
+                    let _ = out.send(match method.as_str() {
+                        "initialize" | "ping" | "tools/list" => {
+                            fallback(&method, &id, params.as_ref())
+                        }
+                        _ => error_response(
+                            &id,
+                            json!({ "code": -32000, "message": "Connection closed" }),
+                        ),
+                    });
+                }
+                initialized.send_replace(true);
+            })
+        });
+        Router {
+            out,
+            initialized,
+            node,
+            rust_calls: Arc::default(),
+            api,
+            child,
+            child_stdin,
+            child_reader,
+            tasks: JoinSet::new(),
+        }
+    }
+
+    /// One client message, as a line with its `\n`.
+    async fn handle(&mut self, raw: &[u8]) {
+        while self.tasks.try_join_next().is_some() {}
         let complete = raw.ends_with(b"\n");
         let msg = complete
-            .then(|| std::str::from_utf8(&raw).ok())
+            .then(|| std::str::from_utf8(raw).ok())
             .flatten()
             .and_then(|text| js::parse(text.trim_end_matches('\n').trim_end_matches('\r')))
             .filter(|m| m.get("jsonrpc").and_then(Value::as_str) == Some("2.0"));
@@ -193,10 +253,10 @@ async fn main() {
                     && args.is_some() =>
             {
                 let (api, out, mut ready, calls) = (
-                    api.clone(),
-                    out.clone(),
-                    initialized.subscribe(),
-                    rust_calls.clone(),
+                    self.api.clone(),
+                    self.out.clone(),
+                    self.initialized.subscribe(),
+                    self.rust_calls.clone(),
                 );
                 let (key, id, name, args) = (
                     id_key(id),
@@ -204,8 +264,8 @@ async fn main() {
                     name.to_owned(),
                     args.unwrap_or_default(),
                 );
-                let mut in_flight = rust_calls.lock().unwrap();
-                let task = tasks.spawn({
+                let mut in_flight = self.rust_calls.lock().unwrap();
+                let task = self.tasks.spawn({
                     let key = key.clone();
                     async move {
                         let result = match tools::validate(&name, &args) {
@@ -221,47 +281,51 @@ async fn main() {
             }
             (Some("notifications/cancelled"), None) => {
                 let request_id = params.and_then(|p| p.get("requestId"));
-                if !rust_calls_cancel(&rust_calls, request_id) {
+                if !rust_calls_cancel(&self.rust_calls, request_id) {
                     // Node sends nothing for a request it cancelled: stop waiting for it.
                     if let Some(request_id) = request_id {
-                        node.lock().unwrap().pending.remove(&id_key(request_id));
+                        self.node
+                            .lock()
+                            .unwrap()
+                            .pending
+                            .remove(&id_key(request_id));
                     }
-                    forward(&mut child_stdin, &raw).await;
+                    forward(&mut self.child_stdin, raw).await;
                 }
             }
             (Some(method), Some(id)) => {
                 let forwarded = {
-                    let mut node = node.lock().unwrap();
+                    let mut node = self.node.lock().unwrap();
                     if node.alive {
                         node.pending
                             .insert(id_key(id), (method.to_owned(), id.clone(), params.cloned()));
                         if method == "initialize" {
-                            initialized.send_replace(false);
+                            self.initialized.send_replace(false);
                         }
                     }
                     node.alive
                 };
                 if forwarded {
-                    forward(&mut child_stdin, &raw).await;
+                    forward(&mut self.child_stdin, raw).await;
                 } else {
-                    let _ = out.send(fallback(method, id, params));
+                    let _ = self.out.send(fallback(method, id, params));
                 }
             }
-            _ => forward(&mut child_stdin, &raw).await,
+            _ => forward(&mut self.child_stdin, raw).await,
         }
     }
 
-    // stdin closed: Node finishes what it has and exits, as the Rust tools do.
-    drop(child_stdin);
-    while tasks.join_next().await.is_some() {}
-    if let Some(reader) = child_reader {
-        let _ = reader.await;
+    /// The client is gone: Node finishes what it has and exits, as the Rust tools do.
+    async fn finish(mut self) {
+        drop(self.child_stdin.take());
+        while self.tasks.join_next().await.is_some() {}
+        if let Some(reader) = self.child_reader.take() {
+            let _ = reader.await;
+        }
+        if let Some(mut child) = self.child.take() {
+            let _ = child.wait().await;
+        }
     }
-    if let Some(mut child) = child {
-        let _ = child.wait().await;
-    }
-    drop(out);
-    let _ = writer.await;
 }
 
 /// Stops a Rust tool call the client cancelled: like the SDK, it then sends no response.
