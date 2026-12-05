@@ -9,12 +9,13 @@ mod js;
 mod tools;
 
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
+use tokio::task::{AbortHandle, JoinSet};
 
 /// The Rust tools' definitions from Node's tools/list, each with its index there
 /// (regenerate with `node rust/app/freeze-tools.mjs`).
@@ -53,10 +54,24 @@ fn node_entry() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The Node server underneath and the requests forwarded to it that it has not answered.
+#[derive(Default)]
+struct Node {
+    alive: bool,
+    /// id key → (method, id, params)
+    pending: HashMap<String, (String, Value, Option<Value>)>,
+}
+
+/// `MCP_HTTP_PORT` makes index.js serve HTTP instead of stdio (`Number(...)` truthy).
+fn http_mode() -> bool {
+    std::env::var("MCP_HTTP_PORT").is_ok_and(|p| p.trim().parse::<f64>().is_ok_and(|n| n != 0.0))
+}
+
 #[tokio::main]
 async fn main() {
     let entry = node_entry();
-    if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") {
+    // The kill switch, and HTTP mode, which only the Node server offers: run it alone.
+    if std::env::var("RUST_ANYTHING_UNIT_MCP_API").as_deref() == Ok("original") || http_mode() {
         let status = std::process::Command::new("node")
             .arg(entry.unwrap_or_else(|| "mcp/index.js".into()))
             .status();
@@ -77,8 +92,9 @@ async fn main() {
     // Closed while Node has not answered `initialize`: Rust replies wait, as clients do.
     let (initialized, _) = watch::channel(true);
     let initialized = Arc::new(initialized);
-    let init_id: Arc<Mutex<Option<String>>> = Arc::default();
-    let tools_list_ids: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let node: Arc<Mutex<Node>> = Arc::default();
+    // Rust tool calls in flight, by id key, so `notifications/cancelled` can stop them.
+    let rust_calls: Arc<Mutex<HashMap<String, AbortHandle>>> = Arc::default();
 
     let mut child = entry.and_then(|entry| {
         Command::new("node")
@@ -90,40 +106,49 @@ async fn main() {
     });
     let mut child_stdin = child.as_mut().and_then(|c| c.stdin.take());
     let child_reader = child.as_mut().and_then(|c| c.stdout.take()).map(|stdout| {
-        let (out, initialized, init_id, tools_list_ids) = (
-            out.clone(),
-            initialized.clone(),
-            init_id.clone(),
-            tools_list_ids.clone(),
-        );
+        node.lock().unwrap().alive = true;
+        let (out, initialized, node) = (out.clone(), initialized.clone(), node.clone());
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let id = js::parse(&line)
+                let answered = js::parse(&line)
                     .filter(|m| m.get("method").is_none())
-                    .and_then(|m| m.get("id").map(id_key));
-                let is_tools_list = id
-                    .as_ref()
-                    .is_some_and(|id| tools_list_ids.lock().unwrap().remove(id));
-                let is_init = id.is_some() && *init_id.lock().unwrap() == id;
-                let _ = out.send(if is_tools_list {
-                    merge_tools(&line).unwrap_or(line)
-                } else {
-                    line
+                    .and_then(|m| m.get("id").map(id_key))
+                    .and_then(|key| node.lock().unwrap().pending.remove(&key))
+                    .map(|(method, ..)| method);
+                let _ = out.send(match answered.as_deref() {
+                    Some("tools/list") => merge_tools(&line).unwrap_or(line),
+                    _ => line,
                 });
-                if is_init {
+                if answered.as_deref() == Some("initialize") {
                     initialized.send_replace(true);
                 }
+            }
+            // Node is gone: answer what it left open, and serve alone from here on.
+            let left = {
+                let mut node = node.lock().unwrap();
+                node.alive = false;
+                std::mem::take(&mut node.pending)
+            };
+            for (method, id, params) in left.into_values() {
+                let _ = out.send(match method.as_str() {
+                    "initialize" | "ping" | "tools/list" => fallback(&method, &id, params.as_ref()),
+                    _ => error_response(
+                        &id,
+                        json!({ "code": -32000, "message": "Connection closed" }),
+                    ),
+                });
             }
             initialized.send_replace(true);
         })
     });
 
     let api = Arc::new(tools::Api::from_env());
-    let mut tasks = Vec::new();
+    let mut tasks = JoinSet::new();
     let mut stdin = BufReader::new(tokio::io::stdin());
     let mut raw = Vec::new();
     loop {
+        while tasks.try_join_next().is_some() {}
         raw.clear();
         match stdin.read_until(b'\n', &mut raw).await {
             Ok(0) | Err(_) => break,
@@ -143,103 +168,76 @@ async fn main() {
             .as_ref()
             .and_then(|m| m.get("id"))
             .filter(|id| id.is_string() || id.is_number());
-        let (Some(method), Some(id)) = (method, id) else {
-            forward(&mut child_stdin, &raw).await;
-            continue;
-        };
         let params = msg.as_ref().and_then(|m| m.get("params"));
-        match method {
-            "tools/call" => {
-                let name = params
-                    .and_then(|p| p.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let args = match params.and_then(|p| p.get("arguments")) {
-                    None => Some(Map::new()),
-                    Some(Value::Object(args)) => Some(args.clone()),
-                    Some(_) => None,
-                };
-                match args {
-                    Some(args)
-                        if params.is_some_and(Value::is_object)
-                            && tools::RUST_TOOLS.contains(&name) =>
-                    {
-                        let (api, out, mut ready, id, name) = (
-                            api.clone(),
-                            out.clone(),
-                            initialized.subscribe(),
-                            id.clone(),
-                            name.to_owned(),
-                        );
-                        tasks.push(tokio::spawn(async move {
-                            let result = match tools::validate(&name, &args) {
-                                Ok(args) => api.run(&name, args).await,
-                                Err(e) => Err(e),
-                            };
-                            let _ = ready.wait_for(|done| *done).await;
-                            let _ = out.send(response(&id, "result", tool_result(result)));
-                        }));
+        let name = params
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let args = match params.and_then(|p| p.get("arguments")) {
+            None => Some(Map::new()),
+            Some(Value::Object(args)) => Some(args.clone()),
+            Some(_) => None,
+        };
+        match (method, id) {
+            (Some("tools/call"), Some(id))
+                if params.is_some_and(Value::is_object)
+                    && tools::RUST_TOOLS.contains(&name)
+                    && args.is_some() =>
+            {
+                let (api, out, mut ready, calls) = (
+                    api.clone(),
+                    out.clone(),
+                    initialized.subscribe(),
+                    rust_calls.clone(),
+                );
+                let (key, id, name, args) = (
+                    id_key(id),
+                    id.clone(),
+                    name.to_owned(),
+                    args.unwrap_or_default(),
+                );
+                let mut in_flight = rust_calls.lock().unwrap();
+                let task = tasks.spawn({
+                    let key = key.clone();
+                    async move {
+                        let result = match tools::validate(&name, &args) {
+                            Ok(args) => api.run(&name, args).await,
+                            Err(e) => Err(e),
+                        };
+                        let _ = ready.wait_for(|done| *done).await;
+                        calls.lock().unwrap().remove(&key);
+                        let _ = out.send(response(&id, "result", tool_result(result)));
                     }
-                    _ if child_stdin.is_some() => forward(&mut child_stdin, &raw).await,
-                    None => {
-                        let issue = json!([{
-                            "expected": "record", "code": "invalid_type", "path": ["params", "arguments"],
-                            "message": format!("Invalid input: expected record, received {}",
-                                js::type_name(params.and_then(|p| p.get("arguments")))),
-                        }]);
-                        let error =
-                            json!({ "code": -32603, "message": js::stringify(&issue, true) });
-                        let _ = out.send(error_response(id, error));
-                    }
-                    Some(_) => {
-                        let text = format!("MCP error -32602: Tool {name} not found");
-                        let _ = out.send(response(id, "result", tool_result(Err(text))));
-                    }
-                }
-            }
-            _ if child_stdin.is_some() => {
-                if method == "tools/list" {
-                    tools_list_ids.lock().unwrap().insert(id_key(id));
-                } else if method == "initialize" {
-                    *init_id.lock().unwrap() = Some(id_key(id));
-                    initialized.send_replace(false);
-                }
-                forward(&mut child_stdin, &raw).await;
-            }
-            // No Node: answer what an MCP client needs to reach the Rust tools.
-            "initialize" => {
-                let version = params
-                    .and_then(|p| p.get("protocolVersion"))
-                    .cloned()
-                    .unwrap_or(json!("2025-06-18"));
-                let result = json!({
-                    "protocolVersion": version,
-                    "capabilities": { "tools": { "listChanged": true } },
-                    "serverInfo": { "name": "shardx", "version": *VERSION },
                 });
-                let _ = out.send(response(id, "result", result));
+                in_flight.insert(key, task);
             }
-            "ping" => {
-                let _ = out.send(response(id, "result", json!({})));
+            (Some("notifications/cancelled"), None)
+                if rust_calls_cancel(&rust_calls, params.and_then(|p| p.get("requestId"))) => {}
+            (Some(method), Some(id)) => {
+                let forwarded = {
+                    let mut node = node.lock().unwrap();
+                    if node.alive {
+                        node.pending
+                            .insert(id_key(id), (method.to_owned(), id.clone(), params.cloned()));
+                        if method == "initialize" {
+                            initialized.send_replace(false);
+                        }
+                    }
+                    node.alive
+                };
+                if forwarded {
+                    forward(&mut child_stdin, &raw).await;
+                } else {
+                    let _ = out.send(fallback(method, id, params));
+                }
             }
-            "tools/list" => {
-                let tools: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
-                let _ = out.send(response(id, "result", json!({ "tools": tools })));
-            }
-            _ => {
-                let _ = out.send(error_response(
-                    id,
-                    json!({ "code": -32601, "message": "Method not found" }),
-                ));
-            }
+            _ => forward(&mut child_stdin, &raw).await,
         }
     }
 
     // stdin closed: Node finishes what it has and exits, as the Rust tools do.
     drop(child_stdin);
-    for task in tasks {
-        let _ = task.await;
-    }
+    while tasks.join_next().await.is_some() {}
     if let Some(reader) = child_reader {
         let _ = reader.await;
     }
@@ -248,6 +246,59 @@ async fn main() {
     }
     drop(out);
     let _ = writer.await;
+}
+
+/// Stops a Rust tool call the client cancelled: like the SDK, it then sends no response.
+fn rust_calls_cancel(
+    calls: &Mutex<HashMap<String, AbortHandle>>,
+    request_id: Option<&Value>,
+) -> bool {
+    let task = request_id.and_then(|id| calls.lock().unwrap().remove(&id_key(id)));
+    task.map(|task| task.abort()).is_some()
+}
+
+/// What the server answers without Node: enough for an MCP client to reach the Rust tools.
+fn fallback(method: &str, id: &Value, params: Option<&Value>) -> String {
+    let param = |key: &str| params.and_then(|p| p.get(key));
+    match method {
+        "initialize" => {
+            let version = param("protocolVersion")
+                .cloned()
+                .unwrap_or(json!("2025-06-18"));
+            let result = json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": true } },
+                "serverInfo": { "name": "shardx", "version": *VERSION },
+            });
+            response(id, "result", result)
+        }
+        "ping" => response(id, "result", json!({})),
+        "tools/list" => {
+            let tools: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
+            response(id, "result", json!({ "tools": tools }))
+        }
+        "tools/call" => match param("arguments") {
+            Some(args) if !args.is_object() => {
+                let issue = json!([{
+                    "expected": "record", "code": "invalid_type", "path": ["params", "arguments"],
+                    "message": format!("Invalid input: expected record, received {}", js::type_name(Some(args))),
+                }]);
+                error_response(
+                    id,
+                    json!({ "code": -32603, "message": js::stringify(&issue, true) }),
+                )
+            }
+            _ => {
+                let name = js::string(param("name"));
+                response(
+                    id,
+                    "result",
+                    tool_result(Err(format!("MCP error -32602: Tool {name} not found"))),
+                )
+            }
+        },
+        _ => error_response(id, json!({ "code": -32601, "message": "Method not found" })),
+    }
 }
 
 async fn forward(child_stdin: &mut Option<ChildStdin>, raw: &[u8]) {
@@ -354,5 +405,34 @@ mod tests {
             e,
             r#"{"jsonrpc":"2.0","id":"a","error":{"code":-32601,"message":"Method not found"}}"#
         );
+    }
+
+    #[test]
+    fn fallback_answers_without_node() {
+        let id = json!(1);
+        let call = |params: Value| fallback("tools/call", &id, Some(&params));
+        assert!(call(json!({"name": "browser_click"})).contains("Tool browser_click not found"));
+        let bad = call(json!({"name": "get_profile", "arguments": [1]}));
+        assert!(bad.contains("-32603") && bad.contains("expected record, received array"));
+        let init = fallback(
+            "initialize",
+            &id,
+            Some(&json!({"protocolVersion": "2025-03-26"})),
+        );
+        assert!(init.contains(r#""protocolVersion":"2025-03-26""#));
+        assert!(fallback("resources/list", &id, None).contains("-32601"));
+    }
+
+    #[test]
+    fn cancelling_a_rust_call_forgets_it() {
+        let calls = Mutex::new(HashMap::new());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let task = rt.spawn(std::future::pending::<()>()).abort_handle();
+        calls.lock().unwrap().insert(id_key(&json!(5)), task);
+        assert!(!rust_calls_cancel(&calls, Some(&json!(6))));
+        assert!(rust_calls_cancel(&calls, Some(&json!(5.0))));
+        assert!(calls.lock().unwrap().is_empty());
     }
 }
