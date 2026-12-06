@@ -215,16 +215,18 @@ const TIMEOUT = 15000;
 
 // ---------- Motion: human pointer and keystrokes ----------
 //
-// The `Motion` domain lives on the BROWSER target, so it needs a browser-level
-// CDP session. These wrappers only turn a selector into the coordinates it wants.
+// The engine answers `Motion` only on a PAGE session: a browser session has no
+// live frame (rust/mcp-record/MOTION-MEASUREMENT.md). So the session, and the
+// pointer with it, belong to the active page. These wrappers only turn a
+// selector into the coordinates it wants.
 
-const motion = new Map(); // profile_id → { browser, session, pointer }
+const motion = new Map(); // profile_id → { page, session, pointer }
 
-async function motionFor(profileId, opts) {
-  const b = await browserFor(profileId, opts);
+async function motionFor(profileId, page) {
   const cur = motion.get(profileId);
-  if (cur && cur.browser === b && b.isConnected()) return cur;
-  const m = { browser: b, session: await b.newBrowserCDPSession(), pointer: false };
+  if (cur && cur.page === page && !page.isClosed()) return cur;
+  if (cur) await cur.session.detach().catch(() => {});
+  const m = { page, session: await page.context().newCDPSession(page), pointer: false };
   motion.set(profileId, m);
   return m;
 }
@@ -1548,7 +1550,7 @@ server.tool(
   },
   async ({ profile_id, selector, x, y, offset_x, offset_y }) => {
     const page = await pageFor(profile_id);
-    const m = await motionFor(profile_id);
+    const m = await motionFor(profile_id, page);
     const t = await pointOf(page, { selector, x, y, offset_x, offset_y });
     const ms = await glide(m, page, t);
     return text({ x: t.x, y: t.y, duration_ms: ms });
@@ -1570,7 +1572,7 @@ server.tool(
   },
   async ({ profile_id, selector, x, y, offset_x, offset_y, button, click_count }) => {
     const page = await pageFor(profile_id);
-    const m = await motionFor(profile_id);
+    const m = await motionFor(profile_id, page);
     const t = await pointOf(page, { selector, x, y, offset_x, offset_y });
     const ms = await glide(m, page, t);
     await m.session.send("Motion.tap", {
@@ -1591,7 +1593,7 @@ server.tool(
   },
   async ({ profile_id, text: value, allow_typos }) => {
     const page = await pageFor(profile_id);
-    const m = await motionFor(profile_id);
+    const m = await motionFor(profile_id, page);
     await ensurePointer(m, page);
     const r = await m.session.send("Motion.enterText", {
       text: value,
@@ -1614,7 +1616,7 @@ server.tool(
   },
   async ({ profile_id, selector, text: value, clear, allow_typos }) => {
     const page = await pageFor(profile_id);
-    const m = await motionFor(profile_id);
+    const m = await motionFor(profile_id, page);
     const t = await targetOf(page, selector);
     const moved = await glide(m, page, t);
     await m.session.send("Motion.tap", { button: "left", clickCount: clear ? 3 : 1 });
