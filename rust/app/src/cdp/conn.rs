@@ -15,7 +15,8 @@ type Reply = Result<Value, String>;
 pub type OnEvent = Box<dyn Fn(Option<&str>, &str, &Value) + Send + Sync>;
 
 pub struct Conn {
-    out: mpsc::UnboundedSender<String>,
+    /// `None` closes the socket.
+    out: mpsc::UnboundedSender<Option<String>>,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, (String, oneshot::Sender<Reply>)>>,
     closed: watch::Sender<bool>,
@@ -36,7 +37,7 @@ impl Conn {
             .await
             .map_err(|e| e.to_string())?;
         let (mut sink, mut stream) = socket.split();
-        let (out, mut outbox) = mpsc::unbounded_channel::<String>();
+        let (out, mut outbox) = mpsc::unbounded_channel::<Option<String>>();
         let conn = Arc::new(Conn {
             out,
             next_id: AtomicU64::new(1),
@@ -44,7 +45,7 @@ impl Conn {
             closed: watch::channel(false).0,
         });
         tokio::spawn(async move {
-            while let Some(text) = outbox.recv().await {
+            while let Some(Some(text)) = outbox.recv().await {
                 if sink.send(Message::text(text)).await.is_err() {
                     break;
                 }
@@ -90,6 +91,13 @@ impl Conn {
         *self.closed.borrow()
     }
 
+    /// Closes the socket, as patchright's `browser.close()` does for a CDP connection: the
+    /// browser keeps running.
+    pub fn close(&self) {
+        self.closed.send_replace(true);
+        let _ = self.out.send(None);
+    }
+
     pub async fn send(&self, session: Option<&str>, method: &str, params: Value) -> Reply {
         if self.is_closed() {
             return Err(CLOSED.to_owned());
@@ -107,7 +115,7 @@ impl Conn {
             .lock()
             .unwrap()
             .insert(id, (method.to_owned(), tx));
-        if self.out.send(Value::Object(msg).to_string()).is_err() {
+        if self.out.send(Some(Value::Object(msg).to_string())).is_err() {
             self.pending.lock().unwrap().remove(&id);
             return Err(CLOSED.to_owned());
         }

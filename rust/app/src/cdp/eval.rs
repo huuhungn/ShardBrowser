@@ -9,6 +9,8 @@ use base64::Engine;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Duration;
+use tokio::time::Instant;
 
 const UTILITY_SOURCE: &str = include_str!("../../vendor/playwright/utilityScriptSource.js");
 const INJECTED_SOURCE: &str = include_str!("../../vendor/playwright/injectedScriptSource.js");
@@ -298,6 +300,111 @@ impl Target<'_> {
             .unwrap_or_default()
             .to_owned();
         Ok((session, world, id))
+    }
+}
+
+/// `page.waitForFunction`'s poller (Playwright's `_waitForFunctionExpression` with
+/// `isFunction: false` and rAF polling) without the injected script: it runs in the main world,
+/// where the page could see a script Playwright adds there. `abort` also settles `result`, so
+/// the call that awaits it returns.
+const POLL_RAF: &str = r#"function (expression) {
+  const raf = globalThis.requestAnimationFrame;
+  let fulfill, reject, aborted = false;
+  const result = new Promise((f, r) => { fulfill = f; reject = r; });
+  const next = () => {
+    if (aborted) return;
+    try {
+      const success = globalThis.eval(expression);
+      if (success) { fulfill(); return; }
+      raf.call(globalThis, next);
+    } catch (e) { reject(e); }
+  };
+  next();
+  return { result, abort: () => { aborted = true; fulfill(); } };
+}"#;
+
+impl Target<'_> {
+    /// `page.waitForFunction(expression, undefined, { timeout })` on the main frame: `Ok(true)`
+    /// once the expression is truthy, `Ok(false)` on timeout (`None` = no timeout). A world
+    /// lost to a navigation is polled again 100 ms later, as `retryWithProgressAndTimeouts([100])`.
+    pub async fn wait_for_function(
+        &self,
+        expression: &str,
+        deadline: Option<Instant>,
+    ) -> Result<bool, String> {
+        let expression = normalize(expression);
+        let conn = &self.browser.conn;
+        loop {
+            let (session, ..) = self.session()?;
+            let global = conn
+                .send(
+                    Some(&session),
+                    "Runtime.evaluate",
+                    json!({ "expression": "globalThis", "serializationOptions": { "serialization": "idOnly" } }),
+                )
+                .await;
+            let attempt = async {
+                let global = global?;
+                let global = global["result"]["objectId"].as_str().unwrap_or_default();
+                let handle = conn
+                    .send(
+                        Some(&session),
+                        "Runtime.callFunctionOn",
+                        json!({ "functionDeclaration": POLL_RAF, "objectId": global, "arguments": [{ "value": expression }] }),
+                    )
+                    .await?;
+                if let Some(details) = handle.get("exceptionDetails") {
+                    return Err(exception_message(details));
+                }
+                let handle = handle["result"]["objectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let settled = conn.send(
+                    Some(&session),
+                    "Runtime.callFunctionOn",
+                    json!({ "functionDeclaration": "function () { return this.result; }", "objectId": handle, "awaitPromise": true, "returnByValue": true }),
+                );
+                let r = match deadline {
+                    None => Some(settled.await),
+                    Some(d) => tokio::time::timeout_at(d, settled).await.ok(),
+                };
+                let Some(r) = r else {
+                    conn.spawn_send(
+                        Some(&session),
+                        "Runtime.callFunctionOn",
+                        json!({ "functionDeclaration": "function () { this.abort(); }", "objectId": handle }),
+                    );
+                    conn.spawn_send(
+                        Some(&session),
+                        "Runtime.releaseObject",
+                        json!({ "objectId": handle }),
+                    );
+                    return Ok(false);
+                };
+                conn.spawn_send(
+                    Some(&session),
+                    "Runtime.releaseObject",
+                    json!({ "objectId": handle }),
+                );
+                let r = r?;
+                match r.get("exceptionDetails") {
+                    Some(details) => Err(exception_message(details)),
+                    None => Ok(true),
+                }
+            };
+            match attempt.await {
+                Err(e) if context_lost(&e) => {
+                    let wait = Instant::now() + Duration::from_millis(100);
+                    if deadline.is_some_and(|d| d <= wait) {
+                        tokio::time::sleep_until(deadline.unwrap_or(wait)).await;
+                        return Ok(false);
+                    }
+                    tokio::time::sleep_until(wait).await;
+                }
+                r => return r,
+            }
+        }
     }
 }
 

@@ -108,6 +108,17 @@ pub struct Resolved {
     pub iframes: Vec<(String, String)>,
 }
 
+/// The state check of patchright's `waitForSelector`: `elements` is its closed-shadow search,
+/// used only when the injected script's own search finds nothing to attach to.
+const WAIT_STATE: &str = r#"(injected, elements, { selector, state }) => {
+  const element = injected.querySelectorAll(injected.parseSelector(selector), document)[0];
+  const visible = element ? injected.utils.isElementVisible(element) : false;
+  if ({ attached: !!element, detached: !element, visible, hidden: !visible }[state]) return true;
+  if (element || state === "hidden" || state === "detached") return false;
+  const fallback = elements[0];
+  return !!fallback && (state !== "visible" || injected.utils.isElementVisible(fallback));
+}"#;
+
 /// What an action needs from the search.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Search {
@@ -348,7 +359,7 @@ impl Target<'_> {
             if left.is_zero() {
                 return Err(format!(
                     "Timeout {timeout}ms exceeded.{}",
-                    self.call_log(selector).await
+                    self.call_log(selector, "").await
                 ));
             }
             tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
@@ -430,15 +441,62 @@ impl Target<'_> {
             if left.is_zero() {
                 return Err(format!(
                     "Timeout {timeout}ms exceeded.{}",
-                    self.call_log(selector).await
+                    self.call_log(selector, "").await
                 ));
             }
             tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
         }
     }
 
+    /// `frame.waitForSelector(selector, { state, timeout })` as patchright runs it: the injected
+    /// script's own search first, then, for `attached`/`visible`, its closed-shadow search
+    /// (`__patchrightWaitForSelector`). `timeout` `None` waits forever (Playwright's 0).
+    pub async fn wait_for_state(
+        &self,
+        selector: &str,
+        state: &str,
+        timeout: Option<f64>,
+    ) -> Result<(), String> {
+        let search = if matches!(state, "attached" | "visible") {
+            Search::Custom
+        } else {
+            Search::Plain
+        };
+        let arg = json!({ "selector": selector, "state": state });
+        let deadline =
+            timeout.map(|t| Instant::now() + Duration::from_secs_f64(t.max(0.0) / 1000.0));
+        let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
+        loop {
+            let r = self.attempt(&json!(selector), search, WAIT_STATE, &arg).await?;
+            if let Some(e) = r.get("parseError") {
+                return Err(e.as_str().unwrap_or_default().to_owned());
+            }
+            if r.get("value") == Some(&json!(true)) {
+                return Ok(());
+            }
+            let delay = Duration::from_millis(delays.next().unwrap_or(500));
+            let next = Instant::now() + delay;
+            if let (Some(deadline), Some(t)) = (deadline, timeout)
+                && deadline <= next
+            {
+                tokio::time::sleep_until(deadline).await;
+                let suffix = if state == "attached" {
+                    String::new()
+                } else {
+                    format!(" to be {state}")
+                };
+                return Err(format!(
+                    "Timeout {}ms exceeded.{}",
+                    crate::js::string(Some(&json!(t))),
+                    self.call_log(selector, &suffix).await
+                ));
+            }
+            tokio::time::sleep_until(next).await;
+        }
+    }
+
     /// The "Call log:" Playwright appends to a timeout: the locator it waited for.
-    async fn call_log(&self, selector: &str) -> String {
+    async fn call_log(&self, selector: &str, suffix: &str) -> String {
         let locator = self
             .call_injected(
                 "function (selector) { try { return this.utils.asLocator('javascript', selector); } catch { return selector; } }",
@@ -448,7 +506,7 @@ impl Target<'_> {
             .ok()
             .flatten();
         let locator = locator.as_ref().and_then(Value::as_str).unwrap_or(selector);
-        format_call_log(&[format!("waiting for {locator}")])
+        format_call_log(&[format!("waiting for {locator}{suffix}")])
     }
 }
 

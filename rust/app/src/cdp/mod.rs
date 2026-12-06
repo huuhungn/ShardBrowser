@@ -1,12 +1,14 @@
 //! Own CDP client for the browser tools (plan PR-B1): no `Runtime.enable`, `Console.enable`,
 //! `Log.enable` or `Runtime.addBinding` on page targets; selectors and evaluation run in an
 //! isolated world through patchright-core 1.61.1's injected and utility scripts (vendored).
-//! `goto`, `history` and `reload` port Playwright's `frames.ts`/`crPage.ts` navigation waits
-//! (Apache-2.0, Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
+//! `goto`, `history` and `reload` port Playwright's `frames.ts`/`crPage.ts` navigation waits,
+//! `wait_for_load_state`/`wait_for_url` its client `frame.ts` and `waiter.ts` (Apache-2.0,
+//! Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
 
 pub mod browser;
 pub mod conn;
 pub mod eval;
+pub mod glob;
 pub mod selector;
 
 use crate::tools::Api;
@@ -48,6 +50,31 @@ pub async fn browser_for(
     let b = Browser::connect(http_url).await?;
     *held = Some(b.clone());
     Ok(b)
+}
+
+/// The profile's browser when this process is connected to it, without connecting (index.js
+/// reads `activePage` and `browsers` without `browserFor`).
+pub fn existing(profile: &str) -> Option<Arc<Browser>> {
+    let slot = BROWSERS.lock().unwrap().get(profile)?.clone();
+    let held = slot.try_lock().ok()?;
+    held.as_ref().filter(|b| b.connected()).cloned()
+}
+
+/// `browsers.delete(id)` + `activePage.delete(id)` in `stopStartedProfile`: the next call
+/// connects again; the old connection is left to end with the browser, as in index.js.
+pub fn forget(profile: &str) {
+    BROWSERS.lock().unwrap().remove(profile);
+}
+
+/// `stop_profile`'s `browsers.get(id)?.close()` + `browsers.delete(id)`: patchright closes only
+/// its CDP socket of a browser it connected to.
+pub async fn close(profile: &str) {
+    let slot = BROWSERS.lock().unwrap().remove(profile);
+    if let Some(slot) = slot
+        && let Some(b) = slot.lock().await.take()
+    {
+        b.conn.close();
+    }
 }
 
 /// What a navigation leaves: the main resource's response headers, when it had one.
@@ -159,6 +186,164 @@ pub async fn reload(b: &Browser, page: &str) -> Result<(), String> {
                 "waiting for navigation until \"domcontentloaded\"".to_owned()
             ])
         ))
+    }
+}
+
+/// The client-side `Waiter` of `page.waitForLoadState`/`waitForURL`: its timeout and its log,
+/// which Playwright appends to the error.
+struct Waiter {
+    timeout: f64,
+    deadline: Option<tokio::time::Instant>,
+    log: Vec<String>,
+}
+
+impl Waiter {
+    /// Playwright's timeout 0 waits forever.
+    fn new(timeout: f64) -> Waiter {
+        let deadline = (timeout != 0.0).then(|| {
+            tokio::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0) / 1000.0)
+        });
+        Waiter {
+            timeout,
+            deadline,
+            log: Vec::new(),
+        }
+    }
+
+    /// No deadline: a year, which `Browser::wait` can still add to now.
+    fn left(&self) -> Duration {
+        self.deadline.map_or(Duration::from_secs(365 * 86400), |d| {
+            d.saturating_duration_since(tokio::time::Instant::now())
+        })
+    }
+
+    /// `formatLogRecording`.
+    fn fail(&self, message: &str) -> String {
+        if self.log.is_empty() {
+            return message.to_owned();
+        }
+        let rule = "=".repeat(27);
+        format!(
+            "{message}
+{rule} logs {rule}
+{}
+{}",
+            self.log.join(
+                "
+"
+            ),
+            "=".repeat(60)
+        )
+    }
+
+    fn timed_out(&self) -> String {
+        self.fail(&format!(
+            "Timeout {}ms exceeded.",
+            crate::js::string(Some(&json!(self.timeout)))
+        ))
+    }
+}
+
+/// What a waiter sees of the page's main frame.
+enum Seen {
+    Closed,
+    Frame {
+        url: String,
+        nav_seq: u64,
+        fired: Vec<&'static str>,
+    },
+}
+
+fn seen(s: &browser::State, page: &str) -> Seen {
+    let p = s.pages.iter().find(|p| p.target_id == page);
+    match p.filter(|p| !p.closed).and_then(|p| p.main()) {
+        None => Seen::Closed,
+        Some(f) => Seen::Frame {
+            url: f.url.clone(),
+            nav_seq: f.nav_seq,
+            fired: f.fired.clone(),
+        },
+    }
+}
+
+/// Client `frame.waitForLoadState(state, { timeout })`: the main frame's own lifecycle event,
+/// logging the others that fire meanwhile.
+async fn wait_load(b: &Browser, page: &str, state: &str, w: &mut Waiter) -> Result<(), String> {
+    const CLOSED: &str = "Navigation failed because page was closed!";
+    let Seen::Frame { mut fired, .. } = b.with(|s| seen(s, page)) else {
+        return Err(w.fail(CLOSED));
+    };
+    if fired.contains(&state) {
+        return Ok(());
+    }
+    loop {
+        let now = b
+            .wait(w.left(), |s| match seen(s, page) {
+                Seen::Frame { fired: f, .. } if f == fired => None,
+                other => Some(other),
+            })
+            .await;
+        match now {
+            None if !b.connected() => return Err(w.fail(CLOSED)),
+            None => return Err(w.timed_out()),
+            Some(Seen::Closed) => return Err(w.fail(CLOSED)),
+            Some(Seen::Frame { fired: f, .. }) => {
+                for event in f.iter().filter(|e| !fired.contains(e)) {
+                    w.log.push(format!("  \"{event}\" event fired"));
+                }
+                if f.contains(&state) {
+                    return Ok(());
+                }
+                fired = f;
+            }
+        }
+    }
+}
+
+/// `page.waitForLoadState(state)` with Playwright's default 30000 ms; errors follow
+/// `page.waitForLoadState: `.
+pub async fn wait_for_load_state(b: &Browser, page: &str, state: &str) -> Result<(), String> {
+    wait_load(b, page, state, &mut Waiter::new(30000.0)).await
+}
+
+/// Client `frame.waitForURL(url, { timeout })`: the current URL when it matches, else the
+/// next main-frame navigation to one, then its `load`. Errors follow `page.waitForURL: `.
+pub async fn wait_for_url(b: &Browser, page: &str, glob: &str, timeout: f64) -> Result<(), String> {
+    const CLOSED: &str = "Navigation failed because page was closed!";
+    let mut w = Waiter::new(timeout);
+    let Seen::Frame {
+        url, mut nav_seq, ..
+    } = b.with(|s| seen(s, page))
+    else {
+        return Err(w.fail(CLOSED));
+    };
+    if glob::url_matches(&url, glob)? {
+        return wait_load(b, page, "load", &mut w).await;
+    }
+    w.log.push(format!(
+        "waiting for navigation to \"{glob}\" until \"load\""
+    ));
+    loop {
+        let now = b
+            .wait(w.left(), |s| match seen(s, page) {
+                Seen::Frame { nav_seq: n, .. } if n == nav_seq => None,
+                other => Some(other),
+            })
+            .await;
+        match now {
+            None if !b.connected() => return Err(w.fail(CLOSED)),
+            None => return Err(w.timed_out()),
+            Some(Seen::Closed) => return Err(w.fail(CLOSED)),
+            Some(Seen::Frame {
+                url, nav_seq: n, ..
+            }) => {
+                nav_seq = n;
+                w.log.push(format!("  navigated to \"{url}\""));
+                if glob::url_matches(&url, glob)? {
+                    return wait_load(b, page, "load", &mut w).await;
+                }
+            }
+        }
     }
 }
 

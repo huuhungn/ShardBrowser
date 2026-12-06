@@ -264,10 +264,10 @@ impl Browser {
         }
     }
 
-    /// The active page (`pageFor` in index.js): the last one used while it is open, else the
-    /// first page that is not DevTools, else a new one.
-    pub async fn page(&self) -> Result<String, String> {
-        let pick = |s: &mut State| {
+    /// `existingPageFor` in index.js: the last page used while it is open, else the first page
+    /// that is not DevTools; `None` when there is none.
+    pub fn existing_page(&self) -> Option<String> {
+        self.with(|s| {
             if let Some(active) = &s.active
                 && s.pages
                     .iter()
@@ -282,8 +282,12 @@ impl Browser {
                 .map(|p| p.target_id.clone());
             s.active = first.clone();
             first
-        };
-        if let Some(page) = self.with(pick) {
+        })
+    }
+
+    /// The active page (`pageFor` in index.js): `existing_page`, else a new one.
+    pub async fn page(&self) -> Result<String, String> {
+        if let Some(page) = self.existing_page() {
             return Ok(page);
         }
         let created = self
@@ -453,6 +457,8 @@ impl Shared {
                 let event = match s("name") {
                     "load" => Some("load"),
                     "DOMContentLoaded" => Some("domcontentloaded"),
+                    // Chrome's own idle signal stands in for Playwright's request count (plan 7).
+                    "networkIdle" => Some("networkidle"),
                     _ => None,
                 };
                 if let (Some(event), Some(i)) = (event, page_of(&mut state, session))
