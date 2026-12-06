@@ -1,6 +1,6 @@
 {
   "tool": "human_release_pointer",
-  "source": "5c991411",
+  "source": "45a25e34",
   "chromium": "1243",
   "platform": "windows",
   "cases": [
@@ -67,11 +67,14 @@
             "y": 10
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "x": 10,
+                  "y": 10,
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -153,12 +156,19 @@
         },
         "human_move": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.getFrameOwner",
+            "Motion.createPointer",
+            "Motion.glideTo",
             "Runtime.callFunctionOn"
+          ]
+        },
+        "human_release_pointer": {
+          "page": [
+            "Motion.destroyPointer"
           ]
         }
       }

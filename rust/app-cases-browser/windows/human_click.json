@@ -1,6 +1,6 @@
 {
   "tool": "human_click",
-  "source": "5c991411",
+  "source": "45a25e34",
   "chromium": "1243",
   "platform": "windows",
   "cases": [
@@ -45,11 +45,13 @@
             "selector": "#submit"
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "clicked": "#submit",
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -117,8 +119,8 @@
         },
         "human_click": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",
@@ -126,6 +128,9 @@
             "DOM.getFrameOwner",
             "DOM.resolveNode",
             "DOM.scrollIntoViewIfNeeded",
+            "Motion.createPointer",
+            "Motion.glideTo",
+            "Motion.tap",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.releaseObject",
@@ -178,11 +183,13 @@
             "click_count": 2
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "clicked": "450,40",
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -250,12 +257,16 @@
         },
         "human_click": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Motion.createPointer",
+            "Motion.glideTo",
+            "Motion.tap",
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -373,7 +384,8 @@
         },
         "human_click": {
           "browser": [
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",

@@ -39,8 +39,13 @@ import { cases as allCases, stealth } from "./browser-cases.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const ORIGINAL = "5c991411";
-// Tools whose recording comes from a later commit than ORIGINAL (PR-M: human_* from its merge commit).
-const TOOL_SOURCE = {};
+// Tools whose recording comes from a later commit than ORIGINAL. PR-M moved Motion onto a page
+// session, so human_* record from PR_M. PR_M is the PR-M commit that changes mcp/index.js; once
+// PR-M is merged, set it (and PR_M in drift-guard.mjs) to the merge commit and re-run `record
+// --only ^human_` so each golden's `source` names it. A one-off run can override with
+// --source <tool>=<commit or ref>, e.g. HEAD.
+const PR_M = "45a25e34";
+const TOOL_SOURCE = Object.fromEntries(["human_move", "human_click", "human_type", "human_fill", "human_release_pointer"].map((t) => [t, PR_M]));
 const SOURCE_FILES = ["index.js", "challenge.js", "safe-open-lifecycle.js", "verification-checkpoint.js", "package.json", "package-lock.json"];
 const TOKEN = "fake-token-for-browser-harness";
 const PROFILE = { id: "p1", name: "Harness Profile", folder: null };
@@ -107,9 +112,13 @@ if (process.platform === "win32") {
 
 // ---------- original sources ----------
 
-function prepareSource(commit) {
-  const dir = path.join(os.tmpdir(), "shardx-browser-harness", `src-${commit}`);
-  if (fs.existsSync(path.join(dir, ".ready"))) return dir;
+function prepareSource(ref) {
+  // The dir keeps the ref's name (it shows up in recorded stack traces); .ready holds the commit it
+  // resolved to, so a moving ref like HEAD never reuses an older checkout.
+  const commit = execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], { cwd: repo, encoding: "utf8" }).trim();
+  const dir = path.join(os.tmpdir(), "shardx-browser-harness", `src-${ref}`);
+  const ready = path.join(dir, ".ready");
+  if (fs.existsSync(ready) && fs.readFileSync(ready, "utf8") === commit) return dir;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   for (const f of SOURCE_FILES) fs.writeFileSync(path.join(dir, f), execFileSync("git", ["show", `${commit}:mcp/${f}`], { cwd: repo }));
@@ -119,7 +128,7 @@ function prepareSource(commit) {
     shell: process.platform === "win32",
     env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1" },
   });
-  fs.writeFileSync(path.join(dir, ".ready"), commit);
+  fs.writeFileSync(ready, commit);
   return dir;
 }
 
