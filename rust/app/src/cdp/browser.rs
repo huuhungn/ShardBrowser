@@ -472,12 +472,14 @@ impl Shared {
                 }
             }
             "Page.javascriptDialogOpening" => {
-                // No dialog handler: dismissed, as patchright does without a `dialog` listener.
+                // No `dialog` listener (browser_dialog comes in PR-C3, and its handler then takes
+                // every type): Playwright accepts `beforeunload` and dismisses the others.
+                let accept = s("type") == "beforeunload";
                 if let Some(conn) = self.conn() {
                     conn.spawn_send(
                         session,
                         "Page.handleJavaScriptDialog",
-                        json!({ "accept": false }),
+                        json!({ "accept": accept }),
                     );
                 }
             }
@@ -557,6 +559,17 @@ pub fn drop_world(state: &mut State, page: &str, frame: &str, context: i64) {
         .find(|p| p.target_id == page)
         .and_then(|p| p.frame_mut(frame))
         && f.world.as_ref().is_some_and(|w| w.context == context)
+    {
+        f.world = None;
+    }
+}
+
+pub fn forget_world(state: &mut State, page: &str, frame: &str) {
+    if let Some(f) = state
+        .pages
+        .iter_mut()
+        .find(|p| p.target_id == page)
+        .and_then(|p| p.frame_mut(frame))
     {
         f.world = None;
     }
