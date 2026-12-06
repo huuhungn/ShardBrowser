@@ -438,7 +438,8 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
     }
 }
 
-/// `locator.boundingBox()`: CRPage `getBoundingBox` on the first match (main frame).
+/// `locator.boundingBox()`: CRPage `getBoundingBox` on the first match, moved by the border box
+/// of every iframe on the way (`_framePosition`).
 async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
     let frame = c.main()?;
     let target = Target {
@@ -446,29 +447,47 @@ async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
         page: &c.page,
         frame: &frame,
     };
-    let element = target.first_handle(selector, DEFAULT_TIMEOUT).await?;
-    let (session, _) = target.world().await?;
-    let model = c
-        .browser
-        .conn
+    let (element, to) = target.first_handle(selector, DEFAULT_TIMEOUT).await?;
+    let there = Target {
+        browser: &c.browser,
+        page: &c.page,
+        frame: &to.frame,
+    };
+    let (session, _) = there.world().await?;
+    let Some(mut box_) = border_box(c, &session, &element).await? else {
+        return Ok(Value::Null);
+    };
+    for (session, iframe) in &to.iframes {
+        let Some(outer) = border_box(c, session, iframe).await? else {
+            return Ok(Value::Null);
+        };
+        box_[0] += outer[0];
+        box_[1] += outer[1];
+    }
+    let [x, y, width, height] = box_;
+    Ok(json!({ "x": x, "y": y, "width": width, "height": height }))
+}
+
+/// DOM.getBoxModel's border quad as [x, y, width, height]; `None` without a layout box.
+async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64; 4]>, String> {
+    let conn = &c.browser.conn;
+    let model = conn
         .send(
-            Some(&session),
+            Some(session),
             "DOM.getBoxModel",
             json!({ "objectId": element }),
         )
         .await;
-    let _ = c
-        .browser
-        .conn
+    let _ = conn
         .send(
-            Some(&session),
+            Some(session),
             "Runtime.releaseObject",
             json!({ "objectId": element }),
         )
         .await;
     let model = match model {
         Ok(m) => m,
-        Err(e) if e.contains("Could not compute box model") => return Ok(Value::Null),
+        Err(e) if e.contains("Could not compute box model") => return Ok(None),
         Err(e) => return Err(e),
     };
     let quad: Vec<f64> = model["model"]["border"]
@@ -478,14 +497,14 @@ async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
         .filter_map(Value::as_f64)
         .collect();
     if quad.len() < 8 {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     let xs = [quad[0], quad[2], quad[4], quad[6]];
     let ys = [quad[1], quad[3], quad[5], quad[7]];
     let min = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
     let max = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let (x, y) = (min(&xs), min(&ys));
-    Ok(json!({ "x": x, "y": y, "width": max(&xs) - x, "height": max(&ys) - y }))
+    Ok(Some([x, y, max(&xs) - x, max(&ys) - y]))
 }
 
 #[cfg(test)]

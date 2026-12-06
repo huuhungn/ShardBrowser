@@ -71,12 +71,42 @@ const FIND: &str = r#"
   };
   let parsed;
   try {
-    parsed = injected.parseSelector(selector);
+    parsed = typeof selector === "string" ? injected.parseSelector(selector) : selector;
   } catch (e) {
     return { parseError: e.message };
   }
   const elements = custom ? customFind(parsed) : injected.querySelectorAll(parsed, document);
 "#;
+
+/// Splits a selector at `internal:control=enter-frame` (Playwright's `splitSelectorByFrame`).
+const SPLIT: &str = r#"function (selector) {
+  let parsed;
+  try {
+    parsed = this.parseSelector(selector);
+  } catch (e) {
+    return { parseError: e.message };
+  }
+  const chunks = [];
+  let parts = [];
+  for (const part of parsed.parts) {
+    if (part.name === "internal:control" && part.body === "enter-frame") {
+      if (!parts.length) return { parseError: "Selector cannot start with entering frame, select the iframe first" };
+      chunks.push({ parts });
+      parts = [];
+    } else parts.push(part);
+  }
+  if (!parts.length) return { parseError: "Selector cannot end with entering frame" };
+  chunks.push({ parts });
+  return { chunks };
+}"#;
+
+/// Where the last part of a selector runs: the frame its `enter-frame` steps lead to, and the
+/// out-of-process iframe elements on the way there (session, object id), outermost first.
+pub struct Resolved {
+    pub frame: String,
+    pub selector: Value,
+    pub iframes: Vec<(String, String)>,
+}
 
 /// What an action needs from the search.
 #[derive(Clone, Copy, PartialEq)]
@@ -135,10 +165,122 @@ impl Target<'_> {
         Ok(roots)
     }
 
+    /// patchright's `resolveFrameForSelector`: `None` while a frame on the way is missing.
+    pub async fn resolve(&self, selector: &str) -> Result<Option<Resolved>, String> {
+        if !selector.contains("enter-frame") {
+            return Ok(Some(Resolved {
+                frame: self.frame.to_owned(),
+                selector: json!(selector),
+                iframes: Vec::new(),
+            }));
+        }
+        let split = self
+            .call_injected(SPLIT, &[json!({ "value": selector })])
+            .await?
+            .unwrap_or_default();
+        if let Some(e) = split.get("parseError") {
+            return Err(e.as_str().unwrap_or_default().to_owned());
+        }
+        let chunks = split["chunks"].as_array().cloned().unwrap_or_default();
+        let Some((last, hops)) = chunks.split_last() else {
+            return Ok(None);
+        };
+        let mut frame = self.frame.to_owned();
+        let mut iframes = Vec::new();
+        for hop in hops {
+            let here = Target {
+                browser: self.browser,
+                page: self.page,
+                frame: &frame,
+            };
+            let Some(element) = here.first_in(hop).await? else {
+                return Ok(None);
+            };
+            let (session, _) = here.world().await?;
+            let node = self
+                .browser
+                .conn
+                .send(
+                    Some(&session),
+                    "DOM.describeNode",
+                    json!({ "objectId": element }),
+                )
+                .await?;
+            let child = node["node"]["frameId"].as_str().map(str::to_owned);
+            let child_session = child.as_ref().and_then(|id| {
+                self.browser.with(|s| {
+                    s.pages
+                        .iter()
+                        .find(|p| p.target_id == self.page)
+                        .and_then(|p| p.frame(id))
+                        .map(|f| f.session.clone())
+                })
+            });
+            match child {
+                Some(child)
+                    if child_session.is_some()
+                        && matches!(
+                            node["node"]["nodeName"].as_str(),
+                            Some("IFRAME" | "FRAME")
+                        ) =>
+                {
+                    // Box models of a same-process frame are already in its parent's viewport.
+                    if child_session.as_deref() != Some(session.as_str()) {
+                        iframes.push((session, element));
+                    }
+                    frame = child;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(Resolved {
+            frame,
+            selector: last.clone(),
+            iframes,
+        }))
+    }
+
+    /// The first element patchright's search finds, as a remote object.
+    async fn first_in(&self, selector: &Value) -> Result<Option<String>, String> {
+        let roots = self.closed_roots().await?;
+        let function = format!(
+            "function (selector, custom, need, arg, ...closedRoots) {{{FIND}  return elements.length ? elements[0] : null;\n}}"
+        );
+        let mut args = vec![
+            json!({ "value": selector }),
+            json!({ "value": true }),
+            json!({ "value": true }),
+            json!({ "value": null }),
+        ];
+        args.extend(roots);
+        let r = self.call_injected_handle(&function, &args).await?;
+        match (r["objectId"].as_str(), r["subtype"].as_str()) {
+            (Some(id), Some("node")) => Ok(Some(id.to_owned())),
+            (Some(_), _) => {
+                // `{ parseError }` comes back as an object: read it by value.
+                let e = self
+                    .call_injected(
+                        &format!(
+                            "function (selector, custom, need, arg) {{{FIND}  return null;\n}}"
+                        ),
+                        &[
+                            json!({ "value": selector }),
+                            json!({ "value": false }),
+                            json!({ "value": false }),
+                            json!({ "value": null }),
+                        ],
+                    )
+                    .await?;
+                Err(js_message(e.as_ref()))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// One search plus `action` = `(injected, elements, arg) => value` on what it found.
     async fn attempt(
         &self,
-        selector: &str,
+        selector: &Value,
         search: Search,
         action: &str,
         arg: &Value,
@@ -179,7 +321,27 @@ impl Target<'_> {
         // Playwright's polling backoff between attempts.
         let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
         loop {
-            let r = self.attempt(selector, search, action, &arg).await?;
+            let r = match self.resolve(selector).await? {
+                Some(to) => {
+                    let there = Target {
+                        browser: self.browser,
+                        page: self.page,
+                        frame: &to.frame,
+                    };
+                    there.attempt(&to.selector, search, action, &arg).await?
+                }
+                // A frame on the way is missing: nothing matches.
+                None if matches!(search, Search::Wait(_)) => json!({ "notFound": true }),
+                None => {
+                    let none = format!(
+                        "function (arg) {{ return {{ value: ({action})(this, [], arg) }}; }}"
+                    );
+                    let value = self
+                        .call_injected(&none, &[json!({ "value": arg })])
+                        .await?;
+                    value.unwrap_or_default()
+                }
+            };
             if let Some(e) = r.get("parseError") {
                 return Err(e.as_str().unwrap_or_default().to_owned());
             }
@@ -201,42 +363,25 @@ impl Target<'_> {
         }
     }
 
-    /// The remote object of the first element (`ElementHandle` for CDP calls), waiting for it.
-    pub async fn first_handle(&self, selector: &str, timeout: u64) -> Result<String, String> {
+    /// The first element (`ElementHandle` for CDP calls) with the frames it sits in, waiting
+    /// for it.
+    pub async fn first_handle(
+        &self,
+        selector: &str,
+        timeout: u64,
+    ) -> Result<(String, Resolved), String> {
         let started = Instant::now();
         let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
         loop {
-            let roots = self.closed_roots().await?;
-            let function = format!(
-                "function (selector, custom, need, arg, ...closedRoots) {{{FIND}  return elements.length ? elements[0] : 'notFound';\n}}"
-            );
-            let mut args = vec![
-                json!({ "value": selector }),
-                json!({ "value": true }),
-                json!({ "value": true }),
-                json!({ "value": null }),
-            ];
-            args.extend(roots);
-            let r = self.call_injected_handle(&function, &args).await?;
-            if let Some(id) = r["objectId"].as_str() {
-                if r["subtype"] == "node" {
-                    return Ok(id.to_owned());
+            if let Some(to) = self.resolve(selector).await? {
+                let there = Target {
+                    browser: self.browser,
+                    page: self.page,
+                    frame: &to.frame,
+                };
+                if let Some(element) = there.first_in(&to.selector).await? {
+                    return Ok((element, to));
                 }
-                // `{ parseError }` comes back as an object: read it by value.
-                let e = self
-                    .call_injected(
-                        &format!(
-                            "function (selector, custom, need, arg) {{{FIND}  return null;\n}}"
-                        ),
-                        &[
-                            json!({ "value": selector }),
-                            json!({ "value": false }),
-                            json!({ "value": false }),
-                            json!({ "value": null }),
-                        ],
-                    )
-                    .await?;
-                return Err(js_message(e.as_ref()));
             }
             let delay = delays.next().unwrap_or(500);
             let left = Duration::from_millis(timeout).saturating_sub(started.elapsed());

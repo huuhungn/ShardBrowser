@@ -61,6 +61,8 @@ export const cases = [
     evaluate("document.title"),
     evaluate("typeof window.mainWorldVar"),
   ]),
+  // A shared object prints twice; only a cycle fails, with V8's message.
+  t("browser_evaluate", "shared-and-cycle", [go("index.html"), evaluate("(() => { const x = { a: 1 }; return [x, x]; })()"), evaluate("(() => { const o = { a: {} }; o.a.b = o; return o; })()")]),
   t("browser_evaluate", "errors", [go("index.html"), evaluate("nope.nope"), evaluate("throw new Error('boom')"), evaluate("NaN"), evaluate("-0")]),
   t("browser_content", "index", [go("index.html"), c("browser_content")]),
   t("browser_content", "blank", [c("browser_content")]),
@@ -106,6 +108,11 @@ export const cases = [
   t("browser_frames", "single", [go("index.html"), c("browser_frames")]),
   t("browser_frame_evaluate", "same-origin", [go("frames.html"), c("browser_wait_for_load"), c("browser_frame_evaluate", { frame: "same", expression: "document.getElementById('child').textContent" })]),
   t("browser_frame_evaluate", "cross-site", [go("frames.html"), c("browser_wait_for_load"), c("browser_frame_evaluate", { frame: "?cross", expression: "location.hostname + ':' + typeof window.childVar" })]),
+  t("browser_frame_evaluate", "shared-and-cycle", [
+    go("frames.html"),
+    c("browser_frame_evaluate", { frame: "frames.html", expression: "(() => { const x = { a: 1 }; return { x, again: x }; })()" }),
+    c("browser_frame_evaluate", { frame: "frames.html", expression: "(() => { const a = [1]; a.push(a); return a; })()" }),
+  ]),
   t("browser_frame_evaluate", "no-match", [go("frames.html"), c("browser_frame_evaluate", { frame: "nope", expression: "1" })]),
   t("browser_aria_snapshot", "page", [go("form.html"), c("browser_aria_snapshot")]),
   t("browser_aria_snapshot", "selector", [go("index.html"), c("browser_aria_snapshot", { selector: "#items" })]),
@@ -350,6 +357,24 @@ export const cases = [
     tool: "selector-matrix",
     name: `selector-${name}`,
     steps: [go("selectors.html"), c("browser_count", { selector }), c("browser_exists", { selector }), c("browser_get_texts", { selector })],
+  })),
+
+  // Selectors that enter an iframe (what frameLocator builds), same-origin and out-of-process.
+  // get_text waits for the frame's element first, so the frame has loaded for the rest.
+  ...[
+    ["enter-frame-same", 'iframe[name="same"] >> internal:control=enter-frame >> #child'],
+    ["enter-frame-cross", "#cross >> internal:control=enter-frame >> #child"],
+  ].map(([name, selector]) => ({
+    tool: "selector-matrix",
+    name: `selector-${name}`,
+    steps: [
+      go("frames.html"),
+      c("browser_get_text", { selector }),
+      c("browser_count", { selector }),
+      c("browser_exists", { selector }),
+      c("browser_get_texts", { selector }),
+      c("browser_bounding_box", { selector }),
+    ],
   })),
 
   // ---- tools/call with an MCP task ----
