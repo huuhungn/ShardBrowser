@@ -75,6 +75,10 @@
       };
     },
   });
+  // A tool that navigates away (back, reload, closing the tab) takes the page with it: leave the
+  // last report with the fixture server, under this gate run's token.
+  const run = new URLSearchParams(location.search).get("run");
+  if (run) addEventListener("pagehide", () => navigator.sendBeacon(`/stealth/report?run=${encodeURIComponent(run)}`, JSON.stringify(window.__stealthReport())));
   for (const a of document.documentElement.attributes) attrs0.add(a.name);
 })();
 </script>
