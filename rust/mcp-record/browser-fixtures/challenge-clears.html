@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Just a moment...</title></head>
+<body><p id="msg">Verify you are human. Cloudflare</p>
+<script>
+// Clears when the fixture server answers (1500 ms server-side), not on a page timer.
+fetch("/delay?ms=1500").then(() => { document.title = "Welcome"; document.getElementById("msg").textContent = "All clear"; });
+</script>
+</body>
+</html>

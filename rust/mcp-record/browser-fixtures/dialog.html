@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Dialogs</title></head>
+<body>
+<button id="alert" onclick="alert('hi'); result.textContent='alert-done'">Alert</button>
+<button id="confirm" onclick="result.textContent='confirm:' + confirm('ok?')">Confirm</button>
+<button id="prompt" onclick="result.textContent='prompt:' + prompt('name?', 'def')">Prompt</button>
+<div id="result">none</div>
+</body>
+</html>

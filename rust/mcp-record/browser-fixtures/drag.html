@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Drag</title>
+<style>body{margin:0}#src{position:absolute;left:20px;top:20px;width:80px;height:80px;background:#c33}#dst{position:absolute;left:300px;top:20px;width:120px;height:120px;background:#3c3}</style>
+</head>
+<body>
+<div id="src" draggable="true" ondragstart="event.dataTransfer.setData('text/plain','payload')">drag</div>
+<div id="dst" ondragover="event.preventDefault()" ondrop="event.preventDefault(); out.textContent='dropped:' + event.dataTransfer.getData('text/plain')">drop</div>
+<div id="out" style="position:absolute;top:200px">idle</div>
+</body>
+</html>

@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Lazy</title><style>body{margin:0}#tall{height:3000px;background:linear-gradient(#fff,#ccc)}#bottom{height:40px}</style></head>
+<body>
+<div id="tall">top</div>
+<div id="bottom">bottom marker</div>
+<script>addEventListener("scroll", () => { if (scrollY > 1000 && !document.getElementById("loaded")) { const d = document.createElement("div"); d.id = "loaded"; d.textContent = "loaded more"; document.body.append(d); } });</script>
+</body>
+</html>

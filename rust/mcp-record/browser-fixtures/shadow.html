@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Shadow</title></head>
+<body>
+<div id="open-host"></div>
+<div id="closed-host"></div>
+<div id="out">idle</div>
+<script>
+const open = document.getElementById("open-host").attachShadow({ mode: "open" });
+open.innerHTML = '<button id="in-open" onclick="document.getElementById(\'out\').textContent=\'open clicked\'">Open button</button>';
+open.getElementById("in-open").onclick = () => (document.getElementById("out").textContent = "open clicked");
+const closed = document.getElementById("closed-host").attachShadow({ mode: "closed" });
+closed.innerHTML = '<span class="secret">closed text</span><button id="in-closed">Closed button</button>';
+closed.getElementById("in-closed").onclick = () => (document.getElementById("out").textContent = "closed clicked");
+</script>
+</body>
+</html>
