@@ -1,0 +1,2674 @@
+{
+  "generated_from": "stealth-baseline.json minus forbidden, plus owner decisions QO2/QO3",
+  "forbidden": [
+    "Runtime.enable",
+    "Console.enable",
+    "Debugger.enable",
+    "Profiler.enable",
+    "HeapProfiler.enable",
+    "Log.enable",
+    "Runtime.addBinding",
+    "Page.setBypassCSP",
+    "Page.addScriptToEvaluateOnNewDocument[source]"
+  ],
+  "tools": {
+    "safe_open_url": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.bringToFront",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.navigate",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "challenge_status": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "wait_for_human_verification": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.bringToFront",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "devtools_context": {
+      "page": [
+        "DOM.getFrameOwner",
+        "Runtime.callFunctionOn"
+      ]
+    },
+    "stop_profile": {},
+    "browser_navigate": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setUserAgentOverride",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.navigate",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_evaluate": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_content": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_screenshot": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.captureScreenshot",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.getLayoutMetrics",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_click": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Fetch.fulfillRequest",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.handleJavaScriptDialog",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_fill": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.insertText",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_current_url": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setUserAgentOverride",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_back": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "DOM.getDocument",
+        "DOM.querySelectorAll",
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.getNavigationHistory",
+        "Page.navigateToHistoryEntry",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_forward": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setEmulatedMedia",
+        "Emulation.setUserAgentOverride",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.getNavigationHistory",
+        "Page.navigateToHistoryEntry",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_reload": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.reload",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait_for_selector": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait_for_load": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_get_text": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_get_attribute": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_get_html": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_exists": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_count": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_links": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_type": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchKeyEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_press": {
+      "page": [
+        "Input.dispatchKeyEvent"
+      ]
+    },
+    "browser_hover": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_select_option": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_checkbox": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_focus": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_scroll": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_files": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_element_screenshot": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.captureScreenshot",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.getLayoutMetrics",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_viewport": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setDeviceMetricsOverride",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_pdf": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "IO.close",
+        "IO.read",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.printToPDF",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_get_cookies": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Storage.getCookies",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_list_tabs": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_open_tab": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.createTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Fetch.failRequest",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.navigate",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_switch_tab": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.bringToFront",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_close_tab": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.closeTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_text": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_element_state": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_bounding_box": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait_for_url": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait_for_function": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_double_click": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_right_click": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_drag": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchDragEvent",
+        "Input.dispatchMouseEvent",
+        "Input.setInterceptDrags",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_mouse_click": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_scroll_to_bottom": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_cookies": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Storage.setCookies",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_clear_cookies": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Storage.clearCookies",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_local_storage": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_extra_headers": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Network.setExtraHTTPHeaders",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_dialog": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_block_resources": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.disable",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_frames": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_frame_evaluate": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "DOM.getFrameOwner",
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_get_texts": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_input_value": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_insert_text": {
+      "page": [
+        "Input.insertText"
+      ]
+    },
+    "browser_aria_snapshot": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_wait_for_response": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_capture_start": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_capture_stop": {
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ],
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ]
+    },
+    "browser_mock": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_unmock": {
+      "page": [
+        "Fetch.disable",
+        "Network.setCacheDisabled"
+      ]
+    },
+    "browser_wait_for_download": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getContentQuads",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
+        "Fetch.enable",
+        "Input.dispatchMouseEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_press_on": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Input.dispatchKeyEvent",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_intercept": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "browser_set_network_conditions": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.attachToBrowserTarget",
+        "Target.attachToTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.emulateNetworkConditions",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "human_move": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Motion.createPointer",
+        "Target.attachToBrowserTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "human_click": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Motion.createPointer",
+        "Target.attachToBrowserTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "human_type": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Motion.createPointer",
+        "Target.attachToBrowserTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "human_fill": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Motion.createPointer",
+        "Target.attachToBrowserTarget",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
+      "child": [
+        "Emulation.setUserAgentOverride",
+        "Network.enable",
+        "Runtime.evaluate",
+        "Runtime.runIfWaitingForDebugger"
+      ],
+      "page": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getDocument",
+        "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
+        "DOM.resolveNode",
+        "DOM.scrollIntoViewIfNeeded",
+        "Emulation.setEmulatedMedia",
+        "Emulation.setFocusEmulationEnabled",
+        "Fetch.enable",
+        "Network.enable",
+        "Network.setCacheDisabled",
+        "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+        "Page.createIsolatedWorld",
+        "Page.enable",
+        "Page.getFrameTree",
+        "Page.setFontFamilies",
+        "Page.setLifecycleEventsEnabled",
+        "Runtime.callFunctionOn",
+        "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ]
+    },
+    "human_release_pointer": {}
+  }
+}
