@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Form</title>
+<style>body{margin:0;font:16px/20px monospace}input,textarea,select,button{display:block;margin:4px 0;width:240px;height:28px;box-sizing:border-box}textarea{height:56px}</style>
+</head>
+<body>
+<h1>Form</h1>
+<form id="f" onsubmit="event.preventDefault(); out.textContent = 'submitted:' + document.getElementById('name').value">
+<label for="name">Name</label><input id="name" name="name">
+<label for="email">Email</label><input id="email" type="email">
+<label for="bio">Bio</label><textarea id="bio"></textarea>
+<label for="color">Color</label>
+<select id="color"><option value="r">Red</option><option value="g">Green</option><option value="b">Blue</option></select>
+<label><input id="agree" type="checkbox" style="display:inline;width:auto;height:auto"> Agree</label>
+<label><input id="size-s" type="radio" name="size" value="s" style="display:inline;width:auto;height:auto"> Small</label>
+<label><input id="size-l" type="radio" name="size" value="l" style="display:inline;width:auto;height:auto"> Large</label>
+<input id="dis" disabled value="locked">
+<input id="keys" onkeydown="keylog.textContent += event.key + ','">
+<input id="file" type="file" multiple onchange="files.textContent = [...this.files].map(f => f.name + ':' + f.size).join(',')">
+<button id="submit" type="submit">Submit</button>
+</form>
+<div id="ce" contenteditable="true" style="width:240px;height:28px;border:1px solid #999"></div>
+<div id="out">idle</div>
+<div id="keylog"></div>
+<div id="files"></div>
+<button id="dbl" ondblclick="out.textContent='double'">Double</button>
+<button id="ctx" oncontextmenu="event.preventDefault(); out.textContent='context'">Context</button>
+<button id="fixed" style="position:fixed;left:400px;top:20px;width:100px;height:40px" onclick="out.textContent='fixed:' + event.clientX + ',' + event.clientY">Fixed</button>
+</body>
+</html>

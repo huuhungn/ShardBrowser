@@ -36,3 +36,9 @@ as `sdks/rust/src/motion.rs` says.
 Per owner decision QO1=C this means **PR-M is needed**: fix the Node server
 first (attach Motion to the active page's session), re-record the `human_*`
 goldens, and only then port `human_*` to Rust.
+
+Test Chromium has no Motion domain, so `browser-harness.mjs` answers `Motion.*` in its CDP
+proxy exactly as measured above: on a page session it accepts (fixed `durationMs`), on the
+browser connection or a browser target session it returns `no live frame` /
+`createPointer first`. The `human_*` goldens therefore record what the original does on a real
+ShardX profile, and PR-M only has to re-record them, not change the responder.

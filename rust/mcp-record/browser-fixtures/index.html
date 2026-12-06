@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Home</title>
+<style>body{margin:0;font:16px/20px monospace}#box{position:absolute;left:40px;top:300px;width:120px;height:60px;background:#36c}#hidden{display:none}</style>
+</head>
+<body>
+<h1>Harness home</h1>
+<p id="intro">Fixture page for the MCP browser harness.</p>
+<ul id="items"><li>one</li><li>two</li><li>three</li></ul>
+<a id="to-form" href="/form.html">Form page</a>
+<a href="/frames.html">  Frames   page  </a>
+<a href="http://example.invalid/away">Away</a>
+<a name="no-href">No href</a>
+<button id="btn" onclick="document.getElementById('out').textContent='clicked:' + (++window.clicks)">Click me</button>
+<div id="out">idle</div>
+<div id="hidden">hidden text</div>
+<div id="box" data-kind="box" onmouseover="this.dataset.hovered='yes'"></div>
+<script>window.clicks = 0; window.mainWorldVar = "main";</script>
+</body>
+</html>

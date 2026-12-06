@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Selectors</title></head>
+<body>
+<div id="a" class="outer"><span class="x">Hello world</span><span>Exact</span></div>
+<div class="outer"><span class="x">Second span</span></div>
+<button>Save</button><button aria-label="Cancel it">X</button>
+<ul><li>one</li><li>two</li><li>three</li></ul>
+<span data-testid="tid">by test id</span>
+<label for="em">Email</label><input id="em" placeholder="you@example.com" value="a@b.c">
+<img alt="Logo picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<p title="Tip title">titled</p>
+<div id="closed-host"></div>
+<script>
+const c = document.getElementById("closed-host").attachShadow({ mode: "closed" });
+c.innerHTML = '<span class="deep">closed shadow text</span>';
+</script>
+</body>
+</html>

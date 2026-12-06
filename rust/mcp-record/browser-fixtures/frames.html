@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Frames</title></head>
+<body>
+<p>parent</p>
+<iframe name="same" src="/frame-child.html" width="300" height="100"></iframe>
+<iframe name="cross" id="cross" width="300" height="100"></iframe>
+<script>document.getElementById("cross").src = location.protocol + "//localhost:" + location.port + "/frame-child.html?cross";</script>
+</body>
+</html>

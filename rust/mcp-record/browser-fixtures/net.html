@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Net</title></head>
+<body>
+<button id="fetch" onclick="fetch('/api/data.json').then(async r => { out.textContent = r.status + ':' + await r.text() }).catch(e => { out.textContent = 'error:' + e.name })">Fetch data</button>
+<button id="slow" onclick="fetch('/delay?ms=500').then(async r => { out.textContent = 'slow:' + r.status })">Fetch slow</button>
+<button id="post" onclick="fetch('/echo-post', {method:'POST', body:'original'}).then(async r => { out.textContent = await r.text() })">Post</button>
+<div id="out">idle</div>
+</body>
+</html>
