@@ -366,7 +366,7 @@ async function startBrowser(scratch, url, rec) {
     JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false, directory_upgrade: true }, savefile: { default_directory: downloads } }),
   );
   const args = opts.engine
-    ? [`--user-data-dir=${udd}`, ...CDP_ARGS, "--no-first-run", "--no-default-browser-check", "--window-position=-32000,-32000", url]
+    ? [`--user-data-dir=${udd}`, ...CDP_ARGS, "--no-first-run", "--no-default-browser-check", "--window-position=-32000,-32000", "about:blank"]
     : [
         "--headless=new",
         "--remote-debugging-port=0",
@@ -376,7 +376,7 @@ async function startBrowser(scratch, url, rec) {
         "--hide-scrollbars",
         "--force-device-scale-factor=1",
         "--window-size=1280,800",
-        url,
+        "about:blank",
       ];
   const child = spawn(browserBin, args, { stdio: "ignore", windowsHide: true });
   const portFile = path.join(udd, "DevToolsActivePort");
@@ -389,11 +389,20 @@ async function startBrowser(scratch, url, rec) {
     if (!realPort) await sleep(50);
   }
   if (!realPort) throw new Error("browser wrote no DevToolsActivePort");
-  // Hand the browser out once its first tab has a title, as a launched profile would be: a
-  // /json/list taken mid-load says "" instead of "about:blank".
-  for (let i = 0; i < 100; i++) {
+  // Hand the browser out once its first tab has loaded, as a launched profile's would have. A URL
+  // on the command line is not reliable here (headless Windows Chromium sometimes never requests
+  // it), so another start page is opened over the harness's own, unrecorded connection. While
+  // loading, a tab's title is its URL without the scheme.
+  const settled = (t) => t.type === "page" && t.title && (url === "about:blank" || (t.url === url && !url.includes(t.title)));
+  let navigated = url === "about:blank";
+  for (let i = 0; i < 200; i++) {
     const tabs = await (await fetch(`http://127.0.0.1:${realPort}/json/list`)).json().catch(() => []);
-    if (tabs.some((t) => t.type === "page" && t.title)) break;
+    if (tabs.some(settled)) break;
+    const tab = tabs.find((t) => t.type === "page");
+    if (!navigated && tab) {
+      navigated = true;
+      await cdpOnce(tab.webSocketDebuggerUrl, "Page.navigate", { url });
+    }
     await sleep(50);
   }
   const proxy = await startProxy(realPort, rec);
@@ -689,22 +698,45 @@ async function downloads(scratch, norm) {
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+async function cdpOnce(wsUrl, method, params) {
+  const sock = new WebSocket(wsUrl, { perMessageDeflate: false });
+  try {
+    await new Promise((r, j) => (sock.once("open", r), sock.once("error", j)));
+    return await new Promise((r, j) => {
+      setTimeout(() => j(new Error(`${method}: no reply in 5 s`)), 5000);
+      sock.on("message", (d) => {
+        const m = JSON.parse(d.toString());
+        if (m.id === 1) r(m);
+      });
+      sock.send(JSON.stringify({ id: 1, method, params }));
+    });
+  } finally {
+    sock.close();
+  }
+}
+
 // Reads the stealth page's probes over the harness's own connection to the real port (never the proxy).
 async function readStealth(realPort) {
-  const list = await (await fetch(`http://127.0.0.1:${realPort}/json/list`)).json();
-  const page = list.find((t) => t.type === "page" && t.url.includes("/stealth/index.html"));
-  if (!page) return null;
-  const sock = new WebSocket(page.webSocketDebuggerUrl, { perMessageDeflate: false });
-  await new Promise((r, j) => (sock.once("open", r), sock.once("error", j)));
-  const reply = await new Promise((r) => {
-    sock.on("message", (d) => {
-      const m = JSON.parse(d.toString());
-      if (m.id === 1) r(m);
-    });
-    sock.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "__stealthReport()", returnByValue: true } }));
-  });
-  sock.close();
-  return reply.result?.result?.value ?? null;
+  let last = "";
+  // A tab can be mid-navigation (reload, back) when the steps end: retry briefly, then fail loudly.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (attempt) await sleep(100);
+    const list = await (await fetch(`http://127.0.0.1:${realPort}/json/list`)).json();
+    const page = list.find((t) => t.type === "page" && t.url.includes("/stealth/index.html"));
+    if (!page) {
+      last = `no stealth page among ${JSON.stringify(list.map((t) => [t.type, t.url, t.title]))}`;
+      continue;
+    }
+    try {
+      const reply = await cdpOnce(page.webSocketDebuggerUrl, "Runtime.evaluate", { expression: "__stealthReport()", returnByValue: true });
+      const value = reply.result?.result?.value;
+      if (value) return value;
+      last = JSON.stringify(reply).slice(0, 300);
+    } catch (e) {
+      last = String(e.message);
+    }
+  }
+  throw new Error(`stealth probes unreadable: ${last}`);
 }
 
 // ---------- comparison ----------
@@ -821,6 +853,13 @@ if (mode === "record") {
   const S = `${F}/stealth/index.html`;
   const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: S, stealthRead: true });
   const measured = await pool(tools, async (tool) => [tool, await run(command, tool), opts.engine ? await run(["original"], tool) : null]);
+  for (const [tool, ...rs] of measured)
+    for (const r of rs)
+      if (r?.harness_error) {
+        console.error(`harness error in gate-${tool}: ${r.harness_error}`);
+        exit = 1;
+      }
+  if (exit) process.exit(exit);
   if (opts.writeBaseline) {
     if (!isOriginal(command) || opts.engine) {
       console.error("--write-baseline records the original on test Chromium only");
