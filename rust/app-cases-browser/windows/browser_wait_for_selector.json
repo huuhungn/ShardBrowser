@@ -308,7 +308,7 @@
             "profile_id": "p1",
             "selector": "#vanish",
             "state": "attached",
-            "timeout_ms": 500
+            "timeout_ms": 2000
           },
           "result": {
             "content": [

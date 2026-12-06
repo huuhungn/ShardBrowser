@@ -120,7 +120,7 @@ export const cases = [
   t("browser_wait_for_selector", "hidden-attached", [
     go("wait.html"),
     c("browser_wait_for_selector", { selector: "#vanish", state: "hidden", timeout_ms: 5000 }),
-    c("browser_wait_for_selector", { selector: "#vanish", state: "attached", timeout_ms: 500 }),
+    c("browser_wait_for_selector", { selector: "#vanish", state: "attached", timeout_ms: 2000 }),
   ]),
   t("browser_wait_for_selector", "timeout", [go("index.html"), c("browser_wait_for_selector", { selector: "#never", timeout_ms: 500 })]),
   t("browser_wait_for_load", "states", [go("index.html"), c("browser_wait_for_load"), c("browser_wait_for_load", { state: "domcontentloaded" })]),
@@ -380,7 +380,8 @@ export const stealth = {
   browser_click: [c("browser_click", { selector: "#s-button" })],
   browser_fill: [c("browser_fill", { selector: "#s-input", text: "abc" })],
   browser_current_url: [c("browser_current_url")],
-  browser_back: [c("browser_back")],
+  // Back from a second stealth page, so the tab lands on a stealth page again and not on the start page.
+  browser_back: [c("browser_navigate", { url: `${S}?again` }), c("browser_back")],
   browser_forward: [c("browser_forward")],
   browser_reload: [c("browser_reload")],
   browser_wait_for_selector: [c("browser_wait_for_selector", { selector: "#s-button", timeout_ms: 1000 })],

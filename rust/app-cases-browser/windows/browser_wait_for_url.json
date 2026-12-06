@@ -119,7 +119,9 @@
         },
         "browser_wait_for_url": {
           "page": [
+            "DOM.getFrameOwner",
             "Fetch.continueRequest",
+            "Fetch.failRequest",
             "Runtime.runIfWaitingForDebugger"
           ]
         }

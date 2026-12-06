@@ -182,6 +182,8 @@ const pixel = (() => {
   return PNG.sync.write(png);
 })();
 
+// The stealth page's last probe report per gate run, sent as it unloads (a tool navigated away).
+const stealthReports = new Map();
 const fixture = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   const send = (status, type, body, headers = {}) => {
@@ -211,6 +213,10 @@ const fixture = http.createServer((req, res) => {
       if (url.pathname === "/pixel.png") return send(200, "image/png", pixel);
       if (url.pathname === "/style.css") return send(200, "text/css", ".styled{color:#c00}");
       if (url.pathname === "/favicon.ico") return send(404, "text/plain", "");
+      if (url.pathname === "/stealth/report") {
+        stealthReports.set(url.searchParams.get("run"), JSON.parse(Buffer.concat(body).toString("utf8")));
+        return send(204, "text/plain", "");
+      }
       const file = path.join(fixturesDir, path.normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ""));
       if (file.startsWith(fixturesDir + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile())
         return send(200, TYPES[path.extname(file)] ?? "application/octet-stream", fs.readFileSync(file));
@@ -400,8 +406,9 @@ async function startBrowser(scratch, url, rec) {
     if (tabs.some(settled)) break;
     const tab = tabs.find((t) => t.type === "page");
     if (!navigated && tab) {
-      navigated = true;
-      await cdpOnce(tab.webSocketDebuggerUrl, "Page.navigate", { url });
+      // A busy machine can take a while to answer; a failed attempt is retried on the next pass.
+      const r = await cdpOnce(tab.webSocketDebuggerUrl, "Page.navigate", { url }, 30000).catch(() => null);
+      navigated = !!r && !r.error;
     }
     await sleep(50);
   }
@@ -653,7 +660,7 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
       if (it) for (let i = 0; i < 40 && it.child.exitCode === null; i++) await sleep(50);
       result.browser_alive = !!it && it.child.exitCode === null && alive(it.child.pid);
     }
-    if (stealthRead) result.stealth = api.state.instance ? await readStealth(api.state.instance.realPort) : null;
+    if (stealthRead) result.stealth = api.state.instance ? await readStealth(api.state.instance.realPort, new URL(firstUrl).searchParams.get("run")) : null;
     result.api = api.state.calls.map((c) => norm.walk(c)).map((c) => JSON.stringify(c)).sort().map((c) => JSON.parse(c));
     result.cdp = methodSets(rec.methods);
     if (process.env.BROWSER_HARNESS_DEBUG && stderr) console.error(stderr);
@@ -698,12 +705,12 @@ async function downloads(scratch, norm) {
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
-async function cdpOnce(wsUrl, method, params) {
+async function cdpOnce(wsUrl, method, params, timeoutMs = 5000) {
   const sock = new WebSocket(wsUrl, { perMessageDeflate: false });
   try {
     await new Promise((r, j) => (sock.once("open", r), sock.once("error", j)));
     return await new Promise((r, j) => {
-      setTimeout(() => j(new Error(`${method}: no reply in 5 s`)), 5000);
+      setTimeout(() => j(new Error(`${method}: no reply in ${timeoutMs} ms`)), timeoutMs);
       sock.on("message", (d) => {
         const m = JSON.parse(d.toString());
         if (m.id === 1) r(m);
@@ -716,7 +723,7 @@ async function cdpOnce(wsUrl, method, params) {
 }
 
 // Reads the stealth page's probes over the harness's own connection to the real port (never the proxy).
-async function readStealth(realPort) {
+async function readStealth(realPort, run) {
   let last = "";
   // A tab can be mid-navigation (reload, back) when the steps end: retry briefly, then fail loudly.
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -736,6 +743,9 @@ async function readStealth(realPort) {
       last = String(e.message);
     }
   }
+  // No stealth tab left (browser_back to the start page, a closed tab): use what the page sent
+  // while unloading.
+  if (stealthReports.has(run)) return stealthReports.get(run);
   throw new Error(`stealth probes unreadable: ${last}`);
 }
 
@@ -851,7 +861,8 @@ if (mode === "record") {
 } else if (mode === "gate") {
   const tools = select(Object.keys(stealth), (t) => t);
   const S = `${F}/stealth/index.html`;
-  const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: S, stealthRead: true });
+  let runs = 0;
+  const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: `${S}?run=${tool}-${++runs}`, stealthRead: true });
   const measured = await pool(tools, async (tool) => [tool, await run(command, tool), opts.engine ? await run(["original"], tool) : null]);
   for (const [tool, ...rs] of measured)
     for (const r of rs)
