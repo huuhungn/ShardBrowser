@@ -439,6 +439,10 @@ jobs:
       - name: Drift guard
         run: node rust/mcp-record/drift-guard.mjs
 
+      - name: The stealth gate can fail
+        if: matrix.shard == 1
+        run: node rust/mcp-record/gate-selftest.mjs
+
       - name: Replay the original against the goldens
         shell: bash
         run: node rust/mcp-record/browser-harness.mjs replay original --shard ${{ matrix.shard }}/3 2>&1 | tee mcp-browser-replay.txt
