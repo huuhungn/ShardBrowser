@@ -662,7 +662,7 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
     }
     if (stealthRead) result.stealth = api.state.instance ? await readStealth(api.state.instance.realPort, new URL(firstUrl).searchParams.get("run")) : null;
     result.api = api.state.calls.map((c) => norm.walk(c)).map((c) => JSON.stringify(c)).sort().map((c) => JSON.parse(c));
-    result.cdp = methodSets(rec.methods);
+    result.cdp = methodSets(rec.methods, kase.tool);
     if (process.env.BROWSER_HARNESS_DEBUG && stderr) console.error(stderr);
   } finally {
     await client?.close().catch(() => {});
@@ -673,11 +673,14 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
   return result;
 }
 
-function methodSets(methods) {
+// Everything that reaches the proxy comes from the server under test (the harness's own
+// connections go to the browser's real port), so traffic before the first call (MCP
+// initialization) and after the last one counts too: it belongs to the case's own tool.
+function methodSets(methods, owner) {
   const by = {};
   for (const { step, kind, method } of methods) {
-    if (step === "setup" || step === "teardown") continue;
-    for (const tool of step.split("+")) ((by[tool] ??= {})[kind] ??= new Set()).add(method);
+    const tools = step === "setup" || step === "teardown" ? [owner] : step.split("+");
+    for (const tool of tools) ((by[tool] ??= {})[kind] ??= new Set()).add(method);
   }
   return Object.fromEntries(
     Object.keys(by)
@@ -843,7 +846,11 @@ if (mode === "record") {
     let expected = want(kase);
     if (expected === undefined) return `MISSING ${kase.name}: no golden on ${osKey}`;
     if (expected === null) expected = await runCase(["original"], kase);
-    const check = async () => firstDifference(comparable(expected), comparable(await runCase(command, kase)));
+    const check = async () => {
+      const got = await runCase(command, kase);
+      if (got.harness_error) return `harness error: ${got.harness_error.split(/\r?\n/).slice(0, 2).join(" | ")}`;
+      return firstDifference(comparable(expected), comparable(got));
+    };
     const d1 = await check();
     if (!d1) return null;
     const d2 = await check();
@@ -863,6 +870,11 @@ if (mode === "record") {
   const S = `${F}/stealth/index.html`;
   let runs = 0;
   const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: `${S}?run=${tool}-${++runs}`, stealthRead: true });
+  // A filtered or sharded run measures only some tools; writing it would drop the others.
+  if (opts.writeBaseline && (opts.only || opts.shard)) {
+    console.error("--write-baseline needs every tool: drop --only and --shard");
+    process.exit(2);
+  }
   const measured = await pool(tools, async (tool) => [tool, await run(command, tool), opts.engine ? await run(["original"], tool) : null]);
   for (const [tool, ...rs] of measured)
     for (const r of rs)
@@ -877,13 +889,12 @@ if (mode === "record") {
       process.exit(2);
     }
     const baseline = { chromium: revision, platform: osKey, source: ORIGINAL, tools: {} };
-    for (const [tool, r] of measured) {
-      const sets = { ...(r.cdp?.[tool] ?? {}) };
-      // Add what the goldens saw the tool send elsewhere (on other pages, other arguments).
-      for (const g of allGoldenCases())
-        for (const [k, ms] of Object.entries(g.cdp?.[tool] ?? {})) sets[k] = [...new Set([...(sets[k] ?? []), ...ms])].sort();
-      baseline.tools[tool] = { cdp: sets, ...stealthValues(r.stealth) };
-    }
+    // Each tool's method set: what it sent in every gate run (its own, and as a helper step in
+    // another tool's) and in every golden case.
+    let sets = {};
+    for (const [, r] of measured) sets = unionSets(sets, r.cdp ?? {});
+    for (const g of allGoldenCases()) sets = unionSets(sets, g.cdp ?? {});
+    for (const [tool, r] of measured) baseline.tools[tool] = { cdp: sets[tool] ?? {}, ...stealthValues(r.stealth) };
     const allow = { generated_from: "stealth-baseline.json minus forbidden, plus owner decisions QO2/QO3", forbidden: FORBIDDEN, tools: {} };
     for (const [tool, b] of Object.entries(baseline.tools)) {
       const t = {};
@@ -901,12 +912,14 @@ if (mode === "record") {
     let failed = 0;
     for (const [tool, r, engineBase] of measured) {
       const problems = [];
-      const sets = r.cdp?.[tool] ?? {};
-      for (const [k, ms] of Object.entries(sets))
-        for (const m of ms) {
-          if (FORBIDDEN.includes(m)) problems.push(`S1 forbidden ${k}:${m}`);
-          else if (!(allow.tools[tool]?.[k] ?? []).includes(m)) problems.push(`S1 not allowed ${k}:${m}`);
-        }
+      // Every call of the run, its helper steps and the server's initialization included.
+      for (const [t, sets] of Object.entries(r.cdp ?? {}))
+        for (const [k, ms] of Object.entries(sets))
+          for (const m of ms) {
+            const where = t === tool ? `${k}:${m}` : `${t} ${k}:${m}`;
+            if (FORBIDDEN.includes(m)) problems.push(`S1 forbidden ${where}`);
+            else if (!(allow.tools[t]?.[k] ?? []).includes(m)) problems.push(`S1 not allowed ${where}`);
+          }
       // The original sends what patchright sends; S1 only binds a port.
       if (isOriginal(command)) problems.splice(0);
       const base = engineBase ? stealthValues(engineBase.stealth) : baseline[tool];
