@@ -1,0 +1,549 @@
+{
+  "tool": "challenge_status",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "linux",
+  "cases": [
+    {
+      "name": "challenge_status-clean",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "challenge_status",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "profile": {
+                    "id": "p1",
+                    "running": false
+                  },
+                  "running": true,
+                  "cdp_ready": true,
+                  "checked": true,
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "challenge_status": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ]
+        }
+      }
+    },
+    {
+      "name": "challenge_status-header-challenge",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/challenge"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/challenge",
+                  "title": "Just a moment...",
+                  "challenge": {
+                    "detected": true,
+                    "provider": "cloudflare",
+                    "kind": "interstitial",
+                    "confidence": "high",
+                    "signal": "cf-mitigated",
+                    "url": "http://<fixture>/challenge",
+                    "title": "Just a moment...",
+                    "manual_action_required": true,
+                    "checkpoint": {
+                      "required": true,
+                      "provider": "cloudflare",
+                      "kind": "interstitial",
+                      "confidence": "high",
+                      "operation": "browser_navigate",
+                      "detected_at": "<time>",
+                      "last_seen_at": "<time>"
+                    },
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "challenge_status",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "profile": {
+                    "id": "p1",
+                    "running": false
+                  },
+                  "running": true,
+                  "cdp_ready": true,
+                  "checked": true,
+                  "challenge": {
+                    "detected": true,
+                    "provider": "cloudflare",
+                    "kind": "interstitial",
+                    "confidence": "medium",
+                    "signal": "page_content",
+                    "url": "http://<fixture>/challenge",
+                    "title": "Just a moment...",
+                    "manual_action_required": true,
+                    "checkpoint": {
+                      "required": true,
+                      "provider": "cloudflare",
+                      "kind": "interstitial",
+                      "confidence": "medium",
+                      "operation": "challenge_status",
+                      "detected_at": "<time>",
+                      "last_seen_at": "<time>"
+                    },
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": true,
+            "kind": "interstitial"
+          },
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": true,
+            "kind": "interstitial"
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "challenge_status": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ]
+        }
+      }
+    },
+    {
+      "name": "challenge_status-turnstile",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/turnstile.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/turnstile.html",
+                  "title": "Sign in",
+                  "challenge": {
+                    "detected": true,
+                    "provider": "cloudflare",
+                    "kind": "turnstile",
+                    "confidence": "medium",
+                    "signal": "visible_widget",
+                    "url": "http://<fixture>/turnstile.html",
+                    "title": "Sign in",
+                    "manual_action_required": true,
+                    "checkpoint": {
+                      "required": true,
+                      "provider": "cloudflare",
+                      "kind": "turnstile",
+                      "confidence": "medium",
+                      "operation": "browser_navigate",
+                      "detected_at": "<time>",
+                      "last_seen_at": "<time>"
+                    },
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "challenge_status",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "profile": {
+                    "id": "p1",
+                    "running": false
+                  },
+                  "running": true,
+                  "cdp_ready": true,
+                  "checked": true,
+                  "challenge": {
+                    "detected": true,
+                    "provider": "cloudflare",
+                    "kind": "turnstile",
+                    "confidence": "medium",
+                    "signal": "visible_widget",
+                    "url": "http://<fixture>/turnstile.html",
+                    "title": "Sign in",
+                    "manual_action_required": true,
+                    "checkpoint": {
+                      "required": true,
+                      "provider": "cloudflare",
+                      "kind": "turnstile",
+                      "confidence": "medium",
+                      "operation": "challenge_status",
+                      "detected_at": "<time>",
+                      "last_seen_at": "<time>"
+                    },
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": true,
+            "kind": "turnstile"
+          },
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": true,
+            "kind": "turnstile"
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "challenge_status": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ]
+        }
+      }
+    },
+    {
+      "name": "challenge_status-not-running",
+      "steps": [
+        {
+          "call": "challenge_status",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "profile": {
+                    "id": "p1",
+                    "running": false
+                  },
+                  "running": false,
+                  "cdp_ready": false,
+                  "checked": false,
+                  "reason": "profile_not_running",
+                  "challenge": null
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        }
+      ],
+      "cdp": {}
+    }
+  ]
+}

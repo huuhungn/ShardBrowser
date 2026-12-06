@@ -1,0 +1,300 @@
+{
+  "tool": "browser_set_viewport",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "linux",
+  "cases": [
+    {
+      "name": "browser_set_viewport-resize",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_set_viewport",
+          "args": {
+            "profile_id": "p1",
+            "width": 800,
+            "height": 600
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "width": 800,
+                  "height": 600
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "[innerWidth, innerHeight]"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": [
+                  800,
+                  600
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_set_viewport": {
+          "page": [
+            "Emulation.setDeviceMetricsOverride"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_set_viewport-small",
+      "steps": [
+        {
+          "call": "browser_set_viewport",
+          "args": {
+            "profile_id": "p1",
+            "width": 320,
+            "height": 480
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "width": 320,
+                  "height": 480
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "innerWidth"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "320"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_navigate": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Fetch.continueRequest",
+            "Fetch.failRequest",
+            "Page.createIsolatedWorld",
+            "Page.navigate",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_set_viewport": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setDeviceMetricsOverride",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "chromium": "1243",
-  "platform": "windows",
+  "platform": "linux",
   "source": "5c991411",
   "tools": {
     "safe_open_url": {
@@ -564,21 +564,10 @@
           "Target.setAutoAttach"
         ],
         "child": [
-          "DOM.getFrameOwner",
-          "Emulation.setEmulatedMedia",
           "Emulation.setUserAgentOverride",
-          "Fetch.enable",
-          "Log.enable",
           "Network.enable",
-          "Network.setCacheDisabled",
-          "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
-          "Page.enable",
-          "Page.getFrameTree",
-          "Page.setFontFamilies",
-          "Page.setLifecycleEventsEnabled",
           "Runtime.evaluate",
-          "Runtime.runIfWaitingForDebugger",
-          "Target.setAutoAttach"
+          "Runtime.runIfWaitingForDebugger"
         ],
         "page": [
           "DOM.getDocument",
@@ -586,7 +575,6 @@
           "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
-          "Fetch.continueRequest",
           "Fetch.enable",
           "Log.enable",
           "Network.enable",
@@ -627,7 +615,6 @@
           "Emulation.setFocusEmulationEnabled",
           "Fetch.continueRequest",
           "Fetch.enable",
-          "Fetch.failRequest",
           "Log.enable",
           "Network.enable",
           "Network.setCacheDisabled",
@@ -650,8 +637,6 @@
           "Target.setAutoAttach"
         ],
         "child": [
-          "DOM.getDocument",
-          "DOM.querySelectorAll",
           "Emulation.setUserAgentOverride",
           "Network.enable",
           "Runtime.evaluate",
@@ -703,7 +688,6 @@
           "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
-          "Fetch.continueRequest",
           "Fetch.enable",
           "Log.enable",
           "Network.enable",
@@ -856,6 +840,7 @@
           "Runtime.runIfWaitingForDebugger"
         ],
         "page": [
+          "DOM.getDocument",
           "DOM.getFrameOwner",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
@@ -864,6 +849,7 @@
           "Network.enable",
           "Network.setCacheDisabled",
           "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+          "Page.createIsolatedWorld",
           "Page.enable",
           "Page.getFrameTree",
           "Page.setFontFamilies",
@@ -3422,6 +3408,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -3455,9 +3442,10 @@
     "browser_unmock": {
       "cdp": {
         "page": [
-          "DOM.querySelectorAll",
+          "DOM.getFrameOwner",
           "Fetch.disable",
-          "Network.setCacheDisabled"
+          "Network.setCacheDisabled",
+          "Runtime.runIfWaitingForDebugger"
         ]
       },
       "s2": false,
