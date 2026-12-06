@@ -1,0 +1,375 @@
+{
+  "tool": "browser_evaluate",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "windows",
+  "cases": [
+    {
+      "name": "browser_evaluate-values",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "1 + 2"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "3"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "({ a: [1, 'x', null], b: { c: true } })"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "a": [
+                    1,
+                    "x",
+                    null
+                  ],
+                  "b": {
+                    "c": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "undefined"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "undefined"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "Promise.resolve('later')"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "later"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "document.title"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "Harness Home"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "typeof window.mainWorldVar"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "undefined"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_evaluate-errors",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "nope.nope"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "page.evaluate: ReferenceError: nope is not defined\n    at eval (eval at evaluate (:303:30), <anonymous>:1:1)\n    at eval (<anonymous>)\n    at UtilityScript.evaluate (<anonymous>:303:30)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "throw new Error('boom')"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "page.evaluate: Error: boom\n    at eval (eval at evaluate (:303:30), <anonymous>:1:7)\n    at eval (<anonymous>)\n    at UtilityScript.evaluate (<anonymous>:303:30)\n    at UtilityScript.<anonymous> (<anonymous>:1:44)"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "NaN"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "null"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "-0"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "0"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    }
+  ]
+}

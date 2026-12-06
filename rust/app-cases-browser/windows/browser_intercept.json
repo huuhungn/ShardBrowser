@@ -1,0 +1,434 @@
+{
+  "tool": "browser_intercept",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "windows",
+  "cases": [
+    {
+      "name": "browser_intercept-headers",
+      "steps": [
+        {
+          "call": "browser_intercept",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/echo-headers",
+            "headers": {
+              "X-Intercepted": "1"
+            }
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "intercepting **/echo-headers"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/echo-headers"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/echo-headers",
+                  "title": "Echo",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/echo-headers",
+                    "title": "Echo",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_text",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "x-intercepted": "1"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_intercept": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_navigate": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Fetch.continueRequest",
+            "Fetch.failRequest",
+            "Page.createIsolatedWorld",
+            "Page.navigate",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_text": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_intercept-post-data",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/net.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/net.html",
+                  "title": "Harness Net",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/net.html",
+                    "title": "Harness Net",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_intercept",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/echo-post",
+            "post_data": "replaced"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "intercepting **/echo-post"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_click",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#post"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "clicked #post"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_wait_for_function",
+          "args": {
+            "profile_id": "p1",
+            "expression": "document.getElementById('out').textContent !== 'idle'",
+            "timeout_ms": 5000
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "condition met"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_text",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#out"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "got:replaced"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_click": {
+          "page": [
+            "DOM.getContentQuads",
+            "DOM.getFrameOwner",
+            "DOM.scrollIntoViewIfNeeded",
+            "Fetch.continueRequest",
+            "Input.dispatchMouseEvent",
+            "Page.enable",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_get_text": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_intercept": {
+          "page": [
+            "Network.setCacheDisabled"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_function": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.releaseObject"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_intercept-abort",
+      "steps": [
+        {
+          "call": "browser_intercept",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/form.html",
+            "abort": true
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "intercepting **/form.html"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/form.html"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "page.goto: net::ERR_FAILED at http://<fixture>/form.html\nCall log:\n\u001b[2m  - navigating to \"http://<fixture>/form.html\", waiting until \"domcontentloaded\"\u001b[22m\n"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_intercept": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_navigate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Fetch.failRequest",
+            "Page.navigate",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
+    }
+  ]
+}
