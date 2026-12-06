@@ -4,7 +4,8 @@
 //   2. a server that sends a forbidden CDP method while the MCP client initializes fails S1;
 //   3. ... or while it shuts down, after the last tool call;
 //   4. a server that touches the page's main world and then navigates fails S4, although the
-//      document that saw it is gone.
+//      document that saw it is gone;
+//   5. ... or then stops the profile, which takes the whole browser with it.
 //
 //   node rust/mcp-record/gate-selftest.mjs
 //
@@ -48,7 +49,8 @@ if (process.argv[2] === "--candidate") {
   let queue = Promise.resolve();
   readline.createInterface({ input: process.stdin }).on("line", (line) =>
     (queue = queue.then(async () => {
-      if (mode === "prenav" && /"name":"browser_navigate"/.test(line)) await cdp("page", "Runtime.evaluate", { expression: "document.querySelector('body') && 1" });
+      const touchBefore = { prenav: "browser_navigate", prestop: "stop_profile" }[mode];
+      if (touchBefore && line.includes(`"name":"${touchBefore}"`)) await cdp("page", "Runtime.evaluate", { expression: "document.querySelector('body') && 1" });
       child.stdin.write(`${line}\n`);
     })),
   );
@@ -84,6 +86,8 @@ if (process.argv[2] === "--candidate") {
   check("Log.enable while the server shuts down fails S1", r.status === 1 && /S1 forbidden browser:Log\.enable/.test(r.out), r.out);
   r = candidate("prenav", "browser_navigate");
   check("a main-world call before navigating away fails S4", r.status === 1 && /S4 \d+ main-world DOM calls/.test(r.out), r.out);
+  r = candidate("prestop", "stop_profile");
+  check("a main-world call before stopping the profile fails S4", r.status === 1 && /S4 \d+ main-world DOM calls/.test(r.out), r.out);
 
   process.exit(failed ? 1 : 0);
 }

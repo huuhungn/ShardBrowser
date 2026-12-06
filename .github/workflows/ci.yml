@@ -437,7 +437,9 @@ jobs:
           test -x "$HOME/.cache/ms-playwright/chromium-$rev/chrome-linux64/chrome"
 
       - name: Drift guard
-        run: node rust/mcp-record/drift-guard.mjs
+        run: |
+          node --test rust/mcp-record/drift-guard.test.mjs
+          node rust/mcp-record/drift-guard.mjs
 
       - name: The stealth gate can fail
         if: matrix.shard == 1

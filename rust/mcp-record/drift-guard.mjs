@@ -79,12 +79,34 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function check(original, current, removed, otherCurrent = "") {
   const problems = [];
   // Bindings are module-scoped; only an exported helper can be used from the other files.
+  // Code only: no import statements, string literals or line comments (tool descriptions say "path").
   const code = (text) =>
-    lines(text)
-      .filter((l) => !/^\s*import\b/.test(l))
-      .join("\n");
-  const used = (name, member, exported = false) =>
-    new RegExp(member ? `\\b${escape(name)}\\s*(?:\\.\\s*[A-Za-z_$]|\\()` :`\\b${escape(name)}\\b`).test(code(exported ? `${current}\n${otherCurrent}` : current));
+    text
+      .replace(/\r\n/g, "\n")
+      .replace(/^import\b[\s\S]*?from\s*["'][^"']*["'];?|^import\s*["'][^"']*["'];?/gm, "")
+      .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
+      .replace(/\/\/.*$/gm, "");
+  const used = (name, exported = false) => new RegExp(`\\b${escape(name)}\\b`).test(code(exported ? `${current}\n${otherCurrent}` : current));
+  // An import binding is in use when its local name appears as a free identifier: not a property
+  // (`.name`, `name:`). shortcut: a name the file also declares (a `path` parameter) is only taken
+  // as used by `name.x` or `name(`; telling the two apart properly needs a JS parser.
+  const bindingUsed = (name) => {
+    const text = code(current);
+    const e = escape(name);
+    const params = [...text.matchAll(/\(([^()]*)\)\s*(?:=>|\{)/g)].map((m) => m[1]);
+    const shadowed =
+      new RegExp(`\\b(?:const|let|var|function|class)\\s+${e}\\b`).test(text) || params.some((p) => new RegExp(`(?<![.\\w$])${e}\\b`).test(p));
+    return new RegExp(shadowed ? `(?<![.\\w$])${e}\\s*(?:\\.\\s*[A-Za-z_$]|\\()` : `(?<![.\\w$])${e}\\b(?!\\s*:(?!:))`).test(text);
+  };
+  // Local names an import line binds: `a`, `a as b` -> b, `* as ns` -> ns, a default import.
+  const importedNames = (line) =>
+    line
+      .replace(/from\s+["'][^"']*["'];?/, "")
+      .replace(/^\s*import\b/, "")
+      .replace(/[{}]/g, ",")
+      .split(",")
+      .map((part) => part.trim().split(/\s+as\s+/).pop().trim())
+      .filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== "type");
   const segs = segments(original);
   const src = lines(original);
   const fully = (s) => {
@@ -106,18 +128,16 @@ export function check(original, current, removed, otherCurrent = "") {
       else ok.set(s, true);
     } else if (s.kind === "helper") {
       if (!fully(s)) problems.push(`${where}: helper ${s.name} only partly removed`);
-      else if (used(s.name, false, src[s.start - 1].startsWith("export"))) problems.push(`${where}: helper ${s.name} removed while still referenced`);
+      else if (used(s.name, src[s.start - 1].startsWith("export"))) problems.push(`${where}: helper ${s.name} removed while still referenced`);
       else ok.set(s, true);
     } else if (s.kind === "import") {
       const bad = [];
       for (let n = s.start; n <= s.end; n++) {
         if (!removed.has(n)) continue;
         const l = src[n - 1];
-        const names = [...l.replace(/from\s+["'][^"']*["'];?/, "").matchAll(/(?:\bas\s+)?\b([A-Za-z_$][\w$]*)\b/g)]
-          .map((m) => m[1])
-          .filter((w) => !["import", "from", "as", "type"].includes(w));
+        const names = importedNames(l);
         if (!names.length && !fully(s)) bad.push(n);
-        for (const name of names) if (used(name, true)) bad.push(`${n} (${name} still used)`);
+        for (const name of names) if (bindingUsed(name)) bad.push(`${n} (${name} still used)`);
       }
       if (bad.length) problems.push(`${where}: import lines removed while still needed: ${bad.join(", ")}`);
       else ok.set(s, true);
