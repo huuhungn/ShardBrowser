@@ -36,11 +36,13 @@ pub struct Target<'a> {
 }
 
 /// Errors that mean the world went away with its document: make a new one and retry.
-fn context_lost(e: &str) -> bool {
+pub fn context_lost(e: &str) -> bool {
     e.contains("Cannot find context with specified id")
         || e.contains("Execution context was destroyed")
         || e.contains("Cannot find object with id")
         || e.contains("Inspected target navigated or closed")
+        || e.contains("Could not find node with given id")
+        || e.contains("No frame with given id found")
 }
 
 /// `getExceptionMessage` from crProtocolHelper.ts.
@@ -108,6 +110,12 @@ impl Target<'_> {
         self.browser
             .with(|s| browser::set_world(s, self.page, self.frame, doc_seq, world.clone()));
         Ok((session, world))
+    }
+
+    /// Drops the frame's world, whatever its context: the next use makes a new one.
+    pub fn forget_world(&self) {
+        self.browser
+            .with(|s| browser::forget_world(s, self.page, self.frame));
     }
 
     /// The world's InjectedScript object.

@@ -52,6 +52,8 @@ export const cases = [
   t("browser_navigate", "refused", [c("browser_navigate", { url: "http://127.0.0.1:9/" })]),
   t("browser_navigate", "autostart", [go("index.html")], { running: false }),
   t("browser_navigate", "challenge", [go("challenge-content.html")]),
+  // Without a dialog handler Playwright accepts beforeunload, so the navigation goes through.
+  t("browser_navigate", "beforeunload", [go("index.html"), evaluate("window.onbeforeunload = () => 'stay'; 1"), go("form.html"), c("browser_current_url")]),
   t("browser_evaluate", "values", [
     go("index.html"),
     evaluate("1 + 2"),
@@ -79,6 +81,8 @@ export const cases = [
   t("browser_get_text", "element", [go("index.html"), c("browser_get_text", { selector: "#intro" })]),
   t("browser_get_text", "first-of-many", [go("index.html"), c("browser_get_text", { selector: "#items li" })]),
   timeoutCase("browser_get_text", {}),
+  // The page navigates while the locator searches: the search starts again in the new document.
+  t("browser_get_text", "navigates-meanwhile", [go("index.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_get_text", { selector: "#intro" })]),
   t("browser_get_texts", "list", [go("index.html"), c("browser_get_texts", { selector: "#items li" })]),
   t("browser_get_texts", "none", [go("index.html"), c("browser_get_texts", { selector: ".nothing" })]),
   t("browser_get_attribute", "present", [go("index.html"), c("browser_get_attribute", { selector: "#box", name: "data-kind" })]),
@@ -103,6 +107,7 @@ export const cases = [
   ]),
   t("browser_element_state", "hidden-and-text", [go("index.html"), c("browser_element_state", { selector: "#hidden" }), c("browser_element_state", { selector: "#intro" })]),
   t("browser_bounding_box", "fixed", [go("index.html"), c("browser_bounding_box", { selector: "#box" })]),
+  t("browser_bounding_box", "navigates-meanwhile", [go("index.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_bounding_box", { selector: "#box" })]),
   t("browser_bounding_box", "hidden", [go("index.html"), c("browser_bounding_box", { selector: "#hidden" })]),
   t("browser_frames", "nested", [go("frames.html"), c("browser_wait_for_load", { state: "load" }), c("browser_frames")]),
   t("browser_frames", "single", [go("index.html"), c("browser_frames")]),

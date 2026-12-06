@@ -4,7 +4,7 @@
 //! sorted by tree position); the waiting loop ports Playwright's `_retryWithProgressIfNotConnected`
 //! (Apache-2.0, Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
 
-use super::eval::Target;
+use super::eval::{Target, context_lost};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -320,27 +320,17 @@ impl Target<'_> {
         let started = Instant::now();
         // Playwright's polling backoff between attempts.
         let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
+        let mut lost = 0;
         loop {
-            let r = match self.resolve(selector).await? {
-                Some(to) => {
-                    let there = Target {
-                        browser: self.browser,
-                        page: self.page,
-                        frame: &to.frame,
-                    };
-                    there.attempt(&to.selector, search, action, &arg).await?
+            // A navigation can take the world away mid-search: search again in the new document,
+            // within the timeout (a few times for the searches that do not wait).
+            let r = match self.search_once(selector, search, action, &arg).await {
+                Err(e) if context_lost(&e) && (matches!(search, Search::Wait(_)) || lost < 5) => {
+                    lost += 1;
+                    self.forget_world();
+                    json!({ "notFound": true, "lost": true })
                 }
-                // A frame on the way is missing: nothing matches.
-                None if matches!(search, Search::Wait(_)) => json!({ "notFound": true }),
-                None => {
-                    let none = format!(
-                        "function (arg) {{ return {{ value: ({action})(this, [], arg) }}; }}"
-                    );
-                    let value = self
-                        .call_injected(&none, &[json!({ "value": arg })])
-                        .await?;
-                    value.unwrap_or_default()
-                }
+                r => r?,
             };
             if let Some(e) = r.get("parseError") {
                 return Err(e.as_str().unwrap_or_default().to_owned());
@@ -348,8 +338,10 @@ impl Target<'_> {
             if r.get("notFound").is_none() {
                 return Ok(r.get("value").cloned());
             }
-            let Search::Wait(timeout) = search else {
-                return Ok(None);
+            let timeout = match search {
+                Search::Wait(timeout) => timeout,
+                _ if r.get("lost").is_some() => u64::MAX,
+                _ => return Ok(None),
             };
             let delay = delays.next().unwrap_or(500);
             let left = Duration::from_millis(timeout).saturating_sub(started.elapsed());
@@ -363,6 +355,44 @@ impl Target<'_> {
         }
     }
 
+    /// One frame resolution and search, `{ notFound }` when a frame on the way is missing.
+    async fn search_once(
+        &self,
+        selector: &str,
+        search: Search,
+        action: &str,
+        arg: &Value,
+    ) -> Result<Value, String> {
+        {
+            let r = match self.resolve(selector).await? {
+                Some(to) => {
+                    let there = Target {
+                        browser: self.browser,
+                        page: self.page,
+                        frame: &to.frame,
+                    };
+                    let r = there.attempt(&to.selector, search, action, arg).await;
+                    if r.as_ref().is_err_and(|e| context_lost(e)) {
+                        there.forget_world();
+                    }
+                    r?
+                }
+                // A frame on the way is missing: nothing matches.
+                None if matches!(search, Search::Wait(_)) => json!({ "notFound": true }),
+                None => {
+                    let none = format!(
+                        "function (arg) {{ return {{ value: ({action})(this, [], arg) }}; }}"
+                    );
+                    let value = self
+                        .call_injected(&none, &[json!({ "value": arg })])
+                        .await?;
+                    value.unwrap_or_default()
+                }
+            };
+            Ok(r)
+        }
+    }
+
     /// The first element (`ElementHandle` for CDP calls) with the frames it sits in, waiting
     /// for it.
     pub async fn first_handle(
@@ -373,15 +403,27 @@ impl Target<'_> {
         let started = Instant::now();
         let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
         loop {
-            if let Some(to) = self.resolve(selector).await? {
+            let found = async {
+                let Some(to) = self.resolve(selector).await? else {
+                    return Ok::<Option<(String, Resolved)>, String>(None);
+                };
                 let there = Target {
                     browser: self.browser,
                     page: self.page,
                     frame: &to.frame,
                 };
-                if let Some(element) = there.first_in(&to.selector).await? {
-                    return Ok((element, to));
+                let element = there.first_in(&to.selector).await;
+                if element.as_ref().is_err_and(|e| context_lost(e)) {
+                    there.forget_world();
                 }
+                Ok(element?.map(|e| (e, to)))
+            };
+            match found.await {
+                Ok(Some(found)) => return Ok(found),
+                Ok(None) => {}
+                // Navigated mid-search: search again in the new document.
+                Err(e) if context_lost(&e) => self.forget_world(),
+                Err(e) => return Err(e),
             }
             let delay = delays.next().unwrap_or(500);
             let left = Duration::from_millis(timeout).saturating_sub(started.elapsed());
