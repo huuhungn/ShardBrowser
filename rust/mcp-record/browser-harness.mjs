@@ -520,7 +520,9 @@ function makeNormalizer(ctx) {
     }
     if (item.type === "text" && item.text.startsWith("JVBERi0")) {
       const pdf = Buffer.from(item.text, "base64").toString("latin1");
-      const stable = pdf.replace(/\/(CreationDate|ModDate)\s*\([^)]*\)/g, "").replace(/\/ID\s*\[[^\]]*\]/g, "");
+      // Links on the page carry the fixture's port.
+      const stable = str(pdf)
+        .replace(/\/(CreationDate|ModDate)\s*\([^)]*\)/g, "").replace(/\/ID\s*\[[^\]]*\]/g, "");
       return { type: "text", pdf: { bytes: pdf.length, stable: sha(Buffer.from(stable, "latin1")) } };
     }
     if (item.type === "text") {
