@@ -409,6 +409,7 @@ fn encode(s: &str) -> String {
     utf8_percent_encode(s, URI_COMPONENT).to_string()
 }
 
+#[derive(Clone)]
 pub struct Api {
     pub base: String,
     pub token: String,
@@ -642,8 +643,7 @@ impl Api {
                         Some(a.get("variables").cloned().unwrap_or(json!({}))),
                     ),
                 ]);
-                let run = self.call(Method::POST, &path, Some(body));
-                let (result, lifecycle) = self.lifecycle(&a, id, run).await?;
+                let (result, lifecycle) = self.lifecycle(&a, id, path, body).await?;
                 Ok(js::object([
                     ("profile", Some(profile_summary(&profile, None)?)),
                     ("run", Some(result)),
@@ -769,16 +769,28 @@ impl Api {
         ]))
     }
 
-    /// Runs `open` inside the safe-open lifecycle for the resolved profile `id`.
+    /// POSTs `body` to `path` inside the safe-open lifecycle for the resolved profile `id`.
+    ///
+    /// The lifecycle runs in its own task: a cancelled request drops only the wait for it, so
+    /// a profile this call started is still stopped, as Node's handler runs on after a cancel.
     async fn lifecycle(
         &self,
         a: &Map<String, Value>,
         id: Option<Value>,
-        open: impl Future<Output = Result<Value, String>>,
+        path: String,
+        body: Value,
     ) -> Result<(Value, Value), String> {
-        let profile = Owned { api: self, id };
+        let profile = Owned {
+            api: self.clone(),
+            id,
+        };
         let (headless, keep) = (truthy(a.get("headless")), truthy(a.get("keep_running")));
-        lifecycle::run(&profile, profile.id.as_ref(), headless, keep, open).await
+        tokio::spawn(async move {
+            let open = profile.api.call(Method::POST, &path, Some(body));
+            lifecycle::run(&profile, profile.id.as_ref(), headless, keep, open).await
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     async fn stale_processes(&self, a: &Map<String, Value>) -> Result<Value, String> {
@@ -852,8 +864,8 @@ impl Api {
             ("project", Some(project)),
             ("variables", Some(json!({}))),
         ]);
-        let run = self.call(Method::POST, "/automation/run", Some(body));
-        let (result, lifecycle) = self.lifecycle(a, id, run).await?;
+        let path = "/automation/run".to_owned();
+        let (result, lifecycle) = self.lifecycle(a, id, path, body).await?;
         let r = Some(&result);
         let vars = opt(r, "variables");
         let or = |v: Option<&Value>, default: Value| {
@@ -896,12 +908,12 @@ impl Api {
 }
 
 /// The launcher API for one profile, as the safe-open lifecycle calls it.
-struct Owned<'a> {
-    api: &'a Api,
+struct Owned {
+    api: Api,
     id: Option<Value>,
 }
 
-impl Launcher for Owned<'_> {
+impl Launcher for Owned {
     async fn running(&self) -> Result<Value, String> {
         self.api.get("/running").await
     }
@@ -1180,6 +1192,109 @@ mod tests {
             Err("Cannot set properties of undefined (setting 'launch')".into())
         );
         assert_eq!(set(Some(json!([1]))), Ok(()));
+    }
+
+    /// A launcher on loopback that logs each request and holds the project run until `release`.
+    async fn held_run_launcher(
+        release: std::sync::Arc<tokio::sync::Notify>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let (log, release) = (log.clone(), release.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    loop {
+                        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            let mut chunk = [0; 4096];
+                            match conn.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse().unwrap())
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < end + 4 + len {
+                            let mut chunk = [0; 4096];
+                            let n = conn.read(&mut chunk).await.unwrap();
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        buf.drain(..end + 4 + len);
+                        let line: Vec<_> =
+                            head.lines().next().unwrap().split(' ').take(2).collect();
+                        let call = line.join(" ");
+                        log.lock().unwrap().push(call.clone());
+                        let body = match call.as_str() {
+                            "GET /running" => "[]",
+                            "GET /health" => r#"{"capabilities":["launch-instance-ownership-v1"]}"#,
+                            "POST /profiles/p/start" => {
+                                r#"{"pid":5,"launch_instance_token":"t","cdp":{"http_url":"http://x"}}"#
+                            }
+                            "POST /automation/projects/demo/run" => {
+                                release.notified().await;
+                                r#"{"ok":true}"#
+                            }
+                            _ => "{}",
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        conn.write_all(reply.as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_still_stops_the_profile_it_started() {
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (base, seen) = held_run_launcher(release.clone()).await;
+        let api = Api {
+            base,
+            token: String::new(),
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+        };
+        let a = validate(
+            "run_automation_project",
+            &args(json!({"project_id": "demo", "profile_id": "p"})),
+        )
+        .unwrap();
+        let has = |call: &str| seen.lock().unwrap().iter().any(|c| c == call);
+        let wait_for = |call: &'static str| {
+            let has = &has;
+            async move {
+                for _ in 0..500 {
+                    if has(call) {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                false
+            }
+        };
+        let request = tokio::spawn(async move { api.run("run_automation_project", a).await });
+        assert!(wait_for("POST /automation/projects/demo/run").await);
+        // What main.rs does on notifications/cancelled.
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        release.notify_one();
+        assert!(wait_for("POST /profiles/p/stop-if-launch-instance").await);
     }
 
     #[test]
