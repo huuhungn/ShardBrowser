@@ -418,6 +418,19 @@ pub struct Api {
     pub lifecycles: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
 }
 
+/// undici's default headersTimeout and bodyTimeout: Node's fetch gives up on a launcher that
+/// stops answering after this long, so a hung launcher cannot hold this process open.
+const NODE_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Node's fetch ignores HTTP_PROXY; so must this client.
+fn client(read_timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .read_timeout(read_timeout)
+        .build()
+        .expect("an HTTP client without TLS always builds")
+}
+
 /// Counts one lifecycle task while it lives.
 struct Running(std::sync::Arc<tokio::sync::watch::Sender<usize>>);
 
@@ -438,11 +451,7 @@ impl Api {
         Api {
             base: base.trim_end_matches('/').to_owned(),
             token: env_or_user("SHARDX_TOKEN"),
-            // Node's fetch ignores HTTP_PROXY; so must this client.
-            http: reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .expect("an HTTP client without TLS always builds"),
+            http: client(NODE_FETCH_TIMEOUT),
             lifecycles: std::sync::Arc::default(),
         }
     }
@@ -1329,6 +1338,32 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(has("POST /profiles/p/stop-if-launch-instance"));
+    }
+
+    #[tokio::test]
+    async fn a_launcher_that_never_answers_fails_like_node_fetch() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        // Accepts, reads nothing back, and keeps the connection open.
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((conn, _)) = listener.accept().await {
+                held.push(conn);
+            }
+        });
+        let api = Api {
+            base,
+            token: String::new(),
+            http: client(std::time::Duration::from_millis(200)),
+            lifecycles: std::sync::Arc::default(),
+        };
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            api.call(Method::GET, "/health", None),
+        )
+        .await
+        .expect("the call ends at the read timeout");
+        assert_eq!(reply, Err("fetch failed".to_owned()));
     }
 
     #[test]
