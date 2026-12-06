@@ -265,9 +265,6 @@
       ],
       "cdp": {
         "browser_back": {
-          "child": [
-            "Runtime.runIfWaitingForDebugger"
-          ],
           "page": [
             "DOM.getFrameOwner",
             "Page.createIsolatedWorld",

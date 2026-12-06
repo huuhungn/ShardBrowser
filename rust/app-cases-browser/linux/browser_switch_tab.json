@@ -113,8 +113,7 @@
         "browser_current_url": {
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn",
-            "Runtime.runIfWaitingForDebugger"
+            "Runtime.callFunctionOn"
           ]
         },
         "browser_navigate": {
@@ -192,7 +191,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Page.bringToFront",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -241,7 +241,6 @@
             "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
-            "DOM.getDocument",
             "DOM.getFrameOwner",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
@@ -250,7 +249,6 @@
             "Network.enable",
             "Network.setCacheDisabled",
             "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
-            "Page.createIsolatedWorld",
             "Page.enable",
             "Page.getFrameTree",
             "Page.setFontFamilies",

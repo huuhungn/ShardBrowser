@@ -303,6 +303,11 @@
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
           ]
+        },
+        "browser_wait_for_url": {
+          "page": [
+            "DOM.getFrameOwner"
+          ]
         }
       }
     },

@@ -610,7 +610,6 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
-          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.continueRequest",
@@ -2072,6 +2071,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -2875,6 +2875,7 @@
           "Runtime.runIfWaitingForDebugger"
         ],
         "page": [
+          "DOM.getDocument",
           "DOM.getFrameOwner",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
@@ -2883,6 +2884,7 @@
           "Network.enable",
           "Network.setCacheDisabled",
           "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+          "Page.createIsolatedWorld",
           "Page.enable",
           "Page.getFrameTree",
           "Page.setFontFamilies",
@@ -2971,7 +2973,9 @@
           "Runtime.runIfWaitingForDebugger"
         ],
         "page": [
+          "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -2979,6 +2983,7 @@
           "Network.enable",
           "Network.setCacheDisabled",
           "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+          "Page.createIsolatedWorld",
           "Page.enable",
           "Page.getFrameTree",
           "Page.setFontFamilies",
@@ -3347,6 +3352,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -3442,10 +3448,9 @@
     "browser_unmock": {
       "cdp": {
         "page": [
-          "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Fetch.disable",
-          "Network.setCacheDisabled",
-          "Runtime.runIfWaitingForDebugger"
+          "Network.setCacheDisabled"
         ]
       },
       "s2": false,
