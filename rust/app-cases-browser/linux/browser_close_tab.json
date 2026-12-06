@@ -217,9 +217,6 @@
         "browser_close_tab": {
           "browser": [
             "Target.closeTarget"
-          ],
-          "page": [
-            "DOM.getFrameOwner"
           ]
         },
         "browser_list_tabs": {
