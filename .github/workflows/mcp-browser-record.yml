@@ -1,0 +1,53 @@
+# Records the browser-tool goldens, the stealth baseline and the CDP allowlist on Linux with the
+# original Node server (rust/mcp-record/browser-harness.mjs), checks that the recording replays
+# itself twice, and uploads rust/app-cases-browser/ for a PR to commit.
+name: MCP browser record
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node 20
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 20
+
+      # Same pin as the mcp-browser job in ci.yml.
+      - name: Install Chromium by revision
+        run: |
+          rev=$(cat rust/mcp-record/chromium-revision.txt)
+          npx -y playwright@1.63.0 install --with-deps chromium
+          test -x "$HOME/.cache/ms-playwright/chromium-$rev/chrome-linux64/chrome"
+
+      - name: Record goldens (each case twice)
+        run: node rust/mcp-record/browser-harness.mjs record --jobs 2
+
+      - name: Stealth baseline and CDP allowlist
+        run: node rust/mcp-record/browser-harness.mjs gate original --write-baseline
+
+      - name: The original replays itself, twice
+        run: |
+          node rust/mcp-record/browser-harness.mjs replay original --jobs 2
+          node rust/mcp-record/browser-harness.mjs replay original --jobs 2
+
+      - name: Upload goldens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-cases-browser-linux-${{ github.run_id }}
+          path: rust/app-cases-browser/
+          retention-days: 14
