@@ -1,0 +1,50 @@
+{
+  "tool": "tools-call-task",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "windows",
+  "cases": [
+    {
+      "name": "tools-call-task",
+      "steps": [
+        {
+          "raw": {
+            "method": "tools/call",
+            "params": {
+              "name": "browser_current_url",
+              "arguments": {
+                "profile_id": "p1"
+              },
+              "task": {
+                "ttl": 60000
+              }
+            }
+          },
+          "rpcError": {
+            "code": -32603,
+            "message": "MCP error -32603: Server does not support task creation (required for tools/call)"
+          }
+        },
+        {
+          "raw": {
+            "method": "tools/call",
+            "params": {
+              "name": "browser_wait",
+              "arguments": {
+                "profile_id": "p1",
+                "ms": 1
+              },
+              "task": {}
+            }
+          },
+          "rpcError": {
+            "code": -32603,
+            "message": "MCP error -32603: Server does not support task creation (required for tools/call)"
+          }
+        }
+      ],
+      "api": [],
+      "cdp": {}
+    }
+  ]
+}
