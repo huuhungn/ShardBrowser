@@ -106,6 +106,13 @@ export const cases = [
     c("browser_element_state", { selector: "#nothing" }),
   ]),
   t("browser_element_state", "hidden-and-text", [go("index.html"), c("browser_element_state", { selector: "#hidden" }), c("browser_element_state", { selector: "#intro" })]),
+  // Several matches and elements that are no checkbox: index.js reads first() and turns errors into false.
+  t("browser_element_state", "many-and-plain", [
+    go("index.html"),
+    c("browser_element_state", { selector: "#items li" }),
+    c("browser_element_state", { selector: "a" }),
+    c("browser_element_state", { selector: "h1" }),
+  ]),
   t("browser_bounding_box", "fixed", [go("index.html"), c("browser_bounding_box", { selector: "#box" })]),
   t("browser_bounding_box", "navigates-meanwhile", [go("index.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_bounding_box", { selector: "#box" })]),
   t("browser_bounding_box", "hidden", [go("index.html"), c("browser_bounding_box", { selector: "#hidden" })]),

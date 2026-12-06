@@ -318,6 +318,174 @@
           ]
         }
       }
+    },
+    {
+      "name": "browser_element_state-many-and-plain",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_element_state",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#items li"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "count": 3,
+                  "visible": true,
+                  "enabled": true,
+                  "checked": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_element_state",
+          "args": {
+            "profile_id": "p1",
+            "selector": "a"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "count": 4,
+                  "visible": true,
+                  "enabled": true,
+                  "checked": false
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_element_state",
+          "args": {
+            "profile_id": "p1",
+            "selector": "h1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "count": 1,
+                  "visible": true,
+                  "enabled": true,
+                  "checked": false
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_element_state": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
     }
   ]
 }

@@ -45,16 +45,14 @@ const INPUT_VALUE: &str = r#"(injectedScript, elements) => {
     throw injectedScript.createStacklessError("Node is not an <input>, <textarea> or <select> element");
   return element.value;
 }"#;
-const ELEMENT_STATE: &str = r#"(injected, elements) => {
-  const state = (s) => {
-    try {
-      const r = injected.elementState(elements[0], s);
-      return r.received === "error:notconnected" ? false : r.matches;
-    } catch {
-      return false;
-    }
-  };
-  return { count: elements.length, visible: state("visible"), enabled: state("enabled"), checked: state("checked") };
+/// `locator.isVisible()` on `first()`: no waiting, false without a match.
+const IS_VISIBLE: &str = "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches";
+/// `_elementState` for `isEnabled`/`isChecked`: throws where Playwright does (index.js turns
+/// any error into false).
+const ELEMENT_STATE: &str = r#"(injected, elements, state) => {
+  const r = injected.elementState(elements[0], state);
+  if (r.received === "error:notconnected") throw injected.createStacklessError("Element is not attached to the DOM");
+  return r.matches;
 }"#;
 
 struct Ctx {
@@ -386,22 +384,46 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
         "browser_exists" => Ok(json!({ "exists": c.count(&s("selector")).await? > 0 })),
         "browser_count" => Ok(json!({ "count": c.count(&s("selector")).await? })),
         "browser_element_state" => {
-            let r = c
-                .locate(
-                    "locator.count",
-                    &s("selector"),
-                    Search::Custom,
-                    ELEMENT_STATE,
-                    Value::Null,
-                )
-                .await?
-                .unwrap_or_default();
-            if r["count"] == json!(0) {
+            // index.js: count, then isVisible/isEnabled/isChecked on first(), each error false.
+            let selector = s("selector");
+            let count = c.count(&selector).await?;
+            if count == 0 {
                 return Ok(
                     json!({ "count": 0, "visible": false, "enabled": false, "checked": false }),
                 );
             }
-            Ok(r)
+            let first = first(&selector);
+            let visible = c
+                .locate(
+                    "locator.isVisible",
+                    &first,
+                    Search::Custom,
+                    IS_VISIBLE,
+                    Value::Null,
+                )
+                .await;
+            let state = |name: &'static str| {
+                let (c, first) = (&c, first.clone());
+                async move {
+                    c.locate(
+                        "locator.state",
+                        &first,
+                        Search::Wait(DEFAULT_TIMEOUT),
+                        ELEMENT_STATE,
+                        json!(name),
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v == json!(true))
+                }
+            };
+            let enabled = state("enabled").await;
+            let checked = state("checked").await;
+            let visible = visible.ok().flatten().is_some_and(|v| v == json!(true));
+            Ok(
+                json!({ "count": count, "visible": visible, "enabled": enabled, "checked": checked }),
+            )
         }
         "browser_bounding_box" => bounding_box(&c, &first(&s("selector")))
             .await
