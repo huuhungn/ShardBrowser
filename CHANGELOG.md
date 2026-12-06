@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.13.1
+
+The v2.13.0 code, published again as this fork's first immutable release:
+GitHub now locks the assets and the tag of every release once it is published,
+so the checksums in `SHA256SUMS.txt` cannot be swapped together with the
+assets they describe. No behavior changes.
+
 ## v2.13.0
 
 A feature release for this fork: Team and the Patch log page are gone, the MCP
