@@ -139,7 +139,8 @@
         },
         "browser_mock": {
           "page": [
-            "Network.setCacheDisabled"
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -331,7 +332,8 @@
         },
         "browser_mock": {
           "page": [
-            "Network.setCacheDisabled"
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

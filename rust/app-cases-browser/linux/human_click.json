@@ -128,7 +128,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -254,7 +255,8 @@
           ],
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

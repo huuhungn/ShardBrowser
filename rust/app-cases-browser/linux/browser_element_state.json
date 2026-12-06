@@ -124,7 +124,8 @@
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.getProperties",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -271,7 +272,8 @@
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.getProperties",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

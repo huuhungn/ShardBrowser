@@ -174,7 +174,8 @@
       "cdp": {
         "page": [
           "DOM.getFrameOwner",
-          "Runtime.callFunctionOn"
+          "Runtime.callFunctionOn",
+          "Runtime.runIfWaitingForDebugger"
         ]
       },
       "s2": false,
@@ -455,6 +456,7 @@
           "Emulation.setFocusEmulationEnabled",
           "Fetch.continueRequest",
           "Fetch.enable",
+          "Fetch.failRequest",
           "Fetch.fulfillRequest",
           "Input.dispatchMouseEvent",
           "Log.enable",
@@ -610,6 +612,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.continueRequest",
@@ -841,6 +844,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -1308,7 +1312,8 @@
     "browser_press": {
       "cdp": {
         "page": [
-          "Input.dispatchKeyEvent"
+          "Input.dispatchKeyEvent",
+          "Runtime.runIfWaitingForDebugger"
         ]
       },
       "s2": false,
@@ -2285,6 +2290,7 @@
           "Emulation.setFocusEmulationEnabled",
           "Fetch.continueRequest",
           "Fetch.enable",
+          "Fetch.failRequest",
           "Log.enable",
           "Network.enable",
           "Network.setCacheDisabled",
@@ -2877,6 +2883,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -3170,7 +3177,8 @@
     "browser_insert_text": {
       "cdp": {
         "page": [
-          "Input.insertText"
+          "Input.insertText",
+          "Runtime.runIfWaitingForDebugger"
         ]
       },
       "s2": false,
@@ -3317,6 +3325,7 @@
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
+          "DOM.querySelectorAll",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
@@ -3448,9 +3457,9 @@
     "browser_unmock": {
       "cdp": {
         "page": [
-          "DOM.querySelectorAll",
           "Fetch.disable",
-          "Network.setCacheDisabled"
+          "Network.setCacheDisabled",
+          "Runtime.runIfWaitingForDebugger"
         ]
       },
       "s2": false,
@@ -3604,6 +3613,7 @@
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
           "Fetch.enable",
+          "Fetch.failRequest",
           "Log.enable",
           "Network.enable",
           "Network.setCacheDisabled",
@@ -3914,7 +3924,11 @@
       "s7": null
     },
     "human_release_pointer": {
-      "cdp": {},
+      "cdp": {
+        "page": [
+          "Runtime.runIfWaitingForDebugger"
+        ]
+      },
       "s2": false,
       "s3": {
         "count": 0,

@@ -88,6 +88,9 @@
         "browser_clear_cookies": {
           "browser": [
             "Storage.clearCookies"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_get_cookies": {

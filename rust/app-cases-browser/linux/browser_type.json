@@ -163,7 +163,8 @@
             "DOM.getFrameOwner",
             "Input.dispatchKeyEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -305,7 +306,8 @@
             "DOM.getFrameOwner",
             "Input.dispatchKeyEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

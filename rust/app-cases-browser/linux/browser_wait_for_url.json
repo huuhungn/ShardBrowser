@@ -119,8 +119,12 @@
         },
         "browser_wait_for_url": {
           "page": [
+            "DOM.getDocument",
             "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
             "Fetch.continueRequest",
+            "Fetch.failRequest",
+            "Page.createIsolatedWorld",
             "Runtime.runIfWaitingForDebugger"
           ]
         }
@@ -238,6 +242,11 @@
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
           ]
+        },
+        "browser_wait_for_url": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
         }
       }
     },
@@ -351,6 +360,11 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_url": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

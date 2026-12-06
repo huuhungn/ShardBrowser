@@ -123,7 +123,8 @@
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.getProperties",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -244,7 +245,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -385,7 +387,8 @@
             "DOM.resolveNode",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

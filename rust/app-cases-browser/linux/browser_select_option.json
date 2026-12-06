@@ -144,7 +144,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -290,7 +291,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -411,7 +413,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

@@ -130,7 +130,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

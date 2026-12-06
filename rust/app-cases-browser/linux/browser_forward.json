@@ -75,7 +75,8 @@
       "cdp": {
         "browser_forward": {
           "page": [
-            "Page.getNavigationHistory"
+            "Page.getNavigationHistory",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

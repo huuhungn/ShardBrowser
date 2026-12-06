@@ -115,6 +115,11 @@
             "Runtime.releaseObject"
           ]
         },
+        "browser_dialog": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_get_text": {
           "page": [
             "DOM.getFrameOwner",
@@ -273,6 +278,11 @@
             "Page.handleJavaScriptDialog",
             "Runtime.callFunctionOn",
             "Runtime.releaseObject"
+          ]
+        },
+        "browser_dialog": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_get_text": {
@@ -450,6 +460,11 @@
             "Runtime.releaseObject"
           ]
         },
+        "browser_dialog": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_get_text": {
           "page": [
             "DOM.getFrameOwner",
@@ -593,6 +608,11 @@
             "Page.handleJavaScriptDialog",
             "Runtime.callFunctionOn",
             "Runtime.releaseObject"
+          ]
+        },
+        "browser_dialog": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_get_text": {

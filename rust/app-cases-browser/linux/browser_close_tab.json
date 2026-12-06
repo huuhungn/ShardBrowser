@@ -217,6 +217,9 @@
         "browser_close_tab": {
           "browser": [
             "Target.closeTarget"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_list_tabs": {
@@ -314,6 +317,7 @@
           "page": [
             "DOM.getDocument",
             "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
             "Fetch.enable",

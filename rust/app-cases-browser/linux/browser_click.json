@@ -110,7 +110,8 @@
             "Input.dispatchMouseEvent",
             "Page.enable",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_get_text": {
@@ -252,10 +253,14 @@
         "browser_click": {
           "page": [
             "DOM.getContentQuads",
+            "DOM.getDocument",
             "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
             "DOM.scrollIntoViewIfNeeded",
             "Fetch.continueRequest",
+            "Fetch.failRequest",
             "Input.dispatchMouseEvent",
+            "Page.createIsolatedWorld",
             "Page.enable",
             "Runtime.callFunctionOn",
             "Runtime.releaseObject",
@@ -302,11 +307,6 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
-          ]
-        },
-        "browser_wait_for_url": {
-          "page": [
-            "DOM.getFrameOwner"
           ]
         }
       }
@@ -436,7 +436,8 @@
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.getProperties",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_get_text": {

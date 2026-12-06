@@ -142,7 +142,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -259,6 +260,11 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
+          ]
+        },
+        "browser_set_files": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -399,7 +405,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

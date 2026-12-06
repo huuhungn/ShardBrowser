@@ -153,7 +153,8 @@
         },
         "browser_scroll": {
           "page": [
-            "Input.dispatchMouseEvent"
+            "Input.dispatchMouseEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_wait_for_function": {
@@ -305,7 +306,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -458,7 +460,8 @@
         },
         "browser_scroll": {
           "page": [
-            "Input.dispatchMouseEvent"
+            "Input.dispatchMouseEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_wait_for_function": {

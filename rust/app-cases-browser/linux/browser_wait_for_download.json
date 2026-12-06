@@ -286,6 +286,11 @@
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
           ]
+        },
+        "browser_wait_for_download": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
         }
       }
     },
@@ -453,6 +458,11 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_download": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

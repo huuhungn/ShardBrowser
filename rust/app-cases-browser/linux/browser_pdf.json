@@ -120,7 +120,8 @@
           "page": [
             "IO.close",
             "IO.read",
-            "Page.printToPDF"
+            "Page.printToPDF",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

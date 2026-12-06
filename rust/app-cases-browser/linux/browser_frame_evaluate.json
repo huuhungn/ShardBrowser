@@ -88,13 +88,17 @@
       ],
       "cdp": {
         "browser_frame_evaluate": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
+          ],
           "page": [
             "DOM.describeNode",
             "DOM.getFrameOwner",
             "DOM.resolveNode",
             "Page.createIsolatedWorld",
             "Runtime.callFunctionOn",
-            "Runtime.evaluate"
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -247,7 +251,11 @@
           "child": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.evaluate"
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -304,6 +312,11 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_load": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -378,6 +391,14 @@
         }
       ],
       "cdp": {
+        "browser_frame_evaluate": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_navigate": {
           "browser": [
             "Browser.getVersion",

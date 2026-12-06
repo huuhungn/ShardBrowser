@@ -159,7 +159,8 @@
         },
         "browser_press": {
           "page": [
-            "Input.dispatchKeyEvent"
+            "Input.dispatchKeyEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -352,7 +353,8 @@
         },
         "browser_press": {
           "page": [
-            "Input.dispatchKeyEvent"
+            "Input.dispatchKeyEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

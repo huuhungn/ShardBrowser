@@ -96,7 +96,8 @@
         },
         "browser_mouse_click": {
           "page": [
-            "Input.dispatchMouseEvent"
+            "Input.dispatchMouseEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -235,7 +236,8 @@
         },
         "browser_mouse_click": {
           "page": [
-            "Input.dispatchMouseEvent"
+            "Input.dispatchMouseEvent",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
