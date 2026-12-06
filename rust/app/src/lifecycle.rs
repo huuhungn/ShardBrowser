@@ -27,7 +27,7 @@ pub struct Session {
 }
 
 /// `<expr>.find((item) => item.profile_id === id)` with the TypeErrors JS throws.
-fn find_running<'a>(
+pub(crate) fn find_running<'a>(
     running: &'a Value,
     id: Option<&Value>,
     expr: &str,
