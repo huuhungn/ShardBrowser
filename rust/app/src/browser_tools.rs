@@ -213,32 +213,31 @@ pub fn classify(headers: Option<&Value>, title: &str, body: &str, turnstile: boo
 }
 
 async fn challenge_status(c: &Ctx, headers: Option<&Value>) -> Value {
-    let title = c.title().await.unwrap_or_default();
-    let body = c
-        .locate(
+    // The three reads run together, as index.js's `Promise.all`.
+    let (title, body, turnstile) = tokio::join!(
+        c.title(),
+        c.locate(
             "locator.innerText",
             "body",
             Search::Wait(2000),
             INNER_TEXT,
             Value::Null,
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|v| js::string(Some(&v)))
-        .unwrap_or_default();
-    let turnstile = c
-        .locate(
+        ),
+        c.locate(
             "locator.isVisible",
             "iframe[src*=\"challenges.cloudflare.com\"], .cf-turnstile >> nth=0",
             Search::Custom,
             "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches",
             Value::Null,
         )
-        .await
+    );
+    let title = title.unwrap_or_default();
+    let body = body
         .ok()
         .flatten()
-        .is_some_and(|v| v == json!(true));
+        .map(|v| js::string(Some(&v)))
+        .unwrap_or_default();
+    let turnstile = turnstile.ok().flatten().is_some_and(|v| v == json!(true));
     let mut status = classify(headers, &title, &body, turnstile);
     let o = status.as_object_mut().expect("classify returns an object");
     let url = if c.browser.is_closed(&c.page) {

@@ -124,7 +124,7 @@ const WAIT_STATE: &str = r#"(injected, elements, { selector, state }) => {
 pub enum Search {
     /// `Frame.queryCount` / `_retryWithoutProgress`: patchright's search, no waiting.
     Custom,
-    /// patchright's search, waiting until something matches (`locator.first()` actions).
+    /// Waiting until something matches (`locator.first()` actions).
     Wait(u64),
     /// `evalOnSelectorAll`: the injected script's own `querySelectorAll`.
     Plain,
@@ -288,7 +288,10 @@ impl Target<'_> {
         }
     }
 
-    /// One search plus `action` = `(injected, elements, arg) => value` on what it found.
+    /// One search plus `action` = `(injected, elements, arg) => value` on what it found. A
+    /// `Search::Wait` uses the injected script's own search first and patchright's only when
+    /// that finds nothing, as `_retryWithProgressIfNotConnected` falls back to
+    /// `_retryWithoutProgress`.
     async fn attempt(
         &self,
         selector: &Value,
@@ -296,8 +299,25 @@ impl Target<'_> {
         action: &str,
         arg: &Value,
     ) -> Result<Value, String> {
-        let custom = search != Search::Plain;
         let need = matches!(search, Search::Wait(_));
+        if need {
+            let r = self.search(selector, false, true, action, arg).await?;
+            if r.get("notFound").is_none() {
+                return Ok(r);
+            }
+        }
+        self.search(selector, search != Search::Plain, need, action, arg)
+            .await
+    }
+
+    async fn search(
+        &self,
+        selector: &Value,
+        custom: bool,
+        need: bool,
+        action: &str,
+        arg: &Value,
+    ) -> Result<Value, String> {
         let roots = if custom {
             self.closed_roots().await?
         } else {
