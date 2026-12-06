@@ -358,6 +358,7 @@ impl Router {
         self.node.lock().unwrap().closing = true;
         drop(self.child_stdin.take());
         while self.tasks.join_next().await.is_some() {}
+        self.api.lifecycles_done().await;
         if let Some(reader) = self.child_reader.take() {
             let _ = reader.await;
         }

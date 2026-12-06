@@ -414,6 +414,17 @@ pub struct Api {
     pub base: String,
     pub token: String,
     pub http: reqwest::Client,
+    /// Lifecycle tasks still running, shared by every clone.
+    pub lifecycles: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+/// Counts one lifecycle task while it lives.
+struct Running(std::sync::Arc<tokio::sync::watch::Sender<usize>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 impl Api {
@@ -432,7 +443,14 @@ impl Api {
                 .no_proxy()
                 .build()
                 .expect("an HTTP client without TLS always builds"),
+            lifecycles: std::sync::Arc::default(),
         }
+    }
+
+    /// Waits for the lifecycle tasks that outlived their requests: a closed client must not
+    /// skip stopping a profile, as Node finishes its handlers before it exits.
+    pub async fn lifecycles_done(&self) {
+        let _ = self.lifecycles.subscribe().wait_for(|n| *n == 0).await;
     }
 
     async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -785,7 +803,10 @@ impl Api {
             id,
         };
         let (headless, keep) = (truthy(a.get("headless")), truthy(a.get("keep_running")));
+        self.lifecycles.send_modify(|n| *n += 1);
+        let running = Running(self.lifecycles.clone());
         tokio::spawn(async move {
+            let _running = running;
             let open = profile.api.call(Method::POST, &path, Some(body));
             lifecycle::run(&profile, profile.id.as_ref(), headless, keep, open).await
         })
@@ -1269,6 +1290,7 @@ mod tests {
             base,
             token: String::new(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            lifecycles: std::sync::Arc::default(),
         };
         let a = validate(
             "run_automation_project",
@@ -1288,13 +1310,25 @@ mod tests {
                 false
             }
         };
+        let api_done = std::sync::Arc::new(api.clone());
         let request = tokio::spawn(async move { api.run("run_automation_project", a).await });
         assert!(wait_for("POST /automation/projects/demo/run").await);
         // What main.rs does on notifications/cancelled.
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
+        // The client closes now: shutdown (Router::finish) waits for the stop, not just the reply.
+        let done = tokio::spawn({
+            let api = api_done.clone();
+            async move { api.lifecycles_done().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!done.is_finished());
         release.notify_one();
-        assert!(wait_for("POST /profiles/p/stop-if-launch-instance").await);
+        tokio::time::timeout(std::time::Duration::from_secs(5), done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(has("POST /profiles/p/stop-if-launch-instance"));
     }
 
     #[test]
