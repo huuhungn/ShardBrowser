@@ -1,4 +1,4 @@
-// Regenerates tools.json (the 37 Rust tools' definitions, with their index in Node's tools/list)
+// Regenerates tools.json (the Rust tools' definitions, with their index in Node's tools/list)
 // from the recorded tools-list case: node rust/app/freeze-tools.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 const rust = readFileSync(new URL("./src/tools.rs", import.meta.url), "utf8").match(/RUST_TOOLS: \[&str; \d+\] = \[([^\]]+)\]/)[1].match(/"[a-z_]+"/g).map((s) => JSON.parse(s));
