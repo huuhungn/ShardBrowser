@@ -1,6 +1,8 @@
 //! The browser tools ported from mcp/index.js (the list is rust/app/ported-browser-tools.json),
 //! with `pageFor`, `challengeStatusForPage` and `updateChallengeStatus`. Each tool returns what
-//! index.js passes to `text()`; errors carry Playwright's `<api>: ` prefix as the client adds it.
+//! index.js passes to `text()`; errors carry Playwright's `<api>: ` prefix as the client adds it. The page functions
+//! for `content`, `innerText` and `inputValue` are Playwright's `frames.ts` (Apache-2.0,
+//! Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
 
 use crate::cdp::{self, browser::Browser, eval::Target, selector::Search};
 use crate::checkpoint;
