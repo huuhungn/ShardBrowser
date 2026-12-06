@@ -65,15 +65,19 @@ pub async fn goto(b: &Browser, page: &str, url: &str, timeout: u64) -> Result<He
     } else {
         url.to_owned()
     };
+    // One deadline for the command and the wait: a server that never answers holds the
+    // Page.navigate reply itself.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout);
+    let timed_out = || fail(format!("Timeout {timeout}ms exceeded."));
     let (frame, session) = b.main_frame(page)?;
-    let r = b
-        .conn
-        .send(
-            Some(&session),
-            "Page.navigate",
-            json!({ "url": completed, "frameId": frame, "referrerPolicy": "unsafeUrl" }),
-        )
+    let navigate = b.conn.send(
+        Some(&session),
+        "Page.navigate",
+        json!({ "url": completed, "frameId": frame, "referrerPolicy": "unsafeUrl" }),
+    );
+    let r = tokio::time::timeout_at(deadline, navigate)
         .await
+        .map_err(|_| timed_out())?
         .map_err(fail)?;
     if r["isDownload"].as_bool() == Some(true) {
         return Err(fail("Download is starting".to_owned()));
@@ -85,23 +89,26 @@ pub async fn goto(b: &Browser, page: &str, url: &str, timeout: u64) -> Result<He
         return Ok(None);
     };
     let done = b
-        .wait(Duration::from_millis(timeout), |s| {
-            let p = s.pages.iter().find(|p| p.target_id == page)?;
-            if p.closed {
-                return Some(Err(conn::CLOSED.to_owned()));
-            }
-            let f = p.frame(&frame)?;
-            (f.loader == loader && subtree_fired(p, &frame, "domcontentloaded")).then(|| {
-                Ok(f.response
-                    .as_ref()
-                    .filter(|(l, _)| *l == loader)
-                    .map(|(_, h)| h.clone()))
-            })
-        })
+        .wait(
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            |s| {
+                let p = s.pages.iter().find(|p| p.target_id == page)?;
+                if p.closed {
+                    return Some(Err(conn::CLOSED.to_owned()));
+                }
+                let f = p.frame(&frame)?;
+                (f.loader == loader && subtree_fired(p, &frame, "domcontentloaded")).then(|| {
+                    Ok(f.response
+                        .as_ref()
+                        .filter(|(l, _)| *l == loader)
+                        .map(|(_, h)| h.clone()))
+                })
+            },
+        )
         .await;
     match done {
         Some(r) => r.map_err(fail),
-        None => Err(fail(format!("Timeout {timeout}ms exceeded."))),
+        None => Err(timed_out()),
     }
 }
 
@@ -219,7 +226,7 @@ mod tests {
                 let body = if head.starts_with("GET /running") {
                     count.fetch_add(1, Ordering::SeqCst);
                     format!(
-                        r#"[{{"profile_id":"p","cdp":{{"http_url":"http://127.0.0.1:{http_port}"}}}}]"#
+                        r#"[{{"profile_id":"p","cdp":{{"http_url":"http://127.0.0.1:{http_port}"}}}},{{"profile_id":"hang","cdp":{{"http_url":"http://127.0.0.1:{http_port}"}}}}]"#
                     )
                 } else {
                     format!(
@@ -247,8 +254,23 @@ mod tests {
                             msg = socket.next() => {
                                 let Some(Ok(Message::Text(text))) = msg else { return };
                                 let msg: Value = serde_json::from_str(&text).unwrap();
-                                let reply = json!({ "id": msg["id"], "result": {} }).to_string();
-                                let _ = socket.send(Message::text(reply)).await;
+                                let session = msg["sessionId"].clone();
+                                let result = match msg["method"].as_str() {
+                                    // A server that never answers: neither does Chromium.
+                                    Some("Page.navigate") => continue,
+                                    Some("Page.getFrameTree") => json!({ "frameTree": { "frame": { "id": "f1", "loaderId": "l1", "url": "about:blank" } } }),
+                                    Some("Target.setAutoAttach") if session.is_null() => {
+                                        let attached = json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "s1", "targetInfo": { "targetId": "t1", "type": "page", "url": "about:blank" }, "waitingForDebugger": false } });
+                                        let _ = socket.send(Message::text(attached.to_string())).await;
+                                        json!({})
+                                    }
+                                    _ => json!({}),
+                                };
+                                let mut reply = json!({ "id": msg["id"], "result": result });
+                                if !session.is_null() {
+                                    reply["sessionId"] = session;
+                                }
+                                let _ = socket.send(Message::text(reply.to_string())).await;
                             }
                         }
                     }
@@ -302,5 +324,21 @@ mod tests {
             (2, 2)
         );
         assert_eq!(again.with(|s| s.active.clone()), None);
+    }
+
+    #[tokio::test]
+    async fn goto_times_out_when_page_navigate_never_answers() {
+        let (api, ..) = fake(Arc::new(Notify::new())).await;
+        let b = browser_for(&api, "hang", true, false).await.unwrap();
+        let page = b.page().await.unwrap();
+        let started = tokio::time::Instant::now();
+        let e = goto(&b, &page, "http://127.0.0.1:9/never", 300)
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            e,
+            "Timeout 300ms exceeded.\nCall log:\n\u{1b}[2m  - navigating to \"http://127.0.0.1:9/never\", waiting until \"domcontentloaded\"\u{1b}[22m\n"
+        );
     }
 }
