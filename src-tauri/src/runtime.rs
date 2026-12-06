@@ -1496,6 +1496,14 @@ mod tests {
 
     const M1: &str = "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)";
 
+    /// Prints where the engine lives so the MCP browser harness can set
+    /// `SHARDX_TEST_ENGINE` without guessing a path.
+    #[test]
+    #[ignore]
+    fn print_engine_path() {
+        println!("{}", binary_path().unwrap().display());
+    }
+
     fn mac(renderer: &str, vendor: &str, features: serde_json::Value) -> serde_json::Value {
         json!({
             "navigator": { "platform": "macOS", "platform_version": "15.6.1" },
