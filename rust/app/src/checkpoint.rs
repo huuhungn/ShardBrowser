@@ -31,11 +31,34 @@ pub fn received(v: Option<&Value>) -> String {
 }
 
 pub fn read(profile_id: Option<&Value>) -> Result<Option<Value>, String> {
-    let dir = std::env::temp_dir().join("shardx-mcp-verification-checkpoints");
+    let dir = PathBuf::from(node_tmpdir(|k| std::env::var(k).ok(), cfg!(windows)))
+        .join("shardx-mcp-verification-checkpoints");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_millis() as f64);
     read_in(&dir, profile_id, now)
+}
+
+/// Node's `os.tmpdir()`, where the Node tools write checkpoints; `std::env::temp_dir` reads
+/// TMP before TEMP on Windows.
+fn node_tmpdir(var: impl Fn(&str) -> Option<String>, windows: bool) -> String {
+    let get = |k: &str| var(k).filter(|v| !v.is_empty());
+    let (mut dir, sep) = if windows {
+        let root = || get("SystemRoot").or_else(|| get("windir"));
+        // `(SystemRoot || windir) + "\\temp"`: "undefined\\temp" when neither is set.
+        let fallback = || format!(r"{}\temp", root().unwrap_or_else(|| "undefined".to_owned()));
+        (
+            get("TEMP").or_else(|| get("TMP")).unwrap_or_else(fallback),
+            '\\',
+        )
+    } else {
+        let dir = get("TMPDIR").or_else(|| get("TMP")).or_else(|| get("TEMP"));
+        (dir.unwrap_or_else(|| "/tmp".to_owned()), '/')
+    };
+    if dir.len() > 1 && dir.ends_with(sep) && !(windows && dir.ends_with(":\\")) {
+        dir.pop();
+    }
+    dir
 }
 
 fn path(dir: &Path, profile_id: Option<&Value>) -> Result<PathBuf, String> {
@@ -224,6 +247,41 @@ mod tests {
                     "detected_at": "2025-12-31T20:00:00.000Z", "last_seen_at": last_seen}),
             true,
         ) + "\n"
+    }
+
+    #[test]
+    fn tmpdir_follows_node_precedence() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let win = |pairs| node_tmpdir(env(pairs), true);
+        let unix = |pairs| node_tmpdir(env(pairs), false);
+        assert_eq!(
+            win(&[("TMP", r"C:\tmp"), ("TEMP", r"C:\temp\")]),
+            r"C:\temp"
+        );
+        assert_eq!(win(&[("TEMP", ""), ("TMP", r"C:\tmp\\")]), r"C:\tmp\");
+        assert_eq!(win(&[("TEMP", r"D:\")]), r"D:\");
+        assert_eq!(win(&[("TEMP", r"\")]), r"\");
+        assert_eq!(
+            win(&[("windir", r"C:\Windows"), ("SystemRoot", r"C:\WINDOWS")]),
+            r"C:\WINDOWS\temp"
+        );
+        assert_eq!(win(&[("windir", r"C:\Windows")]), r"C:\Windows\temp");
+        assert_eq!(win(&[]), r"undefined\temp");
+        assert_eq!(
+            unix(&[("TEMP", "/c"), ("TMP", "/b/"), ("TMPDIR", "/a/")]),
+            "/a"
+        );
+        assert_eq!(unix(&[("TEMP", "/c/"), ("TMP", "/b//")]), "/b/");
+        assert_eq!(unix(&[("TMPDIR", "/")]), "/");
+        assert_eq!(unix(&[("TMP", r"C:\x\")]), r"C:\x\");
+        assert_eq!(unix(&[]), "/tmp");
     }
 
     #[test]

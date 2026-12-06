@@ -172,8 +172,8 @@ tool("verification_checkpoint", "query", { profile_query: "kelvin" });
 tool("verification_checkpoint", "ambiguous", { profile_query: "alpha" });
 tool("verification_checkpoint", "numeric-id", { profile_query: "numeric" });
 tool("verification_checkpoint", "bad", { exact: "y", profile_id: 1 });
-// The checkpoint folder is os.tmpdir() (TEMP, then TMP) and std::env::temp_dir() (TMP, then
-// TEMP): both point at the case's own folder, so the cases never read the machine's.
+// The checkpoint folder is os.tmpdir() (on Windows TEMP, then TMP), in Node and Rust alike:
+// both point at the case's own folder, so the cases never read the machine's.
 const checkpointFile = (id) =>
   `tmp/shardx-mcp-verification-checkpoints/${createHash("sha256").update(id).digest("hex")}.json`;
 const checkpoint = (over = {}) =>
