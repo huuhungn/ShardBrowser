@@ -452,7 +452,10 @@ async function startApi(scratch, rec, firstUrl) {
   const stopInstance = async () => {
     const it = state.instance;
     state.instance = null;
-    if (it) await it.stop();
+    if (it) {
+      await state.beforeStop?.(it);
+      await it.stop();
+    }
   };
   const running = () => (state.instance ? [{ profile_id: PROFILE.id, pid: FAKE_PID, cdp: state.instance.cdp }] : []);
   const server = http.createServer((req, res) => {
@@ -591,6 +594,14 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
   const rec = { step: "setup", methods: [], fakeMotion: !opts.engine };
   for (const [name, text] of Object.entries(kase.files ?? {})) fs.writeFileSync(path.join(scratch, name), text);
   const api = await startApi(scratch, rec, fill(firstUrl, scratch));
+  const run = stealthRead ? new URL(firstUrl).searchParams.get("run") : null;
+  // A tool that stops the profile (stop_profile) takes the stealth page with it, and a killed
+  // browser sends no unload report: read the page as the launcher stops it.
+  if (stealthRead)
+    api.state.beforeStop = async (it) => {
+      const value = await readLive(it.realPort).catch(() => null);
+      if (value) stealthReports.set(run, [...(stealthReports.get(run) ?? []), value]);
+    };
   const ctx = { scratch, apiPort: api.port, proxyPorts: [], realPorts: [] };
   const norm = makeNormalizer(ctx);
   const track = () => {
@@ -665,7 +676,7 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
       if (it) for (let i = 0; i < 40 && it.child.exitCode === null; i++) await sleep(50);
       result.browser_alive = !!it && it.child.exitCode === null && alive(it.child.pid);
     }
-    if (stealthRead) result.stealth = api.state.instance ? await readStealth(api.state.instance.realPort, new URL(firstUrl).searchParams.get("run")) : null;
+    if (stealthRead) result.stealth = await readStealth(api.state.instance?.realPort, run);
     if (process.env.BROWSER_HARNESS_DEBUG && stderr) console.error(stderr);
   } finally {
     await client?.close().catch(() => {});
@@ -734,29 +745,32 @@ async function cdpOnce(wsUrl, method, params, timeoutMs = 5000) {
 }
 
 // Reads the stealth page's probes over the harness's own connection to the real port (never the proxy).
+async function readLive(realPort) {
+  const list = await (await fetch(`http://127.0.0.1:${realPort}/json/list`)).json();
+  const page = list.find((t) => t.type === "page" && t.url.includes("/stealth/index.html"));
+  if (!page) throw new Error(`no stealth page among ${JSON.stringify(list.map((t) => [t.type, t.url, t.title]))}`);
+  const reply = await cdpOnce(page.webSocketDebuggerUrl, "Runtime.evaluate", { expression: "__stealthReport()", returnByValue: true });
+  const value = reply.result?.result?.value;
+  if (!value) throw new Error(JSON.stringify(reply).slice(0, 300));
+  return value;
+}
+
+// The live page's report combined with every report of a document the run left behind.
+// No report at all is a harness error, never a pass.
 async function readStealth(realPort, run) {
-  let last = "";
-  // A tab can be mid-navigation (reload, back) when the steps end: retry briefly, then fail loudly.
-  for (let attempt = 0; attempt < 20; attempt++) {
+  let last = "browser stopped";
+  // A tab can be mid-navigation (reload, back) when the steps end: retry briefly.
+  for (let attempt = 0; realPort && attempt < 20; attempt++) {
     if (attempt) await sleep(100);
-    const list = await (await fetch(`http://127.0.0.1:${realPort}/json/list`)).json();
-    const page = list.find((t) => t.type === "page" && t.url.includes("/stealth/index.html"));
-    if (!page) {
-      last = `no stealth page among ${JSON.stringify(list.map((t) => [t.type, t.url, t.title]))}`;
-      continue;
-    }
     try {
-      const reply = await cdpOnce(page.webSocketDebuggerUrl, "Runtime.evaluate", { expression: "__stealthReport()", returnByValue: true });
-      const value = reply.result?.result?.value;
-      if (value) return worstReport([...(stealthReports.get(run) ?? []), value]);
-      last = JSON.stringify(reply).slice(0, 300);
+      return worstReport([...(stealthReports.get(run) ?? []), await readLive(realPort)]);
     } catch (e) {
       last = String(e.message);
     }
   }
-  // No stealth tab left (browser_back to the start page, a closed tab): what the pages sent while
-  // unloading is all there is.
-  if (stealthReports.has(run)) return worstReport(stealthReports.get(run));
+  // No stealth tab left (back to the start page, a closed tab, a stopped browser): what the pages
+  // left behind is all there is.
+  if (stealthReports.get(run)?.length) return worstReport(stealthReports.get(run));
   throw new Error(`stealth probes unreadable: ${last}`);
 }
 
