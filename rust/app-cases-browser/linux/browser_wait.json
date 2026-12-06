@@ -177,6 +177,11 @@
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
           ]
+        },
+        "browser_wait": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
         }
       }
     }

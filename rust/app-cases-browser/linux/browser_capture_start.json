@@ -123,6 +123,11 @@
         }
       ],
       "cdp": {
+        "browser_capture_start": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_click": {
           "page": [
             "DOM.getContentQuads",
@@ -282,6 +287,11 @@
         }
       ],
       "cdp": {
+        "browser_capture_start": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_navigate": {
           "browser": [
             "Browser.getVersion",

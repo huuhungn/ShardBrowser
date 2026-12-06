@@ -122,8 +122,7 @@
             "Fetch.failRequest",
             "Page.createIsolatedWorld",
             "Runtime.callFunctionOn",
-            "Runtime.evaluate",
-            "Runtime.runIfWaitingForDebugger"
+            "Runtime.evaluate"
           ]
         },
         "browser_navigate": {

@@ -46,7 +46,9 @@
             "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
+            "DOM.getDocument",
             "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
             "Fetch.enable",
@@ -54,6 +56,7 @@
             "Network.enable",
             "Network.setCacheDisabled",
             "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
             "Page.enable",
             "Page.getFrameTree",
             "Page.setFontFamilies",
@@ -208,6 +211,7 @@
             "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
+            "DOM.getDocument",
             "DOM.getFrameOwner",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
@@ -224,10 +228,12 @@
             "Target.setAutoAttach"
           ]
         },
+        "browser_capture_stop": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_navigate": {
-          "browser": [
-            "Target.detachFromTarget"
-          ],
           "page": [
             "DOM.describeNode",
             "DOM.getDocument",
@@ -246,6 +252,7 @@
         "browser_wait": {
           "page": [
             "DOM.getDocument",
+            "DOM.getFrameOwner",
             "DOM.querySelectorAll",
             "Fetch.failRequest",
             "Runtime.runIfWaitingForDebugger"

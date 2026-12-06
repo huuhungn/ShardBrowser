@@ -75,7 +75,8 @@
         "browser_get_text": {
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -193,7 +194,8 @@
         "browser_get_text": {
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

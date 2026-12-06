@@ -75,7 +75,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -194,7 +195,8 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

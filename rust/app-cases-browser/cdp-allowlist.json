@@ -134,7 +134,8 @@
     "devtools_context": {
       "page": [
         "DOM.getFrameOwner",
-        "Runtime.callFunctionOn"
+        "Runtime.callFunctionOn",
+        "Runtime.runIfWaitingForDebugger"
       ]
     },
     "stop_profile": {},
@@ -327,6 +328,7 @@
         "Emulation.setFocusEmulationEnabled",
         "Fetch.continueRequest",
         "Fetch.enable",
+        "Fetch.failRequest",
         "Fetch.fulfillRequest",
         "Input.dispatchMouseEvent",
         "Network.enable",
@@ -424,6 +426,7 @@
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.continueRequest",
@@ -590,6 +593,7 @@
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
@@ -908,7 +912,8 @@
     },
     "browser_press": {
       "page": [
-        "Input.dispatchKeyEvent"
+        "Input.dispatchKeyEvent",
+        "Runtime.runIfWaitingForDebugger"
       ]
     },
     "browser_hover": {
@@ -1573,6 +1578,7 @@
         "Emulation.setFocusEmulationEnabled",
         "Fetch.continueRequest",
         "Fetch.enable",
+        "Fetch.failRequest",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -1969,6 +1975,7 @@
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
@@ -2166,7 +2173,8 @@
     },
     "browser_insert_text": {
       "page": [
-        "Input.insertText"
+        "Input.insertText",
+        "Runtime.runIfWaitingForDebugger"
       ]
     },
     "browser_aria_snapshot": {
@@ -2261,6 +2269,7 @@
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
+        "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
@@ -2344,9 +2353,9 @@
     },
     "browser_unmock": {
       "page": [
-        "DOM.querySelectorAll",
         "Fetch.disable",
-        "Network.setCacheDisabled"
+        "Network.setCacheDisabled",
+        "Runtime.runIfWaitingForDebugger"
       ]
     },
     "browser_wait_for_download": {
@@ -2448,6 +2457,7 @@
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
+        "Fetch.failRequest",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2662,6 +2672,10 @@
         "Target.setAutoAttach"
       ]
     },
-    "human_release_pointer": {}
+    "human_release_pointer": {
+      "page": [
+        "Runtime.runIfWaitingForDebugger"
+      ]
+    }
   }
 }

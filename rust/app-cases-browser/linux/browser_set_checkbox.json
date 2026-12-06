@@ -188,7 +188,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Input.dispatchMouseEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -349,7 +350,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Input.dispatchMouseEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

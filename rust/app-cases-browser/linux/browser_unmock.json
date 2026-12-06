@@ -201,7 +201,8 @@
         "browser_unmock": {
           "page": [
             "Fetch.disable",
-            "Network.setCacheDisabled"
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_wait_for_function": {
@@ -426,7 +427,8 @@
         "browser_unmock": {
           "page": [
             "Fetch.disable",
-            "Network.setCacheDisabled"
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_wait_for_function": {

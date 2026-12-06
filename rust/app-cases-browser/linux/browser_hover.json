@@ -101,7 +101,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Input.dispatchMouseEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -223,7 +224,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Input.dispatchMouseEvent",
             "Runtime.callFunctionOn",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

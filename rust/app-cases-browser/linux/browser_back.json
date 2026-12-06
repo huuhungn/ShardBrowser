@@ -237,6 +237,7 @@
           "page": [
             "DOM.getDocument",
             "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
             "Fetch.enable",

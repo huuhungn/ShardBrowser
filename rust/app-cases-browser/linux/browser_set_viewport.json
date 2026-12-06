@@ -144,7 +144,8 @@
         },
         "browser_set_viewport": {
           "page": [
-            "Emulation.setDeviceMetricsOverride"
+            "Emulation.setDeviceMetricsOverride",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

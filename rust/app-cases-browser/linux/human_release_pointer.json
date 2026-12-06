@@ -160,6 +160,11 @@
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn"
           ]
+        },
+        "human_release_pointer": {
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
         }
       }
     }

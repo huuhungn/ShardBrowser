@@ -95,6 +95,9 @@
         "browser_get_cookies": {
           "browser": [
             "Storage.getCookies"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

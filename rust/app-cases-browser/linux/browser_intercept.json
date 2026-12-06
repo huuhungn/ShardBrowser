@@ -285,7 +285,8 @@
         },
         "browser_intercept": {
           "page": [
-            "Network.setCacheDisabled"
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {
@@ -406,6 +407,7 @@
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",
             "Fetch.enable",
+            "Fetch.failRequest",
             "Log.enable",
             "Network.enable",
             "Network.setCacheDisabled",
@@ -421,10 +423,8 @@
         },
         "browser_navigate": {
           "page": [
-            "DOM.getFrameOwner",
             "Fetch.failRequest",
-            "Page.navigate",
-            "Runtime.runIfWaitingForDebugger"
+            "Page.navigate"
           ]
         }
       }

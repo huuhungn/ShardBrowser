@@ -56,7 +56,7 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.runIfWaitingForDebugger"
+            "Runtime.evaluate"
           ]
         },
         "browser_open_tab": {

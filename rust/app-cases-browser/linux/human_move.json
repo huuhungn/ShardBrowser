@@ -123,7 +123,8 @@
           ],
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -254,7 +255,8 @@
             "DOM.scrollIntoViewIfNeeded",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -372,6 +374,9 @@
         "human_move": {
           "browser": [
             "Target.attachToBrowserTarget"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

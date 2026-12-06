@@ -209,7 +209,8 @@
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.getProperties",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
