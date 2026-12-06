@@ -1,0 +1,296 @@
+//! Locators: Playwright selectors run by the vendored injected script in the isolated world.
+//! The element search ports patchright 1.61.1's `_customFindElementsByParsed` (each selector
+//! part queried from every scope element and from the closed shadow roots CDP reveals, then
+//! sorted by tree position); the waiting loop ports Playwright's `_retryWithProgressIfNotConnected`
+//! (Apache-2.0, Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
+
+use super::eval::Target;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// patchright's search, run in the page with `this` = the InjectedScript.
+const FIND: &str = r#"
+  const injected = this;
+  const contains = (scope, node) => {
+    for (let n = node; n; n = n.nodeType === 11 ? n.host : n.parentNode)
+      if (n === scope) return true;
+    return false;
+  };
+  const kids = (n) => Array.from(n.childNodes).filter((c) => !(c.nodeType === 3 && !c.data.trim()));
+  const position = (el) => {
+    const path = [];
+    let n = el;
+    while (n && n !== document) {
+      let parent = n.parentNode;
+      if (!parent) return [];
+      const list = kids(parent);
+      if (parent.nodeType === 11 && parent.host) parent = parent.host;
+      path.unshift(list.indexOf(n));
+      n = parent;
+    }
+    return path;
+  };
+  const customFind = (parsed) => {
+    let scopes = [document];
+    for (const part of parsed.parts) {
+      const single = { parts: [part] };
+      let elements = [];
+      if (part.name === "nth") {
+        const nth = Number(part.body);
+        if (scopes.length == 0) return [];
+        if (nth > scopes.length - 1 || nth < -(scopes.length - 1)) {
+          if (parsed.capture !== void 0) throw new Error("Can't query n-th element in a request with the capture.");
+          return [];
+        }
+        scopes = [scopes.at(nth)];
+        continue;
+      } else if (part.name === "internal:or") {
+        elements = [...scopes, ...customFind(part.body.parsed)];
+      } else if (part.name == "internal:and") {
+        const anded = new Set(customFind(part.body.parsed));
+        elements = scopes.filter((e) => anded.has(e));
+      } else {
+        for (const scope of scopes) {
+          for (const root of closedRoots)
+            if (contains(scope, root.host)) elements.push(...injected.querySelectorAll(single, root));
+          elements.push(...injected.querySelectorAll(single, scope));
+        }
+      }
+      const placed = elements.map((e) => ({ e, p: position(e) }));
+      placed.sort((a, b) => {
+        for (let i = 0; i < Math.max(a.p.length, b.p.length); i++) {
+          const d = (a.p[i] ?? -1) - (b.p[i] ?? -1);
+          if (d !== 0) return d;
+        }
+        return 0;
+      });
+      scopes = [...new Set(placed.map((x) => x.e))];
+    }
+    return scopes;
+  };
+  let parsed;
+  try {
+    parsed = injected.parseSelector(selector);
+  } catch (e) {
+    return { parseError: e.message };
+  }
+  const elements = custom ? customFind(parsed) : injected.querySelectorAll(parsed, document);
+"#;
+
+/// What an action needs from the search.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Search {
+    /// `Frame.queryCount` / `_retryWithoutProgress`: patchright's search, no waiting.
+    Custom,
+    /// patchright's search, waiting until something matches (`locator.first()` actions).
+    Wait(u64),
+    /// `evalOnSelectorAll`: the injected script's own `querySelectorAll`.
+    Plain,
+}
+
+impl Target<'_> {
+    /// Closed shadow roots in the document, as remote objects in the world (DOM.describeNode
+    /// with `pierce`, as patchright does: page scripts never see this).
+    async fn closed_roots(&self) -> Result<Vec<Value>, String> {
+        let (session, world, document) = self.document().await?;
+        let conn = &self.browser.conn;
+        let described = conn
+            .send(
+                Some(&session),
+                "DOM.describeNode",
+                json!({ "objectId": document, "depth": -1, "pierce": true }),
+            )
+            .await?;
+        fn collect(node: &Value, out: &mut Vec<i64>) {
+            for root in node["shadowRoots"].as_array().into_iter().flatten() {
+                if root["shadowRootType"] == "closed"
+                    && let Some(id) = root["backendNodeId"].as_i64()
+                {
+                    out.push(id);
+                }
+                collect(root, out);
+            }
+            if node["nodeName"] != "IFRAME" {
+                for child in node["children"].as_array().into_iter().flatten() {
+                    collect(child, out);
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        collect(&described["node"], &mut ids);
+        let mut roots = Vec::new();
+        for id in ids {
+            let r = conn
+                .send(
+                    Some(&session),
+                    "DOM.resolveNode",
+                    json!({ "backendNodeId": id, "executionContextId": world.context }),
+                )
+                .await?;
+            if let Some(object) = r["object"]["objectId"].as_str() {
+                roots.push(json!({ "objectId": object }));
+            }
+        }
+        Ok(roots)
+    }
+
+    /// One search plus `action` = `(injected, elements, arg) => value` on what it found.
+    async fn attempt(
+        &self,
+        selector: &str,
+        search: Search,
+        action: &str,
+        arg: &Value,
+    ) -> Result<Value, String> {
+        let custom = search != Search::Plain;
+        let need = matches!(search, Search::Wait(_));
+        let roots = if custom {
+            self.closed_roots().await?
+        } else {
+            Vec::new()
+        };
+        let function = format!(
+            "function (selector, custom, need, arg, ...closedRoots) {{{FIND}  if (need && !elements.length) return {{ notFound: true }};\n  return {{ value: ({action})(injected, elements, arg) }};\n}}"
+        );
+        let mut args = vec![
+            json!({ "value": selector }),
+            json!({ "value": custom }),
+            json!({ "value": need }),
+            json!({ "value": arg }),
+        ];
+        args.extend(roots);
+        Ok(self
+            .call_injected(&function, &args)
+            .await?
+            .unwrap_or(Value::Null))
+    }
+
+    /// Runs `action` on the elements `selector` matches, waiting for one with `Search::Wait`.
+    /// Errors are what Playwright puts after `<api>: `.
+    pub async fn locate(
+        &self,
+        selector: &str,
+        search: Search,
+        action: &str,
+        arg: Value,
+    ) -> Result<Option<Value>, String> {
+        let started = Instant::now();
+        // Playwright's polling backoff between attempts.
+        let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
+        loop {
+            let r = self.attempt(selector, search, action, &arg).await?;
+            if let Some(e) = r.get("parseError") {
+                return Err(e.as_str().unwrap_or_default().to_owned());
+            }
+            if r.get("notFound").is_none() {
+                return Ok(r.get("value").cloned());
+            }
+            let Search::Wait(timeout) = search else {
+                return Ok(None);
+            };
+            let delay = delays.next().unwrap_or(500);
+            let left = Duration::from_millis(timeout).saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(format!(
+                    "Timeout {timeout}ms exceeded.{}",
+                    self.call_log(selector).await
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
+        }
+    }
+
+    /// The remote object of the first element (`ElementHandle` for CDP calls), waiting for it.
+    pub async fn first_handle(&self, selector: &str, timeout: u64) -> Result<String, String> {
+        let started = Instant::now();
+        let mut delays = [0u64, 20, 50, 100, 100, 500].into_iter();
+        loop {
+            let roots = self.closed_roots().await?;
+            let function = format!(
+                "function (selector, custom, need, arg, ...closedRoots) {{{FIND}  return elements.length ? elements[0] : 'notFound';\n}}"
+            );
+            let mut args = vec![
+                json!({ "value": selector }),
+                json!({ "value": true }),
+                json!({ "value": true }),
+                json!({ "value": null }),
+            ];
+            args.extend(roots);
+            let r = self.call_injected_handle(&function, &args).await?;
+            if let Some(id) = r["objectId"].as_str() {
+                if r["subtype"] == "node" {
+                    return Ok(id.to_owned());
+                }
+                // `{ parseError }` comes back as an object: read it by value.
+                let e = self
+                    .call_injected(
+                        &format!(
+                            "function (selector, custom, need, arg) {{{FIND}  return null;\n}}"
+                        ),
+                        &[
+                            json!({ "value": selector }),
+                            json!({ "value": false }),
+                            json!({ "value": false }),
+                            json!({ "value": null }),
+                        ],
+                    )
+                    .await?;
+                return Err(js_message(e.as_ref()));
+            }
+            let delay = delays.next().unwrap_or(500);
+            let left = Duration::from_millis(timeout).saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(format!(
+                    "Timeout {timeout}ms exceeded.{}",
+                    self.call_log(selector).await
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
+        }
+    }
+
+    /// The "Call log:" Playwright appends to a timeout: the locator it waited for.
+    async fn call_log(&self, selector: &str) -> String {
+        let locator = self
+            .call_injected(
+                "function (selector) { try { return this.utils.asLocator('javascript', selector); } catch { return selector; } }",
+                &[json!({ "value": selector })],
+            )
+            .await
+            .ok()
+            .flatten();
+        let locator = locator.as_ref().and_then(Value::as_str).unwrap_or(selector);
+        format_call_log(&[format!("waiting for {locator}")])
+    }
+}
+
+fn js_message(v: Option<&Value>) -> String {
+    v.and_then(|v| v.get("parseError"))
+        .and_then(Value::as_str)
+        .unwrap_or("Element not found")
+        .to_owned()
+}
+
+/// Playwright's `formatCallLog`: the dimmed lines after an error message.
+pub fn format_call_log(lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let body: Vec<String> = lines.iter().map(|l| format!("  - {l}")).collect();
+    format!("\nCall log:\n\u{1b}[2m{}\u{1b}[22m\n", body.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_log_matches_playwright() {
+        assert_eq!(
+            format_call_log(&["waiting for locator('#missing').first()".into()]),
+            "\nCall log:\n\u{1b}[2m  - waiting for locator('#missing').first()\u{1b}[22m\n"
+        );
+        assert_eq!(format_call_log(&[]), "");
+    }
+}

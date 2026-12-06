@@ -1,5 +1,5 @@
-//! `readVerificationCheckpoint` from mcp/verification-checkpoint.js: the checkpoint the Node
-//! browser tools write when a Cloudflare verification needs a person.
+//! mcp/verification-checkpoint.js: the checkpoint the browser tools write when a Cloudflare
+//! verification needs a person, and the Windows toast that announces it.
 
 use crate::js::{self, strict_eq, truthy};
 use serde_json::{Value, json};
@@ -31,12 +31,162 @@ pub fn received(v: Option<&Value>) -> String {
 }
 
 pub fn read(profile_id: Option<&Value>) -> Result<Option<Value>, String> {
-    let dir = PathBuf::from(node_tmpdir(|k| std::env::var(k).ok(), cfg!(windows)))
-        .join("shardx-mcp-verification-checkpoints");
-    let now = SystemTime::now()
+    read_in(&dir(), profile_id, now_ms())
+}
+
+fn dir() -> PathBuf {
+    PathBuf::from(node_tmpdir(|k| std::env::var(k).ok(), cfg!(windows)))
+        .join("shardx-mcp-verification-checkpoints")
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64);
-    read_in(&dir, profile_id, now)
+        .map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// `saveVerificationCheckpoint(profileId, challenge, { operation })`: (public checkpoint, created).
+pub fn save(profile_id: &str, challenge: &Value, operation: &str) -> Result<(Value, bool), String> {
+    save_in(&dir(), profile_id, challenge, operation, now_ms())
+}
+
+fn save_in(
+    dir: &Path,
+    profile_id: &str,
+    challenge: &Value,
+    operation: &str,
+    now: f64,
+) -> Result<(Value, bool), String> {
+    let id = json!(profile_id);
+    let existing = read_in(dir, Some(&id), now)?;
+    let timestamp = iso(now);
+    let or = |k: &str, default: &str| {
+        let v = challenge.get(k).filter(|v| truthy(Some(v)));
+        v.cloned().unwrap_or_else(|| json!(default))
+    };
+    let detected_at = existing
+        .as_ref()
+        .and_then(|e| e.get("detected_at"))
+        .filter(|v| truthy(Some(v)))
+        .cloned()
+        .unwrap_or_else(|| json!(timestamp));
+    let checkpoint = json!({
+        "version": 1,
+        "profile_id": profile_id,
+        "required": true,
+        "provider": or("provider", "cloudflare"),
+        "kind": or("kind", "interstitial"),
+        "confidence": or("confidence", "unknown"),
+        "operation": operation,
+        "detected_at": detected_at,
+        "last_seen_at": timestamp,
+    });
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = path(dir, Some(&id))?;
+    let temporary = file.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
+    let written = write_private(
+        &temporary,
+        &format!("{}\n", js::stringify(&checkpoint, true)),
+    )
+    .and_then(|()| std::fs::rename(&temporary, &file));
+    let _ = std::fs::remove_file(&temporary);
+    written.map_err(|e| e.to_string())?;
+    let public = read_in(dir, Some(&id), now)?.unwrap_or(Value::Null);
+    Ok((public, existing.is_none()))
+}
+
+#[cfg(unix)]
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(file)?;
+    f.write_all(text.as_bytes())
+}
+
+#[cfg(not(unix))]
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(file, text)
+}
+
+/// `clearVerificationCheckpoint(profileId)`.
+pub fn clear(profile_id: &str) -> Result<(), String> {
+    let file = path(&dir(), Some(&json!(profile_id)))?;
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// `notifyVerificationRequired()`: a detached PowerShell toast on Windows. Node reports a
+/// spawn failure asynchronously, so the answer is `true` whenever it tried.
+pub fn notify() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = [
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null",
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument",
+            "$xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>ShardX verification required</text><text>Open the visible browser profile to complete Cloudflare verification.</text></binding></visual></toast>')",
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)",
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('ShardX Launcher').Show($toast)",
+        ]
+        .join("\r\n");
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, utf16);
+        let root = std::env::var("SystemRoot")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| r"C:\Windows".to_owned());
+        let powershell =
+            PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        // DETACHED_PROCESS | CREATE_NO_WINDOW
+        let _ = std::process::Command::new(powershell)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x0000_0008 | 0x0800_0000)
+            .spawn();
+        true
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// `new Date(ms).toISOString()`.
+fn iso(ms: f64) -> String {
+    let ms = ms as i64;
+    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rest / 3_600_000,
+        rest / 60_000 % 60,
+        rest / 1000 % 60,
+        rest % 1000
+    )
 }
 
 /// Node's `os.tmpdir()`, where the Node tools write checkpoints; `std::env::temp_dir` reads
@@ -219,6 +369,24 @@ mod tests {
     use super::*;
 
     const NOW: f64 = 1_767_225_600_000.0; // 2026-01-01T00:00:00Z
+
+    #[test]
+    fn save_keeps_the_first_detection_and_clear_removes_it() {
+        let d =
+            Dir(std::env::temp_dir().join(format!("shardx-ckpt-save-{}", uuid::Uuid::new_v4())));
+        let challenge = json!({"detected": true, "provider": "cloudflare", "kind": "interstitial", "confidence": "medium"});
+        let (first, created) = save_in(&d.0, "p1", &challenge, "browser_navigate", NOW).unwrap();
+        assert!(created);
+        assert_eq!(first["detected_at"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(first["operation"], "browser_navigate");
+        let (again, created) =
+            save_in(&d.0, "p1", &json!({}), "challenge_check", NOW + 1500.0).unwrap();
+        assert!(!created);
+        assert_eq!(again["detected_at"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(again["last_seen_at"], "2026-01-01T00:00:01.500Z");
+        assert_eq!(again["confidence"], "unknown");
+        assert_eq!(iso(951_782_400_000.0), "2000-02-29T00:00:00.000Z");
+    }
 
     struct Dir(PathBuf);
     impl Drop for Dir {

@@ -193,6 +193,40 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("settle_ms", SettleMs, OPT),
             ("url_contains", Str, OPT),
         ],
+        // The ported browser tools (ported-browser-tools.json).
+        "browser_navigate" => &[
+            ("profile_id", Str, REQ),
+            ("url", Str, REQ),
+            ("headless", Bool, OPT),
+        ],
+        "browser_current_url"
+        | "browser_back"
+        | "browser_forward"
+        | "browser_reload"
+        | "browser_content"
+        | "browser_text"
+        | "browser_links"
+        | "browser_frames"
+        | "browser_scroll_to_bottom" => &[("profile_id", Str, REQ)],
+        "browser_get_html" => &[("profile_id", Str, REQ), ("selector", Str, OPT)],
+        "browser_get_text"
+        | "browser_get_texts"
+        | "browser_input_value"
+        | "browser_exists"
+        | "browser_count"
+        | "browser_element_state"
+        | "browser_bounding_box" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
+        "browser_get_attribute" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("name", Str, REQ),
+        ],
+        "browser_evaluate" => &[("profile_id", Str, REQ), ("expression", Str, REQ)],
+        "browser_frame_evaluate" => &[
+            ("profile_id", Str, REQ),
+            ("frame", Str, REQ),
+            ("expression", Str, REQ),
+        ],
         _ => &[],
     }
 }
@@ -510,6 +544,46 @@ impl Api {
             return Err((status, format!("{method} {path} → {msg}")));
         }
         Ok(data)
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
+        self.call(Method::POST, path, Some(body)).await
+    }
+
+    /// `cdpEndpoint(profileId, { autostart, headless })` in index.js: the running profile's
+    /// `cdp`, starting the profile first when allowed.
+    pub async fn cdp_endpoint(
+        &self,
+        profile: &str,
+        autostart: bool,
+        headless: bool,
+    ) -> Result<Value, String> {
+        let running = self.get("/running").await?;
+        let Some(list) = running.as_array() else {
+            return Err("running.find is not a function".to_owned());
+        };
+        let entry = list
+            .iter()
+            .find(|r| r.get("profile_id") == Some(&json!(profile)));
+        let mut cdp = entry
+            .and_then(|e| e.get("cdp"))
+            .filter(|c| truthy(Some(c)))
+            .cloned();
+        if cdp.is_none() && autostart {
+            let started = self
+                .post(
+                    &format!("/profiles/{profile}/start"),
+                    json!({ "headless": headless }),
+                )
+                .await?;
+            cdp = started.get("cdp").cloned();
+        }
+        match cdp {
+            Some(cdp) if truthy(cdp.get("http_url")) => Ok(cdp),
+            _ => Err(format!(
+                "profile {profile} is not running with CDP (stop/restart it through MCP or the Automation API to enable DevTools)"
+            )),
+        }
     }
 
     async fn get(&self, path: &str) -> Result<Value, String> {
