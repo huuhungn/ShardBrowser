@@ -182,7 +182,7 @@ const pixel = (() => {
   return PNG.sync.write(png);
 })();
 
-// The stealth page's last probe report per gate run, sent as it unloads (a tool navigated away).
+// The probe reports of the stealth documents a gate run unloaded (a tool navigated away), per run.
 const stealthReports = new Map();
 const fixture = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -214,7 +214,8 @@ const fixture = http.createServer((req, res) => {
       if (url.pathname === "/style.css") return send(200, "text/css", ".styled{color:#c00}");
       if (url.pathname === "/favicon.ico") return send(404, "text/plain", "");
       if (url.pathname === "/stealth/report") {
-        stealthReports.set(url.searchParams.get("run"), JSON.parse(Buffer.concat(body).toString("utf8")));
+        const run = url.searchParams.get("run");
+        stealthReports.set(run, [...(stealthReports.get(run) ?? []), JSON.parse(Buffer.concat(body).toString("utf8"))]);
         return send(204, "text/plain", "");
       }
       const file = path.join(fixturesDir, path.normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, ""));
@@ -331,6 +332,10 @@ async function startProxy(realPort, rec) {
   const port = server.address().port;
   return {
     port,
+    // Resolves once every client connection has closed, or after `ms`.
+    async drained(ms) {
+      for (let i = 0; i < ms / 50 && wss.clients.size; i++) await sleep(50);
+    },
     close: () => {
       for (const c of wss.clients) c.terminate();
       server.closeAllConnections?.();
@@ -661,11 +666,14 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
       result.browser_alive = !!it && it.child.exitCode === null && alive(it.child.pid);
     }
     if (stealthRead) result.stealth = api.state.instance ? await readStealth(api.state.instance.realPort, new URL(firstUrl).searchParams.get("run")) : null;
-    result.api = api.state.calls.map((c) => norm.walk(c)).map((c) => JSON.stringify(c)).sort().map((c) => JSON.parse(c));
-    result.cdp = methodSets(rec.methods, kase.tool);
     if (process.env.BROWSER_HARNESS_DEBUG && stderr) console.error(stderr);
   } finally {
     await client?.close().catch(() => {});
+    // The server's last CDP messages (sent while it shuts down) count too: its sockets close
+    // only after them.
+    await api.state.instance?.proxy.drained(5000);
+    result.api = api.state.calls.map((c) => norm.walk(c)).map((c) => JSON.stringify(c)).sort().map((c) => JSON.parse(c));
+    result.cdp = methodSets(rec.methods, kase.tool);
     await api.stopInstance();
     api.close();
     await removeDir(scratch);
@@ -740,16 +748,34 @@ async function readStealth(realPort, run) {
     try {
       const reply = await cdpOnce(page.webSocketDebuggerUrl, "Runtime.evaluate", { expression: "__stealthReport()", returnByValue: true });
       const value = reply.result?.result?.value;
-      if (value) return value;
+      if (value) return worstReport([...(stealthReports.get(run) ?? []), value]);
       last = JSON.stringify(reply).slice(0, 300);
     } catch (e) {
       last = String(e.message);
     }
   }
-  // No stealth tab left (browser_back to the start page, a closed tab): use what the page sent
-  // while unloading.
-  if (stealthReports.has(run)) return stealthReports.get(run);
+  // No stealth tab left (browser_back to the start page, a closed tab): what the pages sent while
+  // unloading is all there is.
+  if (stealthReports.has(run)) return worstReport(stealthReports.get(run));
   throw new Error(`stealth probes unreadable: ${last}`);
+}
+
+// One report for every stealth document of a run (pages unloaded by navigation, then the live
+// one): a leak in any of them counts. S6 describes the browser as the last document saw it.
+function worstReport(reports) {
+  const any = (pick) => reports.some((r) => pick(r) === true);
+  const flag = (pick) => (reports.some((r) => pick(r) === false) ? false : any(pick) ? true : null);
+  const s3s = reports.map((r) => r.s3).filter(Boolean);
+  const s5s = reports.map((r) => r.s5).filter(Boolean);
+  const s7s = reports.map((r) => r.s7).filter((v) => v !== null);
+  return {
+    s2: any((r) => r.s2),
+    s3: s3s.length ? { count: Math.max(...s3s.map((s) => s.count)), marker: s3s.some((s) => s.marker) } : null,
+    s4: Math.max(...reports.map((r) => r.s4 ?? 0)),
+    s5: s5s.length ? Object.fromEntries(["trusted", "moveBeforeDown", "downInBox", "keysConsistent"].map((k) => [k, flag((r) => r.s5?.[k])])) : null,
+    s6: reports[reports.length - 1].s6,
+    s7: s7s.length ? s7s.some(Boolean) : null,
+  };
 }
 
 // ---------- comparison ----------
