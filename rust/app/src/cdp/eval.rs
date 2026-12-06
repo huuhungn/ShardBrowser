@@ -7,6 +7,7 @@ use super::browser::{self, Browser, World};
 use crate::js;
 use base64::Engine;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 const UTILITY_SOURCE: &str = include_str!("../../vendor/playwright/utilityScriptSource.js");
@@ -319,62 +320,138 @@ pub fn text_of(serialized: Option<&Value>) -> Result<String, String> {
 }
 
 /// `JSON.stringify` of what `parseEvaluationResultValue` makes of a serialized value: `None`
-/// is `undefined`.
+/// is `undefined`. A `ref` is an object seen before: shared objects print again, and only a
+/// cycle fails, with V8's message.
 pub fn to_json(v: &Value) -> Result<Option<Value>, String> {
-    let Value::Object(o) = v else {
-        return Ok(Some(v.clone()));
-    };
-    let field = |k: &str| o.get(k);
-    if let Some(v) = field("v") {
-        return Ok(match v.as_str() {
-            Some("null" | "NaN" | "Infinity" | "-Infinity") => Some(Value::Null),
-            Some("-0") => Some(json!(0)),
-            _ => None,
-        });
-    }
-    if field("ref").is_some() {
-        return Err("Converting circular structure to JSON".to_owned());
-    }
-    if let Some(d) = field("d") {
-        // `new Date(null)` is the epoch.
-        return Ok(Some(
-            d.as_str()
-                .map_or_else(|| json!("1970-01-01T00:00:00.000Z"), |d| json!(d)),
-        ));
-    }
-    if let Some(u) = field("u") {
-        return Ok(Some(u.clone()));
-    }
-    if field("bi").is_some() {
-        return Err("Do not know how to serialize a BigInt".to_owned());
-    }
-    if field("e").is_some() || field("r").is_some() || field("ab").is_some() {
-        return Ok(Some(json!({})));
-    }
-    if let Some(ta) = field("ta") {
-        return typed_array(ta).map(Some);
-    }
-    if let Some(Value::Array(items)) = field("a") {
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            out.push(to_json(item)?.unwrap_or(Value::Null));
+    Json::default().walk(v, String::new())
+}
+
+#[derive(Default)]
+struct Json<'a> {
+    seen: HashMap<u64, &'a Value>,
+    /// The objects being written: (id, constructor, how its parent reached it).
+    path: Vec<(u64, &'static str, String)>,
+}
+
+/// An array index key, which V8 orders first.
+fn index_key(k: &str) -> Option<u32> {
+    k.parse::<u32>()
+        .ok()
+        .filter(|n| *n != u32::MAX && n.to_string() == k)
+}
+
+impl<'a> Json<'a> {
+    fn walk(&mut self, v: &'a Value, via: String) -> Result<Option<Value>, String> {
+        let Value::Object(o) = v else {
+            return Ok(Some(v.clone()));
+        };
+        let field = |k: &str| o.get(k);
+        if let Some(v) = field("v") {
+            return Ok(match v.as_str() {
+                Some("null" | "NaN" | "Infinity" | "-Infinity") => Some(Value::Null),
+                Some("-0") => Some(json!(0)),
+                _ => None,
+            });
         }
-        return Ok(Some(Value::Array(out)));
-    }
-    if let Some(Value::Array(entries)) = field("o") {
-        let mut out = Map::new();
-        for entry in entries {
-            let key = entry["k"].as_str().unwrap_or_default();
-            if key == "__proto__" {
-                continue;
+        if let Some(id) = field("ref").and_then(Value::as_u64) {
+            if let Some(at) = self.path.iter().position(|(p, ..)| *p == id) {
+                return Err(self.circular(at, &via));
             }
-            if let Some(v) = to_json(&entry["v"])? {
-                out.insert(key.to_owned(), v);
+            let Some(target) = self.seen.get(&id).copied() else {
+                return Ok(None);
+            };
+            return self.walk(target, via);
+        }
+        if let Some(d) = field("d") {
+            // `new Date(null)` is the epoch.
+            return Ok(Some(
+                d.as_str()
+                    .map_or_else(|| json!("1970-01-01T00:00:00.000Z"), |d| json!(d)),
+            ));
+        }
+        if let Some(u) = field("u") {
+            return Ok(Some(u.clone()));
+        }
+        if field("bi").is_some() {
+            return Err("Do not know how to serialize a BigInt".to_owned());
+        }
+        if field("e").is_some() || field("r").is_some() || field("ab").is_some() {
+            return Ok(Some(json!({})));
+        }
+        if let Some(ta) = field("ta") {
+            return typed_array(ta).map(Some);
+        }
+        let id = field("id").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(Value::Array(items)) = field("a") {
+            self.seen.insert(id, v);
+            self.path.push((id, "Array", via));
+            let mut out = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                out.push(
+                    self.walk(item, format!("index {i}"))?
+                        .unwrap_or(Value::Null),
+                );
+            }
+            self.path.pop();
+            return Ok(Some(Value::Array(out)));
+        }
+        if let Some(Value::Array(entries)) = field("o") {
+            self.seen.insert(id, v);
+            self.path.push((id, "Object", via));
+            let mut entries: Vec<&Value> = entries
+                .iter()
+                .filter(|e| e["k"].as_str() != Some("__proto__"))
+                .collect();
+            // Later duplicates of a key overwrite it in place, as assignment does.
+            let mut order: Vec<&Value> = Vec::new();
+            for e in entries.drain(..) {
+                match order.iter().position(|o| o["k"] == e["k"]) {
+                    Some(i) => order[i] = e,
+                    None => order.push(e),
+                }
+            }
+            order.sort_by_key(|e| {
+                index_key(e["k"].as_str().unwrap_or_default()).map_or(u64::MAX, u64::from)
+            });
+            let mut out = Map::new();
+            for entry in order {
+                let key = entry["k"].as_str().unwrap_or_default();
+                // V8 names element keys by index.
+                let via = index_key(key)
+                    .map_or_else(|| format!("property '{key}'"), |i| format!("index {i}"));
+                if let Some(v) = self.walk(&entry["v"], via)? {
+                    out.insert(key.to_owned(), v);
+                }
+            }
+            self.path.pop();
+            return Ok(Some(Value::Object(out)));
+        }
+        Ok(Some(v.clone()))
+    }
+
+    /// V8's `CircularStructureMessageBuilder` text, for the cycle from `path[at]` back to it.
+    fn circular(&self, at: usize, closing: &str) -> String {
+        let mut m = format!(
+            "Converting circular structure to JSON\n    --> starting at object with constructor '{}'",
+            self.path[at].1
+        );
+        let line = |(_, ctor, via): &(u64, &str, String)| {
+            format!("\n    |     {via} -> object with constructor '{ctor}'")
+        };
+        let middle = &self.path[at + 1..];
+        if middle.len() > 3 {
+            for step in &middle[..2] {
+                m += &line(step);
+            }
+            m += "\n    |     ...";
+            m += &line(&middle[middle.len() - 1]);
+        } else {
+            for step in middle {
+                m += &line(step);
             }
         }
-        return Ok(Some(Value::Object(out)));
+        m + &format!("\n    --- {closing} closes the circle")
     }
-    Ok(Some(v.clone()))
 }
 
 fn typed_array(ta: &Value) -> Result<Value, String> {
@@ -432,6 +509,24 @@ mod tests {
         assert_eq!(
             t(json!({"ta": {"b": "AQI=", "k": "ui8"}})),
             "{\n  \"0\": 1,\n  \"1\": 2\n}"
+        );
+        // `const x = {a: 1}; [x, x]`: shared, not circular.
+        let shared = json!({"a": [{"o": [{"k": "a", "v": 1}], "id": 2}, {"ref": 2}], "id": 1});
+        assert_eq!(
+            js::stringify(&to_json(&shared).unwrap().unwrap(), false),
+            r#"[{"a":1},{"a":1}]"#
+        );
+        // `const o = {a: {}}; o.a.b = o`.
+        let cycle =
+            json!({"o": [{"k": "a", "v": {"o": [{"k": "b", "v": {"ref": 1}}], "id": 2}}], "id": 1});
+        assert_eq!(
+            text_of(Some(&cycle)).unwrap_err(),
+            "Converting circular structure to JSON\n    --> starting at object with constructor 'Object'\n    |     property 'a' -> object with constructor 'Object'\n    --- property 'b' closes the circle"
+        );
+        let selfref = json!({"a": [{"ref": 1}], "id": 1});
+        assert_eq!(
+            text_of(Some(&selfref)).unwrap_err(),
+            "Converting circular structure to JSON\n    --> starting at object with constructor 'Array'\n    --- index 0 closes the circle"
         );
     }
 
