@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"profile nocdp-conflict did not start with CDP; startup cleanup failed: POST /profiles/nocdp-conflict/stop-if-launch-instance → launch instance changed"}],"isError":true},"jsonrpc":"2.0","id":1}

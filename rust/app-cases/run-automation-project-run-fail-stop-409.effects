@@ -1,0 +1,14 @@
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/conflict/start
+content-type: application/json
+
+{"headless":false}
+http POST http://sink/automation/projects/fail/run
+content-type: application/json
+
+{"profile_id":"conflict","variables":{}}
+http POST http://sink/profiles/conflict/stop-if-launch-instance
+content-type: application/json
+
+{"expected_pid":333,"launch_instance_token":"fake-launch-instance-token"}

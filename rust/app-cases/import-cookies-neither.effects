@@ -1,0 +1,4 @@
+http POST http://sink/profiles/p-1/cookies
+content-type: application/json
+
+{}

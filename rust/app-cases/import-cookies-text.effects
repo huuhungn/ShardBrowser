@@ -1,0 +1,4 @@
+http POST http://sink/profiles/p-1/cookies
+content-type: application/json
+
+{"text":"# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tFALSE\t0\tsid\tv\n"}

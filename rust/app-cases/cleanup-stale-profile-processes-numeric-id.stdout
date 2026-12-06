@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"The \"path\" argument must be of type string. Received type number (42)"}],"isError":true},"jsonrpc":"2.0","id":1}

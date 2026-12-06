@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"POST /automation/projects/fail/run → block b1 failed; restoration failed: POST /profiles/conflict/stop-if-launch-instance → launch instance changed"}],"isError":true},"jsonrpc":"2.0","id":1}

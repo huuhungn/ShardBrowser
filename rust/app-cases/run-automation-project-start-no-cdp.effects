@@ -1,0 +1,11 @@
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/nocdp/start
+content-type: application/json
+
+{"headless":false}
+http POST http://sink/profiles/nocdp/stop-if-launch-instance
+content-type: application/json
+
+{"expected_pid":444,"launch_instance_token":"fake-token-2"}
+http GET http://sink/running

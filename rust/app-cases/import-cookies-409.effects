@@ -1,0 +1,4 @@
+http POST http://sink/profiles/locked/cookies
+content-type: application/json
+
+{"text":"x"}

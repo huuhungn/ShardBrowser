@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool verification_checkpoint: Invalid input: expected string, received number at profile_id\nInvalid input: expected boolean, received string at exact"}],"isError":true},"jsonrpc":"2.0","id":1}

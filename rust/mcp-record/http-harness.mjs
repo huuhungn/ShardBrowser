@@ -100,8 +100,9 @@ const INIT = stdioInputs[0].stdin.split("\n")[0];
 const INITIALIZED = '{"jsonrpc":"2.0","method":"notifications/initialized"}';
 const ping = (id) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"method":"ping"}`;
 const RUST_TOOL = (id) => `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"list_folders","arguments":{}}}`;
-// HTTP mode needs a token, so the stdio cases without one have no HTTP counterpart.
-const toolCases = stdioInputs.filter((c) => c.env.SHARDX_TOKEN === TOKEN);
+// HTTP mode needs a token, so the stdio cases without one have no HTTP counterpart; nor do the
+// cases with their own files, which exist only in that case's stdio run.
+const toolCases = stdioInputs.filter((c) => c.env.SHARDX_TOKEN === TOKEN && !c.files);
 
 const SESSIONLESS = { "mcp-session-id": null, "mcp-protocol-version": null };
 
@@ -359,11 +360,12 @@ function checkAgainstStdio(result) {
     const c = stdioInputs.find((i) => `stdio:${i.name}` === step.name);
     if (!c) continue;
     const stdout = fs.readFileSync(path.join(repo, "rust", "app-cases", `${c.name.replaceAll("_", "-")}.stdout`), "utf8");
-    // record.sh's --normalize also hid the fixtures' CDP URLs; the initialize reply is no step.
+    // record.sh's --normalize also hid the fixtures' CDP URLs and the server version; the
+    // initialize reply is no step.
     const want = stdout
       .trim()
       .split("\n")
-      .filter((l) => !(l.includes('"serverInfo"') && l.endsWith('"id":0}')))
+      .filter((l) => !(l.includes('"protocolVersion"') && l.endsWith('"id":0}')))
       .join("\n");
     const got = step.response.body
       .split("\n")

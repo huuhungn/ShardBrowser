@@ -1,0 +1,1 @@
+{"ok":true,"steps":[{"id":"rec","ok":true},{"id":"nav","ok":true}],"requests":[{"method":"GET","url":"https://example.test/api","status":200},{"method":"GET","url":"https://example.test/missing","status":404,"failed":false}],"variables":{"requests":"2","matched":"https://example.test/api"}}

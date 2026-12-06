@@ -1,0 +1,5 @@
+bin.name = "index"
+args = []
+env.add.SHARDX_TOKEN = "fake-token-for-recording"
+status.code = 0
+fs.sandbox = true

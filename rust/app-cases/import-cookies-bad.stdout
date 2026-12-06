@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool import_cookies: Invalid input: expected string, received undefined at id\nInvalid input: expected array, received string at cookies\nInvalid input: expected string, received number at text"}],"isError":true},"jsonrpc":"2.0","id":1}

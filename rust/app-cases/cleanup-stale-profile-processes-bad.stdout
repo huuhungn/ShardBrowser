@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool cleanup_stale_profile_processes: Invalid input: expected boolean, received string at dry_run"}],"isError":true},"jsonrpc":"2.0","id":1}
