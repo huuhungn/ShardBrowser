@@ -1,0 +1,6 @@
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/notoken/start
+content-type: application/json
+
+{"headless":false}

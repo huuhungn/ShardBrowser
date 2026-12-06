@@ -1,0 +1,5 @@
+http GET http://sink/running
+http POST http://sink/automation/projects/fail/run
+content-type: application/json
+
+{"profile_id":"p-2","variables":{}}

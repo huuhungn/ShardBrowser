@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"profile\": {\n    \"id\": \"p-5\",\n    \"name\": \"Kelvin Lab\",\n    \"running\": false\n  },\n  \"pending\": false,\n  \"checkpoint\": null\n}"}]},"jsonrpc":"2.0","id":1}

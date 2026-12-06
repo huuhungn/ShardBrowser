@@ -1,0 +1,11 @@
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/p-1/start
+content-type: application/json
+
+{"headless":true}
+http POST http://sink/automation/projects/demo/run
+content-type: application/json
+
+{"profile_id":"p-1","variables":{}}
+http GET http://sink/running

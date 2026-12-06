@@ -1,12 +1,15 @@
 //! `shardx-mcp`: the MCP server for the ShardX Launcher, on stdio or, with `MCP_HTTP_PORT`,
 //! Streamable HTTP.
 //!
-//! The tools that only call the launcher API (`tools::RUST_TOOLS`) run here; every other
+//! The tools that need no browser connection (`tools::RUST_TOOLS`) run here; every other
 //! message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
 //! through unchanged. Without Node the Rust tools still work.
 
+mod checkpoint;
 mod http;
 mod js;
+mod lifecycle;
+mod procs;
 mod tools;
 
 use serde_json::{Map, Value, json};
@@ -355,6 +358,7 @@ impl Router {
         self.node.lock().unwrap().closing = true;
         drop(self.child_stdin.take());
         while self.tasks.join_next().await.is_some() {}
+        self.api.lifecycles_done().await;
         if let Some(reader) = self.child_reader.take() {
             let _ = reader.await;
         }

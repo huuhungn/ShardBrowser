@@ -1,0 +1,8 @@
+bin.name = "index"
+args = []
+env.add.SHARDX_TOKEN = "fake-token-for-recording"
+env.add.TEMP = "tmp"
+env.add.TMP = "tmp"
+status.code = 0
+fs.sandbox = true
+fs.base = "verification-checkpoint-expired.in"

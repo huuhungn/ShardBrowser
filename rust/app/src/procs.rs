@@ -1,0 +1,359 @@
+//! `staleProfileProcesses` from mcp/index.js: browser processes still using a profile's
+//! user-data folder that the launcher no longer tracks. Inventory only; nothing is killed.
+
+use crate::checkpoint::received;
+use crate::js::{self, prop, strict_eq};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+pub struct Proc {
+    pid: f64,
+    parent_pid: f64,
+    command: String,
+}
+
+/// `Number(v)`; `None` is `undefined`.
+fn number(v: Option<&Value>) -> f64 {
+    match v {
+        None | Some(Value::Object(_)) => f64::NAN,
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(v) => {
+            let text = js::string(Some(v));
+            if js::trim(&text).is_empty() {
+                0.0
+            } else {
+                crate::js_number(&text).unwrap_or(f64::NAN)
+            }
+        }
+    }
+}
+
+/// The PowerShell `Get-CimInstance ... | ConvertTo-Json` output: one object or an array.
+fn parse_windows(out: &str) -> Result<Vec<Proc>, String> {
+    let trimmed = js::trim(out);
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = js::parse(trimmed).ok_or_else(|| format!("{trimmed:?} is not valid JSON"))?;
+    let items = match parsed {
+        Value::Array(items) => items,
+        v => vec![v],
+    };
+    items
+        .iter()
+        .map(|p| {
+            Ok(Proc {
+                pid: number(prop(p, "ProcessId")?),
+                parent_pid: number(prop(p, "ParentProcessId")?),
+                command: prop(p, "CommandLine")?
+                    .filter(|v| js::truthy(Some(v)))
+                    .map(|v| js::string(Some(v)))
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// `ps -axo pid=,ppid=,command=` lines.
+fn parse_ps(out: &str) -> Vec<Proc> {
+    out.lines()
+        .filter_map(|line| {
+            let line = js::trim(line);
+            let (pid, rest) = line.split_once(char::is_whitespace)?;
+            let (ppid, command) = js::trim(rest).split_once(char::is_whitespace)?;
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(pid) && digits(ppid)).then(|| Proc {
+                pid: pid.parse().unwrap_or(f64::NAN),
+                parent_pid: ppid.parse().unwrap_or(f64::NAN),
+                command: js::trim(command).to_owned(),
+            })
+        })
+        .filter(|p| !p.command.is_empty())
+        .collect()
+}
+
+async fn list() -> Result<Vec<Proc>, String> {
+    const SCRIPT: &str = "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
+    let (file, args): (&str, &[&str]) = if cfg!(windows) {
+        ("powershell.exe", &["-NoProfile", "-Command", SCRIPT])
+    } else {
+        ("ps", &["-axo", "pid=,ppid=,command="])
+    };
+    let mut cmd = tokio::process::Command::new(file);
+    cmd.args(args).stdin(std::process::Stdio::null());
+    if cfg!(windows) {
+        cmd.stderr(std::process::Stdio::null());
+    }
+    #[cfg(windows)]
+    cmd.creation_flags(crate::CREATE_NO_WINDOW);
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("spawnSync {file} {}", spawn_code(&e)))?;
+    if !out.status.success() {
+        return Err(format!("Command failed: {file} {}", args.join(" ")));
+    }
+    let out = String::from_utf8_lossy(&out.stdout);
+    if cfg!(windows) {
+        parse_windows(&out)
+    } else {
+        Ok(parse_ps(&out))
+    }
+}
+
+fn spawn_code(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT",
+        std::io::ErrorKind::PermissionDenied => "EACCES",
+        _ => "EIO",
+    }
+}
+
+fn launcher_data_dir() -> String {
+    let var = |k| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let home = || var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    if cfg!(windows) {
+        var("APPDATA").unwrap_or_else(|| format!("{}\\AppData\\Roaming", home()))
+    } else if cfg!(target_os = "macos") {
+        format!("{}/Library/Application Support", home())
+    } else {
+        var("XDG_DATA_HOME").unwrap_or_else(|| format!("{}/.local/share", home()))
+    }
+}
+
+/// `normalizeProcessText(path.join(dir, "shardx-launcher", "user-data", id))`: lower case, `/`
+/// separators, with `path.join`'s `.`/`..` resolution.
+fn user_data_dir(data_dir: &str, id: &str, windows: bool) -> String {
+    let joined = format!("{data_dir}/shardx-launcher/user-data/{id}");
+    let is_sep = |c: char| c == '/' || (windows && c == '\\');
+    let absolute = joined.starts_with(is_sep);
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split(is_sep) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            ".." if absolute => {}
+            part => parts.push(part),
+        }
+    }
+    let mut out = format!("{}{}", if absolute { "/" } else { "" }, parts.join("/"));
+    if joined.ends_with(is_sep) {
+        out.push('/');
+    }
+    out.to_lowercase().replace('\\', "/")
+}
+
+fn descendant_pids(procs: &[Proc], roots: &[f64]) -> HashSet<u64> {
+    let mut by_parent: HashMap<u64, Vec<f64>> = HashMap::new();
+    for p in procs
+        .iter()
+        .filter(|p| p.pid.is_finite() && p.parent_pid.is_finite())
+    {
+        by_parent
+            .entry(p.parent_pid.to_bits())
+            .or_default()
+            .push(p.pid);
+    }
+    let mut seen = HashSet::new();
+    let mut stack = roots.to_vec();
+    while let Some(parent) = stack.pop() {
+        for &child in by_parent.get(&parent.to_bits()).into_iter().flatten() {
+            if seen.insert(child.to_bits()) {
+                stack.push(child);
+            }
+        }
+    }
+    seen
+}
+
+fn stale(procs: &[Proc], tracked: &[f64], user_data_dir: &str) -> Vec<f64> {
+    let descendants = descendant_pids(procs, tracked);
+    procs
+        .iter()
+        .filter(|p| p.pid.is_finite())
+        .filter(|p| !tracked.contains(&p.pid) && !descendants.contains(&p.pid.to_bits()))
+        .filter(|p| {
+            let cmd = p.command.to_lowercase().replace('\\', "/");
+            cmd.contains("--user-data-dir") && cmd.contains(user_data_dir)
+        })
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// `running.filter(...)` as JS words its TypeErrors.
+fn entries<'a>(running: &'a Value, id: Option<&Value>) -> Result<Vec<&'a Value>, String> {
+    let items = match running {
+        Value::Array(items) => items,
+        Value::Null => return Err("Cannot read properties of null (reading 'filter')".to_owned()),
+        _ => return Err("running.filter is not a function".to_owned()),
+    };
+    let mut out = Vec::new();
+    for r in items {
+        if strict_eq(prop(r, "profile_id")?, id) {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// `(running_tracked, tracked_pids, stale_pids)` for the tool's report.
+pub async fn inspect(
+    running: &Value,
+    id: Option<&Value>,
+) -> Result<(bool, Vec<f64>, Vec<f64>), String> {
+    let entries = entries(running, id)?;
+    let mut tracked: Vec<f64> = Vec::new();
+    for pid in entries.iter().map(|r| number(r.get("pid"))) {
+        // A JS Set: -0 and 0 are one value.
+        let pid = pid + 0.0;
+        if pid.is_finite() && !tracked.contains(&pid) {
+            tracked.push(pid);
+        }
+    }
+    let Some(Value::String(id)) = id else {
+        return Err(format!(
+            "The \"path\" argument must be of type string. {}",
+            received(id)
+        ));
+    };
+    let dir = user_data_dir(&launcher_data_dir(), id, cfg!(windows));
+    let stale = stale(&list().await?, &tracked, &dir);
+    Ok((!entries.is_empty(), tracked, stale))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn p(pid: f64, parent_pid: f64, command: &str) -> Proc {
+        Proc {
+            pid,
+            parent_pid,
+            command: command.to_owned(),
+        }
+    }
+
+    #[test]
+    fn powershell_json_is_one_object_or_an_array() {
+        let one = parse_windows(
+            r#"{"ProcessId":10,"ParentProcessId":1,"ExecutablePath":null,"CommandLine":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (one[0].pid, one[0].parent_pid, one[0].command.as_str()),
+            (10.0, 1.0, "")
+        );
+        let many = parse_windows(
+            "\r\n[{\"ProcessId\":10,\"ParentProcessId\":1,\"CommandLine\":\"chrome.exe --type=gpu\"},{\"ProcessId\":\"11\",\"ParentProcessId\":10}]\r\n",
+        )
+        .unwrap();
+        assert_eq!(many.len(), 2);
+        assert_eq!(many[0].command, "chrome.exe --type=gpu");
+        assert_eq!(many[1].pid, 11.0);
+        assert!(parse_windows("  \r\n").unwrap().is_empty());
+        assert!(parse_windows("oops").is_err());
+    }
+
+    #[test]
+    fn ps_lines_need_pid_ppid_and_a_command() {
+        let procs = parse_ps(
+            "  10     1 /usr/bin/chrome --user-data-dir=/x\n 11 10  \nbad 1 x\n12 1 a  b \n",
+        );
+        let got: Vec<_> = procs
+            .iter()
+            .map(|p| (p.pid, p.parent_pid, p.command.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (10.0, 1.0, "/usr/bin/chrome --user-data-dir=/x"),
+                (12.0, 1.0, "a  b")
+            ]
+        );
+    }
+
+    #[test]
+    fn descendants_follow_every_generation_once() {
+        let procs =
+            [(2.0, 1.0), (3.0, 2.0), (4.0, 3.0), (5.0, 9.0), (3.0, 4.0)].map(|(a, b)| p(a, b, ""));
+        let d = descendant_pids(&procs, &[1.0]);
+        let mut got: Vec<_> = d.iter().map(|b| f64::from_bits(*b)).collect();
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, [2.0, 3.0, 4.0]);
+        assert!(descendant_pids(&procs, &[]).is_empty());
+    }
+
+    #[test]
+    fn stale_skips_tracked_trees_and_other_profiles() {
+        let dir = user_data_dir(r"C:\Users\A\AppData\Roaming", "p-1", true);
+        assert_eq!(
+            dir,
+            "c:/users/a/appdata/roaming/shardx-launcher/user-data/p-1"
+        );
+        let flag = r"--user-data-dir=C:\Users\A\AppData\Roaming\shardx-launcher\user-data\P-1";
+        let procs = [
+            p(100.0, 1.0, flag),
+            p(101.0, 100.0, &format!("{flag} --type=renderer")),
+            p(200.0, 1.0, flag),
+            p(201.0, 200.0, flag),
+            p(300.0, 1.0, r"--user-data-dir=C:\x\user-data\p-2"),
+            p(
+                400.0,
+                1.0,
+                r"C:\Users\A\AppData\Roaming\shardx-launcher\user-data\p-1",
+            ),
+            p(f64::NAN, 1.0, flag),
+        ];
+        assert_eq!(stale(&procs, &[100.0], &dir), [200.0, 201.0]);
+    }
+
+    #[test]
+    fn user_data_dir_resolves_like_path_join() {
+        assert_eq!(
+            user_data_dir("/home/u/.local/share", "a/../b", false),
+            "/home/u/.local/share/shardx-launcher/user-data/b"
+        );
+        assert_eq!(user_data_dir("/d", "../../..", false), "/");
+        assert_eq!(
+            user_data_dir("/d", "x/", false),
+            "/d/shardx-launcher/user-data/x/"
+        );
+        assert_eq!(
+            user_data_dir("/d", r"a\b", false),
+            "/d/shardx-launcher/user-data/a/b"
+        );
+        assert_eq!(
+            user_data_dir(r"C:\D", r"a\.\B", true),
+            "c:/d/shardx-launcher/user-data/a/b"
+        );
+    }
+
+    #[test]
+    fn numbers_and_running_entries_as_js_reads_them() {
+        assert_eq!(number(Some(&json!(" 12 "))), 12.0);
+        assert_eq!(number(Some(&json!(""))), 0.0);
+        assert_eq!(number(Some(&Value::Null)), 0.0);
+        assert!(number(None).is_nan());
+        assert!(number(Some(&json!("x1"))).is_nan());
+        assert_eq!(number(Some(&json!([5]))), 5.0);
+        assert_eq!(
+            entries(&json!(null), Some(&json!("a"))).unwrap_err(),
+            "Cannot read properties of null (reading 'filter')"
+        );
+        assert_eq!(
+            entries(&json!({}), Some(&json!("a"))).unwrap_err(),
+            "running.filter is not a function"
+        );
+        assert_eq!(
+            entries(&json!([1, {"profile_id": "a"}]), Some(&json!("a")))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}

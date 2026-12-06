@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Invalid input: expected int, received number at settle_ms"}],"isError":true},"jsonrpc":"2.0","id":1}

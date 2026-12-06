@@ -1,0 +1,6 @@
+http GET http://sink/running
+http POST http://sink/automation/run
+content-type: application/json
+
+{"profile_id":"p-2","project":{"id":"mcp-traffic","name":"Traffic recording","notes":"","blocks":[{"id":"rec","kind":"recordTraffic","params":{}},{"id":"nav","kind":"navigate","params":{"url":"https://example.test/"}},{"id":"settle","kind":"wait","params":{"ms":0}},{"id":"seen","kind":"assertRequest","params":{"urlContains":"/api","into":"matched"}},{"id":"stop","kind":"stopTraffic","params":{"into":"requests"}}],"run":{"loops":1,"hours":0,"start":""},"created_at":0,"updated_at":0},"variables":{}}
+http GET http://sink/running

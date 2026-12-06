@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"format\": \"netscape\",\n  \"imported\": 1,\n  \"skipped\": [\n    {\n      \"line\": 3,\n      \"reason\": \"not enough fields\"\n    }\n  ]\n}"}]},"jsonrpc":"2.0","id":1}

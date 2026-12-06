@@ -1,12 +1,14 @@
-//! The 37 tools that only call the launcher API, ported from mcp/index.js with the same
+//! The tools that need no browser connection, ported from mcp/index.js with the same
 //! argument validation (zod, as the MCP SDK words it), requests and output.
 
 use crate::js::{self, prop, truthy};
+use crate::lifecycle::{self, Launcher, opt};
+use crate::{checkpoint, procs};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-pub const RUST_TOOLS: [&str; 37] = [
+pub const RUST_TOOLS: [&str; 42] = [
     "health_check",
     "startup_status",
     "configure_startup",
@@ -44,6 +46,11 @@ pub const RUST_TOOLS: [&str; 37] = [
     "export_cookies",
     "list_automation_projects",
     "get_automation_project",
+    "verification_checkpoint",
+    "cleanup_stale_profile_processes",
+    "import_cookies",
+    "run_automation_project",
+    "record_profile_traffic",
 ];
 
 // ---------- argument validation ----------
@@ -55,11 +62,17 @@ enum Ty {
     Num,
     /// `z.number().int().positive().max(50)`
     Limit,
+    /// `z.number().int().min(0).max(60000)`
+    SettleMs,
     Platform,
     ProxyKind,
     Strings,
+    /// `z.array(z.any())`
+    Array,
     /// `z.record(z.string(), z.any())`
     Record,
+    /// `z.record(z.string(), z.string())`
+    StrRecord,
     Any,
     Noise,
 }
@@ -145,6 +158,41 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("folder", Str, OPT),
         ],
         "get_automation_project" => &[("project_id", Str, REQ)],
+        "verification_checkpoint" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+        ],
+        "cleanup_stale_profile_processes" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("dry_run", Bool, OPT),
+        ],
+        "import_cookies" => &[
+            ("id", Str, REQ),
+            ("cookies", Array, OPT),
+            ("text", Str, OPT),
+        ],
+        "run_automation_project" => &[
+            ("project_id", Str, REQ),
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("headless", Bool, OPT),
+            ("keep_running", Bool, OPT),
+            ("variables", StrRecord, OPT),
+        ],
+        "record_profile_traffic" => &[
+            ("url", Str, REQ),
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("headless", Bool, OPT),
+            ("keep_running", Bool, OPT),
+            ("settle_ms", SettleMs, OPT),
+            ("url_contains", Str, OPT),
+        ],
         _ => &[],
     }
 }
@@ -207,14 +255,16 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
         Str if !v.is_string() => Some(invalid_type("string", Some(v))),
         Bool if !v.is_boolean() => Some(invalid_type("boolean", Some(v))),
         Num if !v.is_number() => Some(invalid_type("number", Some(v))),
-        Limit => match v.as_f64() {
+        Limit | SettleMs => match v.as_f64() {
             None => Some(invalid_type("number", Some(v))),
             Some(n) if n.fract() != 0.0 => Some(invalid_type("int", Some(v))),
             Some(n) => {
                 // zod runs every check of `.int().positive().max(50)`: both may fail.
-                let bound = match n {
-                    n if n <= 0.0 => Some("Too small: expected number to be >0"),
-                    n if n > 50.0 => Some("Too big: expected number to be <=50"),
+                let bound = match (ty, n) {
+                    (Limit, n) if n <= 0.0 => Some("Too small: expected number to be >0"),
+                    (Limit, n) if n > 50.0 => Some("Too big: expected number to be <=50"),
+                    (SettleMs, n) if n < 0.0 => Some("Too small: expected number to be >=0"),
+                    (SettleMs, n) if n > 60000.0 => Some("Too big: expected number to be <=60000"),
                     _ => None,
                 };
                 for message in safe_int_range(n)
@@ -246,7 +296,20 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
                 None
             }
         },
+        Array if !v.is_array() => Some(invalid_type("array", Some(v))),
         Record if !v.is_object() => Some(invalid_type("record", Some(v))),
+        StrRecord => match v.as_object() {
+            None => Some(invalid_type("record", Some(v))),
+            Some(entries) => {
+                for (k, item) in entries.iter().filter(|(_, item)| !item.is_string()) {
+                    issues.push(format!(
+                        "{} at {path}.{k}",
+                        invalid_type("string", Some(item))
+                    ));
+                }
+                None
+            }
+        },
         Noise => return noise(v, path, issues),
         _ => None,
     };
@@ -346,10 +409,22 @@ fn encode(s: &str) -> String {
     utf8_percent_encode(s, URI_COMPONENT).to_string()
 }
 
+#[derive(Clone)]
 pub struct Api {
     pub base: String,
     pub token: String,
     pub http: reqwest::Client,
+    /// Lifecycle tasks still running, shared by every clone.
+    pub lifecycles: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+/// Counts one lifecycle task while it lives.
+struct Running(std::sync::Arc<tokio::sync::watch::Sender<usize>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 impl Api {
@@ -368,13 +443,30 @@ impl Api {
                 .no_proxy()
                 .build()
                 .expect("an HTTP client without TLS always builds"),
+            lifecycles: std::sync::Arc::default(),
         }
     }
 
+    /// Waits for the lifecycle tasks that outlived their requests: a closed client must not
+    /// skip stopping a profile, as Node finishes its handlers before it exits.
+    pub async fn lifecycles_done(&self) {
+        let _ = self.lifecycles.subscribe().wait_for(|n| *n == 0).await;
+    }
+
     async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+        self.request(method, path, body).await.map_err(|(_, e)| e)
+    }
+
+    /// `call` with the HTTP status of a failed response (0 when there was none).
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, (u16, String)> {
         let url = format!("{}{path}", self.base);
-        let parsed =
-            reqwest::Url::parse(&url).map_err(|_| format!("Failed to parse URL from {url}"))?;
+        let parsed = reqwest::Url::parse(&url)
+            .map_err(|_| (0, format!("Failed to parse URL from {url}")))?;
         let mut req = self.http.request(method.clone(), parsed);
         if !self.token.is_empty() {
             req = req.header("Authorization", format!("Bearer {}", self.token));
@@ -384,9 +476,15 @@ impl Api {
                 .header("Content-Type", "application/json")
                 .body(js::stringify(body, false));
         }
-        let res = req.send().await.map_err(|_| "fetch failed".to_owned())?;
+        let res = req
+            .send()
+            .await
+            .map_err(|_| (0, "fetch failed".to_owned()))?;
         let status = res.status().as_u16();
-        let bytes = res.bytes().await.map_err(|_| "terminated".to_owned())?;
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|_| (0, "terminated".to_owned()))?;
         let text = String::from_utf8_lossy(&bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let data = if text.is_empty() {
@@ -400,7 +498,7 @@ impl Api {
                 .and_then(|o| o.get("error"))
                 .filter(|e| truthy(Some(e)));
             let msg = error.map_or_else(|| format!("HTTP {status}"), |e| js::string(Some(e)));
-            return Err(format!("{method} {path} → {msg}"));
+            return Err((status, format!("{method} {path} → {msg}")));
         }
         Ok(data)
     }
@@ -532,6 +630,45 @@ impl Api {
                 ))
                 .await
             }
+            "verification_checkpoint" => {
+                let profile = self.resolve_profile(&a).await?;
+                let checkpoint = checkpoint::read(prop(&profile, "id")?)?;
+                let next = "Bring the visible verification tab to front and call wait_for_human_verification.";
+                Ok(js::object([
+                    ("profile", Some(profile_summary(&profile, None)?)),
+                    ("pending", Some(json!(checkpoint.is_some()))),
+                    (
+                        "checkpoint",
+                        Some(checkpoint.clone().unwrap_or(Value::Null)),
+                    ),
+                    ("next_step", checkpoint.is_some().then(|| json!(next))),
+                ]))
+            }
+            "cleanup_stale_profile_processes" => self.stale_processes(&a).await,
+            "import_cookies" => {
+                let path = format!("/profiles/{}/cookies", s("id"));
+                self.call(Method::POST, &path, Some(pick(&["cookies", "text"])))
+                    .await
+            }
+            "run_automation_project" => {
+                let profile = self.resolve_profile(&a).await?;
+                let id = prop(&profile, "id")?.cloned();
+                let path = format!("/automation/projects/{}/run", encode(&s("project_id")));
+                let body = js::object([
+                    ("profile_id", id.clone()),
+                    (
+                        "variables",
+                        Some(a.get("variables").cloned().unwrap_or(json!({}))),
+                    ),
+                ]);
+                let (result, lifecycle) = self.lifecycle(&a, id, path, body).await?;
+                Ok(js::object([
+                    ("profile", Some(profile_summary(&profile, None)?)),
+                    ("run", Some(result)),
+                    ("lifecycle", Some(lifecycle)),
+                ]))
+            }
+            "record_profile_traffic" => self.record_traffic(&a).await,
             _ => Err(format!("MCP error -32602: Tool {tool} not found")),
         }
     }
@@ -650,6 +787,124 @@ impl Api {
         ]))
     }
 
+    /// POSTs `body` to `path` inside the safe-open lifecycle for the resolved profile `id`.
+    ///
+    /// The lifecycle runs in its own task: a cancelled request drops only the wait for it, so
+    /// a profile this call started is still stopped, as Node's handler runs on after a cancel.
+    async fn lifecycle(
+        &self,
+        a: &Map<String, Value>,
+        id: Option<Value>,
+        path: String,
+        body: Value,
+    ) -> Result<(Value, Value), String> {
+        let profile = Owned {
+            api: self.clone(),
+            id,
+        };
+        let (headless, keep) = (truthy(a.get("headless")), truthy(a.get("keep_running")));
+        self.lifecycles.send_modify(|n| *n += 1);
+        let running = Running(self.lifecycles.clone());
+        tokio::spawn(async move {
+            let _running = running;
+            let open = profile.api.call(Method::POST, &path, Some(body));
+            lifecycle::run(&profile, profile.id.as_ref(), headless, keep, open).await
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    async fn stale_processes(&self, a: &Map<String, Value>) -> Result<Value, String> {
+        let profile = self.resolve_profile(a).await?;
+        let id = prop(&profile, "id")?;
+        let running = self.get("/running").await?;
+        let (tracked, tracked_pids, stale) = procs::inspect(&running, id).await?;
+        Ok(js::object([
+            (
+                "profile",
+                Some(js::object([
+                    ("id", id.cloned()),
+                    ("name", prop(&profile, "name")?.cloned()),
+                ])),
+            ),
+            ("running_tracked", Some(json!(tracked))),
+            ("tracked_pids", Some(json!(tracked_pids))),
+            ("dry_run", Some(json!(true))),
+            (
+                "requested_dry_run",
+                Some(a.get("dry_run").cloned().unwrap_or(json!(true))),
+            ),
+            ("termination_supported", Some(json!(false))),
+            ("stale_count", Some(json!(stale.len()))),
+            ("stale_pids", Some(json!(stale))),
+            ("killed_pids", Some(json!([]))),
+            ("errors", Some(json!([]))),
+            (
+                "note",
+                Some(json!(
+                    "PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs."
+                )),
+            ),
+        ]))
+    }
+
+    async fn record_traffic(&self, a: &Map<String, Value>) -> Result<Value, String> {
+        let url = js::string(a.get("url"));
+        let scheme = url.get(..8).unwrap_or(&url).to_ascii_lowercase();
+        if !(scheme.starts_with("http://") || scheme.starts_with("https://")) {
+            return Err("url must be an explicit http:// or https:// address".to_owned());
+        }
+        let profile = self.resolve_profile(a).await?;
+        let id = prop(&profile, "id")?.cloned();
+        let settle = a.get("settle_ms").cloned().unwrap_or(json!(2000));
+        let mut blocks = vec![
+            json!({ "id": "rec", "kind": "recordTraffic", "params": {} }),
+            json!({ "id": "nav", "kind": "navigate", "params": { "url": url.clone() } }),
+            json!({ "id": "settle", "kind": "wait", "params": { "ms": settle } }),
+        ];
+        if truthy(a.get("url_contains")) {
+            blocks.push(json!({
+                "id": "seen",
+                "kind": "assertRequest",
+                "params": { "urlContains": a.get("url_contains"), "into": "matched" },
+            }));
+        }
+        blocks
+            .push(json!({ "id": "stop", "kind": "stopTraffic", "params": { "into": "requests" } }));
+        let project = json!({
+            "id": "mcp-traffic",
+            "name": "Traffic recording",
+            "notes": "",
+            "blocks": blocks,
+            "run": { "loops": 1, "hours": 0, "start": "" },
+            "created_at": 0,
+            "updated_at": 0,
+        });
+        let body = js::object([
+            ("profile_id", id.clone()),
+            ("project", Some(project)),
+            ("variables", Some(json!({}))),
+        ]);
+        let path = "/automation/run".to_owned();
+        let (result, lifecycle) = self.lifecycle(a, id, path, body).await?;
+        let r = Some(&result);
+        let vars = opt(r, "variables");
+        let or = |v: Option<&Value>, default: Value| {
+            v.filter(|v| !v.is_null()).cloned().unwrap_or(default)
+        };
+        Ok(js::object([
+            ("profile", Some(profile_summary(&profile, None)?)),
+            ("url", Some(json!(url))),
+            ("requests", Some(or(opt(r, "requests"), json!([])))),
+            ("recorded", Some(or(opt(vars, "requests"), json!("0")))),
+            ("matched", opt(vars, "matched").cloned()),
+            ("dropped", opt(vars, "traffic_dropped").cloned()),
+            ("ok", opt(r, "ok").cloned()),
+            ("steps", opt(r, "steps").cloned()),
+            ("lifecycle", Some(lifecycle)),
+        ]))
+    }
+
     async fn create_profile(&self, a: &Map<String, Value>) -> Result<Value, String> {
         let mut fingerprint = a.get("fingerprint").cloned();
         if !truthy(fingerprint.as_ref()) {
@@ -670,6 +925,40 @@ impl Api {
             .collect();
         body.push(("fingerprint", fingerprint));
         self.call(Method::POST, &path, Some(js::object(body))).await
+    }
+}
+
+/// The launcher API for one profile, as the safe-open lifecycle calls it.
+struct Owned {
+    api: Api,
+    id: Option<Value>,
+}
+
+impl Launcher for Owned {
+    async fn running(&self) -> Result<Value, String> {
+        self.api.get("/running").await
+    }
+
+    async fn health(&self) -> Result<Value, String> {
+        self.api.get("/health").await
+    }
+
+    async fn start(&self, headless: bool) -> Result<Value, String> {
+        let path = format!("/profiles/{}/start", js::string(self.id.as_ref()));
+        let body = json!({ "headless": headless });
+        self.api.call(Method::POST, &path, Some(body)).await
+    }
+
+    async fn stop_if_launch_instance(&self, pid: f64, token: &str) -> Result<(), (u16, String)> {
+        let path = format!(
+            "/profiles/{}/stop-if-launch-instance",
+            js::string(self.id.as_ref())
+        );
+        let body = json!({ "expected_pid": pid, "launch_instance_token": token });
+        self.api
+            .request(Method::POST, &path, Some(body))
+            .await
+            .map(drop)
     }
 }
 
@@ -924,6 +1213,122 @@ mod tests {
             Err("Cannot set properties of undefined (setting 'launch')".into())
         );
         assert_eq!(set(Some(json!([1]))), Ok(()));
+    }
+
+    /// A launcher on loopback that logs each request and holds the project run until `release`.
+    async fn held_run_launcher(
+        release: std::sync::Arc<tokio::sync::Notify>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let (log, release) = (log.clone(), release.clone());
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    loop {
+                        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            let mut chunk = [0; 4096];
+                            match conn.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse().unwrap())
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < end + 4 + len {
+                            let mut chunk = [0; 4096];
+                            let n = conn.read(&mut chunk).await.unwrap();
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        buf.drain(..end + 4 + len);
+                        let line: Vec<_> =
+                            head.lines().next().unwrap().split(' ').take(2).collect();
+                        let call = line.join(" ");
+                        log.lock().unwrap().push(call.clone());
+                        let body = match call.as_str() {
+                            "GET /running" => "[]",
+                            "GET /health" => r#"{"capabilities":["launch-instance-ownership-v1"]}"#,
+                            "POST /profiles/p/start" => {
+                                r#"{"pid":5,"launch_instance_token":"t","cdp":{"http_url":"http://x"}}"#
+                            }
+                            "POST /automation/projects/demo/run" => {
+                                release.notified().await;
+                                r#"{"ok":true}"#
+                            }
+                            _ => "{}",
+                        };
+                        let reply = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        conn.write_all(reply.as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_still_stops_the_profile_it_started() {
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (base, seen) = held_run_launcher(release.clone()).await;
+        let api = Api {
+            base,
+            token: String::new(),
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            lifecycles: std::sync::Arc::default(),
+        };
+        let a = validate(
+            "run_automation_project",
+            &args(json!({"project_id": "demo", "profile_id": "p"})),
+        )
+        .unwrap();
+        let has = |call: &str| seen.lock().unwrap().iter().any(|c| c == call);
+        let wait_for = |call: &'static str| {
+            let has = &has;
+            async move {
+                for _ in 0..500 {
+                    if has(call) {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                false
+            }
+        };
+        let api_done = std::sync::Arc::new(api.clone());
+        let request = tokio::spawn(async move { api.run("run_automation_project", a).await });
+        assert!(wait_for("POST /automation/projects/demo/run").await);
+        // What main.rs does on notifications/cancelled.
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        // The client closes now: shutdown (Router::finish) waits for the stop, not just the reply.
+        let done = tokio::spawn({
+            let api = api_done.clone();
+            async move { api.lifecycles_done().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!done.is_finished());
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(has("POST /profiles/p/stop-if-launch-instance"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // Writes inputs.jsonl for `rust-anything app record`: one MCP stdio session per case
 // (initialize, notifications/initialized, then the requests below). All data is fake.
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 
 const TOKEN = { SHARDX_TOKEN: "fake-token-for-recording" };
@@ -156,6 +157,76 @@ tool("export_cookies", "ok", { id: "p-1" });
 tool("list_automation_projects", "ok", {});
 tool("get_automation_project", "ok", { project_id: "a/b" });
 tool("get_automation_project", "missing", {});
+
+// PR-A: the five tools that need no browser connection, on the safe-open lifecycle where they
+// start a profile. Profile ids such as "conflict" pick the error routes in record.sh.
+tool("import_cookies", "cookies", { cookies: [{ name: "sid", value: "v", domain: ".example.test" }], id: "p-1" });
+tool("import_cookies", "text", { text: "# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tFALSE\t0\tsid\tv\n", id: "p-1" });
+tool("import_cookies", "both", { id: "p 1/x", text: "", cookies: [] });
+tool("import_cookies", "neither", { id: "p-1", extra: 1 });
+tool("import_cookies", "404", { id: "missing", cookies: [] });
+tool("import_cookies", "409", { id: "locked", text: "x" });
+tool("import_cookies", "bad", { cookies: "x", text: 1 });
+tool("verification_checkpoint", "absent", { profile_id: "p-1" });
+tool("verification_checkpoint", "query", { profile_query: "kelvin" });
+tool("verification_checkpoint", "ambiguous", { profile_query: "alpha" });
+tool("verification_checkpoint", "numeric-id", { profile_query: "numeric" });
+tool("verification_checkpoint", "bad", { exact: "y", profile_id: 1 });
+// The checkpoint folder is os.tmpdir() (on Windows TEMP, then TMP), in Node and Rust alike:
+// both point at the case's own folder, so the cases never read the machine's.
+const checkpointFile = (id) =>
+  `tmp/shardx-mcp-verification-checkpoints/${createHash("sha256").update(id).digest("hex")}.json`;
+const checkpoint = (over = {}) =>
+  JSON.stringify({ version: 1, profile_id: "p-1", required: true, provider: "cloudflare", kind: "interstitial", confidence: "high", operation: "safe_open_url", detected_at: "2026-01-01T00:00:00.000Z", last_seen_at: "2099-01-01T00:00:00.000Z", ...over }, null, 2) + "\n";
+const withCheckpoint = (label, text) => {
+  add(`verification_checkpoint-${label}`, [call("verification_checkpoint", { profile_id: "p-1" })], { ...TOKEN, TEMP: "tmp", TMP: "tmp" });
+  cases.at(-1).files = { [checkpointFile("p-1")]: text };
+};
+withCheckpoint("present", checkpoint());
+withCheckpoint("present-minimal", checkpoint({ provider: undefined, kind: null, last_seen_at: "", detected_at: "2099-01-01" }));
+withCheckpoint("expired", checkpoint({ last_seen_at: "2000-01-01T00:00:00.000Z" }));
+withCheckpoint("corrupt", "{not json");
+withCheckpoint("other-profile", checkpoint({ profile_id: "p-2" }));
+withCheckpoint("wrong-version", checkpoint({ version: 2 }));
+withCheckpoint("not-required", checkpoint({ required: false }));
+tool("cleanup_stale_profile_processes", "tracked", { profile_id: "p-2" });
+tool("cleanup_stale_profile_processes", "untracked", { profile_id: "p-1", dry_run: false });
+tool("cleanup_stale_profile_processes", "query", { profile_query: "kelvin", exact: false });
+tool("cleanup_stale_profile_processes", "numeric-id", { profile_query: "numeric" });
+tool("cleanup_stale_profile_processes", "bad", { dry_run: "no" });
+tool("run_automation_project", "running", { variables: { x: "1", "2": "two" }, profile_id: "p-2", project_id: "a/b" });
+tool("run_automation_project", "self-started", { project_id: "demo", profile_id: "p-1" });
+tool("run_automation_project", "keep-running", { project_id: "demo", profile_id: "p-1", keep_running: true, headless: true });
+tool("run_automation_project", "query", { project_id: "demo", profile_query: "kelvin" });
+tool("run_automation_project", "query-ambiguous", { project_id: "demo", profile_query: "alpha" });
+tool("run_automation_project", "numeric-id", { project_id: "demo", profile_query: "numeric" });
+tool("run_automation_project", "empty-result", { project_id: "empty", profile_id: "p-2" });
+tool("run_automation_project", "running-no-cdp", { project_id: "demo", profile_id: "p-3" });
+tool("run_automation_project", "start-500", { project_id: "demo", profile_id: "badstart" });
+tool("run_automation_project", "start-no-pid", { project_id: "demo", profile_id: "nopid" });
+tool("run_automation_project", "start-no-token", { project_id: "demo", profile_id: "notoken" });
+tool("run_automation_project", "start-no-cdp", { project_id: "demo", profile_id: "nocdp" });
+tool("run_automation_project", "start-no-cdp-cleanup-409", { project_id: "demo", profile_id: "nocdp-conflict" });
+tool("run_automation_project", "stop-409", { project_id: "demo", profile_id: "conflict" });
+tool("run_automation_project", "run-fail-stop-409", { project_id: "fail", profile_id: "conflict" });
+tool("run_automation_project", "run-fail-self-started", { project_id: "fail", profile_id: "p-1", keep_running: true });
+tool("run_automation_project", "run-fail-running", { project_id: "fail", profile_id: "p-2" });
+tool("run_automation_project", "stop-500-then-gone", { project_id: "demo", profile_id: "stopfail" });
+tool("run_automation_project", "missing-project", { profile_id: "p-2" });
+tool("run_automation_project", "bad-variables", { project_id: "demo", variables: { a: 1, b: "ok", c: null } });
+tool("run_automation_project", "variables-array", { project_id: "demo", variables: ["x"], exact: "y" });
+tool("record_profile_traffic", "running", { url: "https://example.test/", profile_id: "p-2", url_contains: "/api", settle_ms: 0 });
+tool("record_profile_traffic", "self-started", { url: "HTTP://example.test", profile_id: "p-1" });
+tool("record_profile_traffic", "keep-running", { url: "https://example.test", profile_id: "p-1", keep_running: true, url_contains: "" });
+tool("record_profile_traffic", "stop-409", { url: "https://example.test", profile_id: "conflict" });
+tool("record_profile_traffic", "bad-url", { url: "ftp://example.test", profile_id: "p-2" });
+tool("record_profile_traffic", "relative-url", { url: "example.test", profile_query: "nobody" });
+tool("record_profile_traffic", "missing-url", {});
+tool("record_profile_traffic", "settle-negative", { url: "https://x.test", settle_ms: -1 });
+tool("record_profile_traffic", "settle-fraction", { url: "https://x.test", settle_ms: 1.5 });
+tool("record_profile_traffic", "settle-too-big", { url: "https://x.test", settle_ms: 60001 });
+tool("record_profile_traffic", "settle-unsafe", { url: "https://x.test", settle_ms: 9007199254740992 });
+tool("record_profile_traffic", "settle-string", { url: "https://x.test", settle_ms: "5" });
 
 writeFileSync(new URL("./inputs.jsonl", import.meta.url), cases.map((c) => JSON.stringify(c)).join("\n") + "\n");
 console.log(`${cases.length} cases`);

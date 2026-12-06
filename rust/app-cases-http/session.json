@@ -4860,6 +4860,2189 @@
         "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool get_automation_project: Invalid input: expected string, received undefined at project_id\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
       },
       "api": []
+    },
+    {
+      "name": "stdio:import_cookies-cookies",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"cookies\":[{\"name\":\"sid\",\"value\":\"v\",\"domain\":\".example.test\"}],\"id\":\"p-1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"format\\\": \\\"netscape\\\",\\n  \\\"imported\\\": 1,\\n  \\\"skipped\\\": [\\n    {\\n      \\\"line\\\": 3,\\n      \\\"reason\\\": \\\"not enough fields\\\"\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"cookies\":[{\"name\":\"sid\",\"value\":\"v\",\"domain\":\".example.test\"}]}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-text",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"text\":\"# Netscape HTTP Cookie File\\n.example.test\\tTRUE\\t/\\tFALSE\\t0\\tsid\\tv\\n\",\"id\":\"p-1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"format\\\": \\\"netscape\\\",\\n  \\\"imported\\\": 1,\\n  \\\"skipped\\\": [\\n    {\\n      \\\"line\\\": 3,\\n      \\\"reason\\\": \\\"not enough fields\\\"\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"text\":\"# Netscape HTTP Cookie File\\n.example.test\\tTRUE\\t/\\tFALSE\\t0\\tsid\\tv\\n\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-both",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"id\":\"p 1/x\",\"text\":\"\",\"cookies\":[]}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"format\\\": \\\"netscape\\\",\\n  \\\"imported\\\": 1,\\n  \\\"skipped\\\": [\\n    {\\n      \\\"line\\\": 3,\\n      \\\"reason\\\": \\\"not enough fields\\\"\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/p%201/x/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"cookies\":[],\"text\":\"\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-neither",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"id\":\"p-1\",\"extra\":1}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"format\\\": \\\"netscape\\\",\\n  \\\"imported\\\": 1,\\n  \\\"skipped\\\": [\\n    {\\n      \\\"line\\\": 3,\\n      \\\"reason\\\": \\\"not enough fields\\\"\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-404",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"id\":\"missing\",\"cookies\":[]}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /profiles/missing/cookies → profile not found\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/missing/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"cookies\":[]}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-409",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"id\":\"locked\",\"text\":\"x\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /profiles/locked/cookies → profile is running\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "POST",
+          "path": "/profiles/locked/cookies",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"text\":\"x\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:import_cookies-bad",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"import_cookies\",\"arguments\":{\"cookies\":\"x\",\"text\":1}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool import_cookies: Invalid input: expected string, received undefined at id\\nInvalid input: expected array, received string at cookies\\nInvalid input: expected string, received number at text\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:verification_checkpoint-absent",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"verification_checkpoint\",\"arguments\":{\"profile_id\":\"p-1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"pending\\\": false,\\n  \\\"checkpoint\\\": null\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:verification_checkpoint-query",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"verification_checkpoint\",\"arguments\":{\"profile_query\":\"kelvin\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-5\\\",\\n    \\\"name\\\": \\\"Kelvin Lab\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"pending\\\": false,\\n  \\\"checkpoint\\\": null\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:verification_checkpoint-ambiguous",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"verification_checkpoint\",\"arguments\":{\"profile_query\":\"alpha\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"expected exactly 1 profile match, got 2\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:verification_checkpoint-numeric-id",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"verification_checkpoint\",\"arguments\":{\"profile_query\":\"numeric\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"The \\\"data\\\" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (42)\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:verification_checkpoint-bad",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"verification_checkpoint\",\"arguments\":{\"exact\":\"y\",\"profile_id\":1}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool verification_checkpoint: Invalid input: expected string, received number at profile_id\\nInvalid input: expected boolean, received string at exact\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:cleanup_stale_profile_processes-tracked",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_stale_profile_processes\",\"arguments\":{\"profile_id\":\"p-2\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-2\\\"\\n  },\\n  \\\"running_tracked\\\": true,\\n  \\\"tracked_pids\\\": [\\n    111\\n  ],\\n  \\\"dry_run\\\": true,\\n  \\\"requested_dry_run\\\": true,\\n  \\\"termination_supported\\\": false,\\n  \\\"stale_count\\\": 0,\\n  \\\"stale_pids\\\": [],\\n  \\\"killed_pids\\\": [],\\n  \\\"errors\\\": [],\\n  \\\"note\\\": \\\"PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs.\\\"\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:cleanup_stale_profile_processes-untracked",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_stale_profile_processes\",\"arguments\":{\"profile_id\":\"p-1\",\"dry_run\":false}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\"\\n  },\\n  \\\"running_tracked\\\": false,\\n  \\\"tracked_pids\\\": [],\\n  \\\"dry_run\\\": true,\\n  \\\"requested_dry_run\\\": false,\\n  \\\"termination_supported\\\": false,\\n  \\\"stale_count\\\": 0,\\n  \\\"stale_pids\\\": [],\\n  \\\"killed_pids\\\": [],\\n  \\\"errors\\\": [],\\n  \\\"note\\\": \\\"PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs.\\\"\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:cleanup_stale_profile_processes-query",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_stale_profile_processes\",\"arguments\":{\"profile_query\":\"kelvin\",\"exact\":false}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-5\\\",\\n    \\\"name\\\": \\\"Kelvin Lab\\\"\\n  },\\n  \\\"running_tracked\\\": false,\\n  \\\"tracked_pids\\\": [],\\n  \\\"dry_run\\\": true,\\n  \\\"requested_dry_run\\\": true,\\n  \\\"termination_supported\\\": false,\\n  \\\"stale_count\\\": 0,\\n  \\\"stale_pids\\\": [],\\n  \\\"killed_pids\\\": [],\\n  \\\"errors\\\": [],\\n  \\\"note\\\": \\\"PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs.\\\"\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:cleanup_stale_profile_processes-numeric-id",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_stale_profile_processes\",\"arguments\":{\"profile_query\":\"numeric\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"The \\\"path\\\" argument must be of type string. Received type number (42)\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:cleanup_stale_profile_processes-bad",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"cleanup_stale_profile_processes\",\"arguments\":{\"dry_run\":\"no\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool cleanup_stale_profile_processes: Invalid input: expected boolean, received string at dry_run\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:run_automation_project-running",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"variables\":{\"2\":\"two\",\"x\":\"1\"},\"profile_id\":\"p-2\",\"project_id\":\"a/b\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-2\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": true,\\n    \\\"started_by_helper\\\": false,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": true,\\n    \\\"stopped_by_helper\\\": false,\\n    \\\"restoration_confirmed\\\": null\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/a%2Fb/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-2\",\"variables\":{\"2\":\"two\",\"x\":\"1\"}}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-self-started",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"p-1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": true,\\n    \\\"restoration_confirmed\\\": true\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-1\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-keep-running",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"p-1\",\"keep_running\":true,\"headless\":true}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": true,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": false,\\n    \\\"restoration_confirmed\\\": null\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-1\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":true}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-query",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_query\":\"kelvin\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-5\\\",\\n    \\\"name\\\": \\\"Kelvin Lab\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": true,\\n    \\\"restoration_confirmed\\\": true\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-5\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-5/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-5/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-query-ambiguous",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_query\":\"alpha\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"expected exactly 1 profile match, got 2\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-numeric-id",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_query\":\"numeric\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": 42,\\n    \\\"name\\\": \\\"Numeric Id\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": true,\\n    \\\"restoration_confirmed\\\": true\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/profiles",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":42,\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/42/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/42/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-empty-result",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"empty\",\"profile_id\":\"p-2\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-2\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": null,\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": true,\\n    \\\"started_by_helper\\\": false,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": true,\\n    \\\"stopped_by_helper\\\": false,\\n    \\\"restoration_confirmed\\\": null\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/empty/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-2\",\"variables\":{}}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-running-no-cdp",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"p-3\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"profile p-3 is running without CDP\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-start-500",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"badstart\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /profiles/badstart/start → engine missing\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/badstart/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-start-no-pid",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"nopid\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"profile nopid did not start with a valid PID\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/nopid/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-start-no-token",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"notoken\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"profile notoken did not start with a launch-instance token\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/notoken/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-start-no-cdp",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"nocdp\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"profile nocdp did not start with CDP\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/nocdp/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/nocdp/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":444,\"launch_instance_token\":\"fake-token-2\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-start-no-cdp-cleanup-409",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"nocdp-conflict\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"profile nocdp-conflict did not start with CDP; startup cleanup failed: POST /profiles/nocdp-conflict/stop-if-launch-instance → launch instance changed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/nocdp-conflict/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/nocdp-conflict/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":444,\"launch_instance_token\":\"fake-token-2\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-stop-409",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"conflict\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /profiles/conflict/stop-if-launch-instance → launch instance changed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"conflict\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-run-fail-stop-409",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"fail\",\"profile_id\":\"conflict\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /automation/projects/fail/run → block b1 failed; restoration failed: POST /profiles/conflict/stop-if-launch-instance → launch instance changed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/fail/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"conflict\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-run-fail-self-started",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"fail\",\"profile_id\":\"p-1\",\"keep_running\":true}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /automation/projects/fail/run → block b1 failed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/fail/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-1\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-run-fail-running",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"fail\",\"profile_id\":\"p-2\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /automation/projects/fail/run → block b1 failed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/fail/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-2\",\"variables\":{}}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-stop-500-then-gone",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"profile_id\":\"stopfail\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"stopfail\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"run\\\": {\\n    \\\"ok\\\": true,\\n    \\\"steps\\\": [\\n      {\\n        \\\"id\\\": \\\"b1\\\",\\n        \\\"kind\\\": \\\"navigate\\\",\\n        \\\"ok\\\": true,\\n        \\\"ms\\\": 12.5\\n      }\\n    ],\\n    \\\"variables\\\": {\\n      \\\"x\\\": \\\"1\\\"\\n    }\\n  },\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": true,\\n    \\\"restoration_confirmed\\\": true\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/projects/demo/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"stopfail\",\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/stopfail/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/stopfail/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:run_automation_project-missing-project",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"profile_id\":\"p-2\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool run_automation_project: Invalid input: expected string, received undefined at project_id\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:run_automation_project-bad-variables",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"variables\":{\"a\":1,\"b\":\"ok\",\"c\":null}}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool run_automation_project: Invalid input: expected string, received number at variables.a\\nInvalid input: expected string, received null at variables.c\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:run_automation_project-variables-array",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_automation_project\",\"arguments\":{\"project_id\":\"demo\",\"variables\":[\"x\"],\"exact\":\"y\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool run_automation_project: Invalid input: expected boolean, received string at exact\\nInvalid input: expected record, received array at variables\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-running",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://example.test/\",\"profile_id\":\"p-2\",\"url_contains\":\"/api\",\"settle_ms\":0}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-2\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"url\\\": \\\"https://example.test/\\\",\\n  \\\"requests\\\": [\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/api\\\",\\n      \\\"status\\\": 200\\n    },\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/missing\\\",\\n      \\\"status\\\": 404,\\n      \\\"failed\\\": false\\n    }\\n  ],\\n  \\\"recorded\\\": \\\"2\\\",\\n  \\\"matched\\\": \\\"https://example.test/api\\\",\\n  \\\"ok\\\": true,\\n  \\\"steps\\\": [\\n    {\\n      \\\"id\\\": \\\"rec\\\",\\n      \\\"ok\\\": true\\n    },\\n    {\\n      \\\"id\\\": \\\"nav\\\",\\n      \\\"ok\\\": true\\n    }\\n  ],\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": true,\\n    \\\"started_by_helper\\\": false,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": true,\\n    \\\"stopped_by_helper\\\": false,\\n    \\\"restoration_confirmed\\\": null\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-2\",\"project\":{\"id\":\"mcp-traffic\",\"name\":\"Traffic recording\",\"notes\":\"\",\"blocks\":[{\"id\":\"rec\",\"kind\":\"recordTraffic\",\"params\":{}},{\"id\":\"nav\",\"kind\":\"navigate\",\"params\":{\"url\":\"https://example.test/\"}},{\"id\":\"settle\",\"kind\":\"wait\",\"params\":{\"ms\":0}},{\"id\":\"seen\",\"kind\":\"assertRequest\",\"params\":{\"urlContains\":\"/api\",\"into\":\"matched\"}},{\"id\":\"stop\",\"kind\":\"stopTraffic\",\"params\":{\"into\":\"requests\"}}],\"run\":{\"loops\":1,\"hours\":0,\"start\":\"\"},\"created_at\":0,\"updated_at\":0},\"variables\":{}}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:record_profile_traffic-self-started",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"HTTP://example.test\",\"profile_id\":\"p-1\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"url\\\": \\\"HTTP://example.test\\\",\\n  \\\"requests\\\": [\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/api\\\",\\n      \\\"status\\\": 200\\n    },\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/missing\\\",\\n      \\\"status\\\": 404,\\n      \\\"failed\\\": false\\n    }\\n  ],\\n  \\\"recorded\\\": \\\"2\\\",\\n  \\\"matched\\\": \\\"https://example.test/api\\\",\\n  \\\"ok\\\": true,\\n  \\\"steps\\\": [\\n    {\\n      \\\"id\\\": \\\"rec\\\",\\n      \\\"ok\\\": true\\n    },\\n    {\\n      \\\"id\\\": \\\"nav\\\",\\n      \\\"ok\\\": true\\n    }\\n  ],\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": false,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": true,\\n    \\\"restoration_confirmed\\\": true\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-1\",\"project\":{\"id\":\"mcp-traffic\",\"name\":\"Traffic recording\",\"notes\":\"\",\"blocks\":[{\"id\":\"rec\",\"kind\":\"recordTraffic\",\"params\":{}},{\"id\":\"nav\",\"kind\":\"navigate\",\"params\":{\"url\":\"HTTP://example.test\"}},{\"id\":\"settle\",\"kind\":\"wait\",\"params\":{\"ms\":2000}},{\"id\":\"stop\",\"kind\":\"stopTraffic\",\"params\":{\"into\":\"requests\"}}],\"run\":{\"loops\":1,\"hours\":0,\"start\":\"\"},\"created_at\":0,\"updated_at\":0},\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:record_profile_traffic-keep-running",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://example.test\",\"profile_id\":\"p-1\",\"keep_running\":true,\"url_contains\":\"\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"profile\\\": {\\n    \\\"id\\\": \\\"p-1\\\",\\n    \\\"running\\\": false\\n  },\\n  \\\"url\\\": \\\"https://example.test\\\",\\n  \\\"requests\\\": [\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/api\\\",\\n      \\\"status\\\": 200\\n    },\\n    {\\n      \\\"method\\\": \\\"GET\\\",\\n      \\\"url\\\": \\\"https://example.test/missing\\\",\\n      \\\"status\\\": 404,\\n      \\\"failed\\\": false\\n    }\\n  ],\\n  \\\"recorded\\\": \\\"2\\\",\\n  \\\"matched\\\": \\\"https://example.test/api\\\",\\n  \\\"ok\\\": true,\\n  \\\"steps\\\": [\\n    {\\n      \\\"id\\\": \\\"rec\\\",\\n      \\\"ok\\\": true\\n    },\\n    {\\n      \\\"id\\\": \\\"nav\\\",\\n      \\\"ok\\\": true\\n    }\\n  ],\\n  \\\"lifecycle\\\": {\\n    \\\"was_running\\\": false,\\n    \\\"started_by_helper\\\": true,\\n    \\\"keep_running_requested\\\": true,\\n    \\\"running_after\\\": false,\\n    \\\"stopped_by_helper\\\": false,\\n    \\\"restoration_confirmed\\\": null\\n  }\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"p-1\",\"project\":{\"id\":\"mcp-traffic\",\"name\":\"Traffic recording\",\"notes\":\"\",\"blocks\":[{\"id\":\"rec\",\"kind\":\"recordTraffic\",\"params\":{}},{\"id\":\"nav\",\"kind\":\"navigate\",\"params\":{\"url\":\"https://example.test\"}},{\"id\":\"settle\",\"kind\":\"wait\",\"params\":{\"ms\":2000}},{\"id\":\"stop\",\"kind\":\"stopTraffic\",\"params\":{\"into\":\"requests\"}}],\"run\":{\"loops\":1,\"hours\":0,\"start\":\"\"},\"created_at\":0,\"updated_at\":0},\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p-1/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:record_profile_traffic-stop-409",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://example.test\",\"profile_id\":\"conflict\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"POST /profiles/conflict/stop-if-launch-instance → launch instance changed\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "GET",
+          "path": "/running",
+          "auth": "Bearer <token>",
+          "contentType": null,
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "path": "/automation/run",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"profile_id\":\"conflict\",\"project\":{\"id\":\"mcp-traffic\",\"name\":\"Traffic recording\",\"notes\":\"\",\"blocks\":[{\"id\":\"rec\",\"kind\":\"recordTraffic\",\"params\":{}},{\"id\":\"nav\",\"kind\":\"navigate\",\"params\":{\"url\":\"https://example.test\"}},{\"id\":\"settle\",\"kind\":\"wait\",\"params\":{\"ms\":2000}},{\"id\":\"stop\",\"kind\":\"stopTraffic\",\"params\":{\"into\":\"requests\"}}],\"run\":{\"loops\":1,\"hours\":0,\"start\":\"\"},\"created_at\":0,\"updated_at\":0},\"variables\":{}}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/start",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"headless\":false}"
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/conflict/stop-if-launch-instance",
+          "auth": "Bearer <token>",
+          "contentType": "application/json",
+          "body": "{\"expected_pid\":333,\"launch_instance_token\":\"fake-launch-instance-token\"}"
+        }
+      ]
+    },
+    {
+      "name": "stdio:record_profile_traffic-bad-url",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"ftp://example.test\",\"profile_id\":\"p-2\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"url must be an explicit http:// or https:// address\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-relative-url",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"example.test\",\"profile_query\":\"nobody\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"url must be an explicit http:// or https:// address\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-missing-url",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Invalid input: expected string, received undefined at url\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-settle-negative",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://x.test\",\"settle_ms\":-1}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Too small: expected number to be >=0 at settle_ms\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-settle-fraction",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://x.test\",\"settle_ms\":1.5}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Invalid input: expected int, received number at settle_ms\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-settle-too-big",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://x.test\",\"settle_ms\":60001}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Too big: expected number to be <=60000 at settle_ms\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-settle-unsafe",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://x.test\",\"settle_ms\":9007199254740992}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Too big: expected int to be <=9007199254740991 at settle_ms\\nToo big: expected number to be <=60000 at settle_ms\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
+    },
+    {
+      "name": "stdio:record_profile_traffic-settle-string",
+      "request": {
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "host": "127.0.0.1:<port>",
+          "authorization": "Bearer <token>",
+          "accept": "application/json, text/event-stream",
+          "content-type": "application/json",
+          "mcp-session-id": "<session>",
+          "mcp-protocol-version": "2025-06-18"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"record_profile_traffic\",\"arguments\":{\"url\":\"https://x.test\",\"settle_ms\":\"5\"}}}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache, no-transform",
+          "x-accel-buffering": "no",
+          "mcp-session-id": "<session>"
+        },
+        "body": "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"MCP error -32602: Input validation error: Invalid arguments for tool record_profile_traffic: Invalid input: expected number, received string at settle_ms\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+      },
+      "api": []
     }
   ],
   "stdout": "",

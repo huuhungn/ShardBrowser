@@ -15,12 +15,109 @@
       "effects"
     ]
   },
+  "across_lines": {},
   "effects": {
     "http": true,
     "env": {
       "SHARDX_API": "http-url"
     },
     "http_responses": [
+      {
+        "method": "POST",
+        "path": "/profiles/missing/cookies",
+        "status": 404,
+        "content_type": "application/json",
+        "body": "{\"error\":\"profile not found\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/locked/cookies",
+        "status": 409,
+        "content_type": "application/json",
+        "body": "{\"error\":\"profile is running\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/*/cookies",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"format\":\"netscape\",\"imported\":1,\"skipped\":[{\"line\":3,\"reason\":\"not enough fields\"}]}\n"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/badstart/start",
+        "status": 500,
+        "content_type": "application/json",
+        "body": "{\"error\":\"engine missing\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/nopid/start",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"cdp\":{\"http_url\":\"http://127.0.0.1:9444\"},\"launch_instance_token\":\"fake-token-2\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/notoken/start",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"pid\":444,\"cdp\":{\"http_url\":\"http://127.0.0.1:9444\"},\"launch_instance_token\":\" \"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/nocdp/start",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"pid\":444,\"launch_instance_token\":\"fake-token-2\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/nocdp-conflict/start",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"pid\":444,\"launch_instance_token\":\"fake-token-2\",\"cdp\":{}}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/*conflict/stop-if-launch-instance",
+        "status": 409,
+        "content_type": "application/json",
+        "body": "{\"error\":\"launch instance changed\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/profiles/stopfail/stop-if-launch-instance",
+        "status": 500,
+        "content_type": "text/plain; charset=utf-8",
+        "body": "Internal oops"
+      },
+      {
+        "method": "POST",
+        "path": "/automation/projects/fail/run",
+        "status": 500,
+        "content_type": "application/json",
+        "body": "{\"error\":\"block b1 failed\"}"
+      },
+      {
+        "method": "POST",
+        "path": "/automation/projects/empty/run",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/automation/projects/*/run",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"ok\":true,\"steps\":[{\"id\":\"b1\",\"kind\":\"navigate\",\"ok\":true,\"ms\":12.5}],\"variables\":{\"x\":\"1\"}}\n"
+      },
+      {
+        "method": "POST",
+        "path": "/automation/run",
+        "status": 200,
+        "content_type": "application/json",
+        "body": "{\"ok\":true,\"steps\":[{\"id\":\"rec\",\"ok\":true},{\"id\":\"nav\",\"ok\":true}],\"requests\":[{\"method\":\"GET\",\"url\":\"https://example.test/api\",\"status\":200},{\"method\":\"GET\",\"url\":\"https://example.test/missing\",\"status\":404,\"failed\":false}],\"variables\":{\"requests\":\"2\",\"matched\":\"https://example.test/api\"}}\n"
+      },
       {
         "method": "GET",
         "path": "/health",
@@ -330,6 +427,63 @@
     "export-cookies-ok",
     "list-automation-projects-ok",
     "get-automation-project-ok",
-    "get-automation-project-missing"
+    "get-automation-project-missing",
+    "import-cookies-cookies",
+    "import-cookies-text",
+    "import-cookies-both",
+    "import-cookies-neither",
+    "import-cookies-404",
+    "import-cookies-409",
+    "import-cookies-bad",
+    "verification-checkpoint-absent",
+    "verification-checkpoint-query",
+    "verification-checkpoint-ambiguous",
+    "verification-checkpoint-numeric-id",
+    "verification-checkpoint-bad",
+    "verification-checkpoint-present",
+    "verification-checkpoint-present-minimal",
+    "verification-checkpoint-expired",
+    "verification-checkpoint-corrupt",
+    "verification-checkpoint-other-profile",
+    "verification-checkpoint-wrong-version",
+    "verification-checkpoint-not-required",
+    "cleanup-stale-profile-processes-tracked",
+    "cleanup-stale-profile-processes-untracked",
+    "cleanup-stale-profile-processes-query",
+    "cleanup-stale-profile-processes-numeric-id",
+    "cleanup-stale-profile-processes-bad",
+    "run-automation-project-running",
+    "run-automation-project-self-started",
+    "run-automation-project-keep-running",
+    "run-automation-project-query",
+    "run-automation-project-query-ambiguous",
+    "run-automation-project-numeric-id",
+    "run-automation-project-empty-result",
+    "run-automation-project-running-no-cdp",
+    "run-automation-project-start-500",
+    "run-automation-project-start-no-pid",
+    "run-automation-project-start-no-token",
+    "run-automation-project-start-no-cdp",
+    "run-automation-project-start-no-cdp-cleanup-409",
+    "run-automation-project-stop-409",
+    "run-automation-project-run-fail-stop-409",
+    "run-automation-project-run-fail-self-started",
+    "run-automation-project-run-fail-running",
+    "run-automation-project-stop-500-then-gone",
+    "run-automation-project-missing-project",
+    "run-automation-project-bad-variables",
+    "run-automation-project-variables-array",
+    "record-profile-traffic-running",
+    "record-profile-traffic-self-started",
+    "record-profile-traffic-keep-running",
+    "record-profile-traffic-stop-409",
+    "record-profile-traffic-bad-url",
+    "record-profile-traffic-relative-url",
+    "record-profile-traffic-missing-url",
+    "record-profile-traffic-settle-negative",
+    "record-profile-traffic-settle-fraction",
+    "record-profile-traffic-settle-too-big",
+    "record-profile-traffic-settle-unsafe",
+    "record-profile-traffic-settle-string"
   ]
 }

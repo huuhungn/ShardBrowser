@@ -15,8 +15,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import os from "node:os";
-import path from "node:path";
 import { z } from "zod";
 import { chromium } from "patchright";
 
@@ -29,7 +27,6 @@ import {
 import {
   clearVerificationCheckpoint,
   notifyVerificationRequired,
-  readVerificationCheckpoint,
   saveVerificationCheckpoint,
 } from "./verification-checkpoint.js";
 
@@ -363,102 +360,6 @@ function targetSummary(cdp, target) {
   };
 }
 
-function launcherDataDir() {
-  if (process.platform === "win32") {
-    return process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-  }
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support");
-  }
-  return process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-}
-
-function profileUserDataDir(profileId) {
-  return path.join(launcherDataDir(), "shardx-launcher", "user-data", profileId);
-}
-
-function normalizeProcessText(value) {
-  return String(value || "").toLowerCase().replace(/\\/g, "/");
-}
-
-function parseProcessJson(out) {
-  const trimmed = out.trim();
-  if (!trimmed) return [];
-  const parsed = JSON.parse(trimmed);
-  return Array.isArray(parsed) ? parsed : [parsed];
-}
-
-function listProcesses() {
-  if (process.platform === "win32") {
-    const out = execFileSync(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-    );
-    return parseProcessJson(out).map((p) => ({
-      pid: Number(p.ProcessId),
-      parent_pid: Number(p.ParentProcessId),
-      exe: p.ExecutablePath || "",
-      command: p.CommandLine || "",
-    }));
-  }
-  const out = execFileSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
-  return out
-    .split(/\r?\n/)
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
-    .filter(Boolean)
-    .map((m) => ({ pid: Number(m[1]), parent_pid: Number(m[2]), exe: "", command: m[3] }));
-}
-
-function descendantPids(processes, rootPids) {
-  const byParent = new Map();
-  for (const proc of processes) {
-    if (!Number.isFinite(proc.pid) || !Number.isFinite(proc.parent_pid)) continue;
-    const siblings = byParent.get(proc.parent_pid) || [];
-    siblings.push(proc.pid);
-    byParent.set(proc.parent_pid, siblings);
-  }
-
-  const descendants = new Set();
-  const stack = [...rootPids];
-  while (stack.length) {
-    const parentPid = stack.pop();
-    for (const childPid of byParent.get(parentPid) || []) {
-      if (descendants.has(childPid)) continue;
-      descendants.add(childPid);
-      stack.push(childPid);
-    }
-  }
-  return descendants;
-}
-
-async function staleProfileProcesses(profileId) {
-  const running = await api("/running");
-  const tracked = new Set(
-    running
-      .filter((r) => r.profile_id === profileId)
-      .map((r) => Number(r.pid))
-      .filter((pid) => Number.isFinite(pid)),
-  );
-  const userDataDir = normalizeProcessText(profileUserDataDir(profileId));
-  const processes = listProcesses();
-  const trackedDescendants = descendantPids(processes, tracked);
-  const stale = processes
-    .filter((p) => Number.isFinite(p.pid))
-    .filter((p) => !tracked.has(p.pid))
-    .filter((p) => !trackedDescendants.has(p.pid))
-    .filter((p) => {
-      const cmd = normalizeProcessText(p.command);
-      return cmd.includes("--user-data-dir") && cmd.includes(userDataDir);
-    })
-    .map((p) => ({ pid: p.pid, parent_pid: p.parent_pid }));
-  return { running, tracked_pids: [...tracked], stale };
-}
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function stopStartedProfile(profileId, expectedPid, launchInstanceToken) {
@@ -642,28 +543,6 @@ server.tool(
 );
 
 server.tool(
-  "verification_checkpoint",
-  "Read a privacy-minimal persisted checkpoint for a Cloudflare verification handoff. Does not inspect, start, or change the browser profile.",
-  {
-    profile_id: z.string().optional(),
-    profile_query: z.string().optional(),
-    exact: z.boolean().optional(),
-  },
-  async ({ profile_id, profile_query, exact }) => {
-    const profile = await resolveProfile({ profile_id, profile_query, exact });
-    const checkpoint = await readVerificationCheckpoint(profile.id);
-    return text({
-      profile: profileSummary(profile),
-      pending: !!checkpoint,
-      checkpoint,
-      ...(checkpoint
-        ? { next_step: "Bring the visible verification tab to front and call wait_for_human_verification." }
-        : {}),
-    });
-  },
-);
-
-server.tool(
   "wait_for_human_verification",
   "Wait for a person to complete a detected Cloudflare verification in an already-running visible profile. Never clicks, solves, or bypasses the challenge.",
   {
@@ -788,42 +667,6 @@ server.tool(
     motion.delete(id);
     return text(await api(`/profiles/${id}/stop`, { method: "POST" }));
   },
-);
-
-server.tool(
-  "cleanup_stale_profile_processes",
-  "Inspect stale ShardX browser processes for one profile. This tool is inventory-only because a numeric PID cannot prove process ownership safely.",
-  {
-    profile_id: z.string().optional(),
-    profile_query: z.string().optional(),
-    exact: z.boolean().optional(),
-    dry_run: z.boolean().optional(),
-  },
-  async ({ profile_id, profile_query, exact, dry_run }) => {
-    const profile = await resolveProfile({ profile_id, profile_query, exact });
-    const inspection = await staleProfileProcesses(profile.id);
-    return text({
-      profile: { id: profile.id, name: profile.name },
-      running_tracked: inspection.running.some((r) => r.profile_id === profile.id),
-      tracked_pids: inspection.tracked_pids,
-      dry_run: true,
-      requested_dry_run: dry_run ?? true,
-      termination_supported: false,
-      stale_count: inspection.stale.length,
-      stale_pids: inspection.stale.map((p) => p.pid),
-      killed_pids: [],
-      errors: [],
-      note: "PID-only termination is disabled; stop a tracked profile through Launcher ownership APIs.",
-    });
-  },
-);
-
-server.tool(
-  "import_cookies",
-  "Import cookies into a STOPPED profile. Pass `cookies` (a JSON array: Cookie-Editor, EditThisCookie, Playwright/Puppeteer or ShardX shape) or `text` (raw cookies.txt in Netscape format, or any of those JSON exports as text). Returns the detected format and a `skipped` list (line/entry number and reason) for entries that could not be imported.",
-  { id: z.string(), cookies: z.array(z.any()).optional(), text: z.string().optional() },
-  async ({ id, cookies, text: raw }) =>
-    text(await api(`/profiles/${id}/cookies`, { method: "POST", body: { cookies, text: raw } })),
 );
 
 // ================= CDP browser tools (patchright) =================
@@ -1799,180 +1642,6 @@ server.tool(
       m.pointer = false;
     }
     return text("pointer released");
-  },
-);
-
-// ---------- run ----------
-
-// ---- automation ----
-//
-// The launcher owns the runner; these tools are a thin, guarded door to it.
-//
-// The lifecycle guard matters here more than anywhere else in this file: a
-// run drives the operator's logged-in browser. A tool that started a profile
-// to run a project and then left it running would silently grow a fleet of
-// logged-in browsers nobody is watching. So a run restores whatever state it
-// found -- unless the caller explicitly asks to keep the profile up for a
-// follow-up tool in the same session.
-
-server.tool(
-  "run_automation_project",
-  "Run a saved automation project against a profile. Starts the profile only if it is not already running, and stops it again afterwards unless keep_running is set. Returns per-block results.",
-  {
-    project_id: z.string(),
-    profile_id: z.string().optional(),
-    profile_query: z.string().optional(),
-    exact: z.boolean().optional(),
-    headless: z.boolean().optional(),
-    keep_running: z.boolean().optional(),
-    variables: z.record(z.string(), z.string()).optional(),
-  },
-  async ({ project_id, profile_id, profile_query, exact, headless, keep_running, variables }) => {
-    const profile = await resolveProfile({ profile_id, profile_query, exact });
-
-    const acquire = () =>
-      acquireSafeOpenProfile({
-        profileId: profile.id,
-        headless: !!headless,
-        listRunning: () => api("/running"),
-        getLauncherHealth: () => api("/health"),
-        startProfile: ({ headless: startHeadless }) =>
-          api(`/profiles/${profile.id}/start`, {
-            method: "POST",
-            body: { headless: startHeadless },
-          }),
-        cleanupStartedProfile: (ownedPid, ownedLaunchInstanceToken) =>
-          stopStartedProfile(profile.id, ownedPid, ownedLaunchInstanceToken),
-      });
-
-    const run = async () =>
-      api(`/automation/projects/${encodeURIComponent(project_id)}/run`, {
-        method: "POST",
-        body: { profile_id: profile.id, variables: variables || {} },
-      });
-
-    const { result, lifecycle } = await runSafeOpenLifecycle({
-      acquire,
-      open: run,
-      stopStartedProfile: (ownedPid, ownedLaunchInstanceToken) =>
-        stopStartedProfile(profile.id, ownedPid, ownedLaunchInstanceToken),
-      getRunningProfile: async () =>
-        (await api("/running")).find((item) => item.profile_id === profile.id) || null,
-      keepRunning: !!keep_running,
-    });
-
-    return text({
-      profile: profileSummary(profile),
-      run: result,
-      lifecycle,
-    });
-  },
-);
-
-server.tool(
-  "record_profile_traffic",
-  "Visit a URL in a profile and report the HTTP requests the page actually made, including ones that failed. Use when a page looks fine but something behind it is broken, or to find which endpoint a site calls. Starts the profile only if it is not already running and stops it again afterwards unless keep_running is set.",
-  {
-    url: z.string(),
-    profile_id: z.string().optional(),
-    profile_query: z.string().optional(),
-    exact: z.boolean().optional(),
-    headless: z.boolean().optional(),
-    keep_running: z.boolean().optional(),
-    /// How long to keep recording after the page loads. Requests fired from a
-    /// promise callback arrive after load, so stopping at load would miss the
-    /// XHRs that are usually the point of recording.
-    settle_ms: z.number().int().min(0).max(60000).optional(),
-    url_contains: z.string().optional(),
-  },
-  async ({
-    url,
-    profile_id,
-    profile_query,
-    exact,
-    headless,
-    keep_running,
-    settle_ms,
-    url_contains,
-  }) => {
-    if (!/^https?:\/\//i.test(url)) {
-      throw new Error("url must be an explicit http:// or https:// address");
-    }
-    const profile = await resolveProfile({ profile_id, profile_query, exact });
-
-    // Built here rather than saved: recording is a question the caller is
-    // asking now, and writing a project per question would fill the
-    // operator's project list with single-use junk.
-    const blocks = [
-      { id: "rec", kind: "recordTraffic", params: {} },
-      { id: "nav", kind: "navigate", params: { url } },
-      { id: "settle", kind: "wait", params: { ms: settle_ms ?? 2000 } },
-    ];
-    if (url_contains) {
-      // Opt-in: asserting by default would turn "show me the traffic" into a
-      // failure whenever the guessed endpoint was not called.
-      blocks.push({
-        id: "seen",
-        kind: "assertRequest",
-        params: { urlContains: url_contains, into: "matched" },
-      });
-    }
-    blocks.push({ id: "stop", kind: "stopTraffic", params: { into: "requests" } });
-
-    const acquire = () =>
-      acquireSafeOpenProfile({
-        profileId: profile.id,
-        headless: !!headless,
-        listRunning: () => api("/running"),
-        getLauncherHealth: () => api("/health"),
-        startProfile: ({ headless: startHeadless }) =>
-          api(`/profiles/${profile.id}/start`, {
-            method: "POST",
-            body: { headless: startHeadless },
-          }),
-        cleanupStartedProfile: (ownedPid, ownedLaunchInstanceToken) =>
-          stopStartedProfile(profile.id, ownedPid, ownedLaunchInstanceToken),
-      });
-
-    const run = async () =>
-      api("/automation/run", {
-        method: "POST",
-        body: {
-          profile_id: profile.id,
-          project: {
-            id: "mcp-traffic",
-            name: "Traffic recording",
-            notes: "",
-            blocks,
-            run: { loops: 1, hours: 0, start: "" },
-            created_at: 0,
-            updated_at: 0,
-          },
-          variables: {},
-        },
-      });
-
-    const { result, lifecycle } = await runSafeOpenLifecycle({
-      acquire,
-      open: run,
-      stopStartedProfile: (ownedPid, ownedLaunchInstanceToken) =>
-        stopStartedProfile(profile.id, ownedPid, ownedLaunchInstanceToken),
-      getRunningProfile: async () =>
-        (await api("/running")).find((item) => item.profile_id === profile.id) || null,
-      keepRunning: !!keep_running,
-    });
-
-    return text({
-      profile: profileSummary(profile),
-      url,
-      requests: result?.requests ?? [],
-      recorded: result?.variables?.requests ?? "0",
-      matched: result?.variables?.matched,
-      dropped: result?.variables?.traffic_dropped,
-      ok: result?.ok,
-      steps: result?.steps,
-      lifecycle,
-    });
   },
 );
 

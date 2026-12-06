@@ -44,6 +44,26 @@
       "digest": "01e98b9c17f2317e2c0de8eced85064c734f323abeae30e2fd661e605ef13c23",
       "wild": []
     },
+    "cleanup-stale-profile-processes-bad": {
+      "digest": "db365f78a9dc46c1f380e6f2134bbce5826936732dc26aa8a536f5213b10cc62",
+      "wild": []
+    },
+    "cleanup-stale-profile-processes-numeric-id": {
+      "digest": "627ee851fdc19e89fe3cf99d260cf68c92ffeea0b07d4b06c3691c57d04adc4f",
+      "wild": []
+    },
+    "cleanup-stale-profile-processes-query": {
+      "digest": "fce35ce0f2cb4955f370bd5bd54390cfac2bef6b2c28ae9e44252e55aedaffeb",
+      "wild": []
+    },
+    "cleanup-stale-profile-processes-tracked": {
+      "digest": "253cedf176f514abc6162dab6e41b93f81d642088d640dbcbd17d6b870ed9f81",
+      "wild": []
+    },
+    "cleanup-stale-profile-processes-untracked": {
+      "digest": "6030feaa7b7572744e950bc3218dff58f17bb6e5da053317695bbfd9d0904be7",
+      "wild": []
+    },
     "configure-startup-bad": {
       "digest": "f62bee7af7989fdc6d1b8cb60d6aaac166c8b06ee9a61f808355ca5687194c6d",
       "wild": []
@@ -412,6 +432,34 @@
       "digest": "6dbe02620a108c9c1fe30cfc80400ee60ef51c945c01d43cb89f9b579325ed46",
       "wild": []
     },
+    "import-cookies-404": {
+      "digest": "f4829858f9ff31853da1ab291261d5f74e3fda8e9477383503d909244918d94f",
+      "wild": []
+    },
+    "import-cookies-409": {
+      "digest": "41f967e5f5033e2cb89b8a04dbe917ba67702ff0cf08ba06cd3af2f4eb89b9aa",
+      "wild": []
+    },
+    "import-cookies-bad": {
+      "digest": "24ae3f9c637a90ca6d09590f13015a8a2e98db369d168a92c2bd040984eeca08",
+      "wild": []
+    },
+    "import-cookies-both": {
+      "digest": "f47c5e3c926abf490dbc2a3ad8629698901203ee03609c1dc634670f33edc031",
+      "wild": []
+    },
+    "import-cookies-cookies": {
+      "digest": "6de6a006643909ba2e1a425d1a5fe7e2b95dbbccfa33dfce3b221e7098e971eb",
+      "wild": []
+    },
+    "import-cookies-neither": {
+      "digest": "d889e4e1bdb4b6a99472c2f79e3bb3b3854a4d5f7bcafa36a4a3eea1066fab28",
+      "wild": []
+    },
+    "import-cookies-text": {
+      "digest": "0834b1bcd827d3ecf90473f9e5ae153c207407acb0efcf2eb5c10c2058d07543",
+      "wild": []
+    },
     "list-automation-projects-ok": {
       "digest": "e4270aa0cf06b7ed14f4be6da612d388704a2bbbb9cd603726a68e09caaaf5be",
       "wild": []
@@ -488,12 +536,144 @@
       "digest": "47bc04b92edd953d1e41cc8ec902dfcc6897ad1fed6e8b06557e6da5464b6ca6",
       "wild": []
     },
+    "record-profile-traffic-bad-url": {
+      "digest": "e8d45726c0d1e1afc186d43338eb4ecd4c94f0e73067bfb51b53bba82bc76799",
+      "wild": []
+    },
+    "record-profile-traffic-keep-running": {
+      "digest": "d668347bca306f9fa88fd5059cea148cbfcc161c983c479da3d35bce90c283c7",
+      "wild": []
+    },
+    "record-profile-traffic-missing-url": {
+      "digest": "8a563afae1daaa0cf506d057bed4558055c329a1e1f14e1b7039e2eb7d74d5fb",
+      "wild": []
+    },
+    "record-profile-traffic-relative-url": {
+      "digest": "eef1c068c62788585917996cfc790f362b3eb0c0251138b33e6fbdbb2ee0b700",
+      "wild": []
+    },
+    "record-profile-traffic-running": {
+      "digest": "2e522a8ffe2cc8cff09eae47943d0ab66316f80e7624197e28370cbc930b0bd8",
+      "wild": []
+    },
+    "record-profile-traffic-self-started": {
+      "digest": "5f71d6a1f5817805053c8004d4da6ed03b43456d3fbcd82696629fa8c11461bc",
+      "wild": []
+    },
+    "record-profile-traffic-settle-fraction": {
+      "digest": "be2f1dbfb8f89ad65475223832c2f238632156ae08f5ae0f5ff1401be03c6604",
+      "wild": []
+    },
+    "record-profile-traffic-settle-negative": {
+      "digest": "fd1e0e522122a91ba43b9d23533363ec5aae84521ecf0a2b522117ede32de3bb",
+      "wild": []
+    },
+    "record-profile-traffic-settle-string": {
+      "digest": "d3e027e6d7d95a97e1977ea06b2ac135ec36b8a921de98abb91e8678b367cf19",
+      "wild": []
+    },
+    "record-profile-traffic-settle-too-big": {
+      "digest": "3446837002b69e4390525bce81b7b22dc029027bd61f5f1b2a632e24bda65120",
+      "wild": []
+    },
+    "record-profile-traffic-settle-unsafe": {
+      "digest": "240cf6ee2ba19cccf4eaf757df9a079113166d1a4be0d2b1afd1cd77af1ef46a",
+      "wild": []
+    },
+    "record-profile-traffic-stop-409": {
+      "digest": "eb166218bc30677f043c386b4b0471cc5ee797d8b7a9e545291995e8b1f7d6a8",
+      "wild": []
+    },
     "rename-folder-ok": {
       "digest": "6a321511e9dd7a08c409b71901d647fc788405280212683a41c88fc9a62fe0d4",
       "wild": []
     },
     "restore-profile-ok": {
       "digest": "2499ee18a45755ba19ae0bb9f14dd803fca5ca670d92a877e5474e004cf75ca5",
+      "wild": []
+    },
+    "run-automation-project-bad-variables": {
+      "digest": "2603f4cf3fb8f603e47c1848e91e02fac8ba610b42472ae206ab959d0f121b98",
+      "wild": []
+    },
+    "run-automation-project-empty-result": {
+      "digest": "a234d14352e1fbd0321c81137aaa1e9e890724344a39073c0f59a8b21d70c857",
+      "wild": []
+    },
+    "run-automation-project-keep-running": {
+      "digest": "153f30505b5378dd29bfe6bc9b0400852d91752a295f15c32760013b6862f554",
+      "wild": []
+    },
+    "run-automation-project-missing-project": {
+      "digest": "ec6b5c1357acfd369d473870f0c0e2abd96a8916a5973246077dc139c228a0cf",
+      "wild": []
+    },
+    "run-automation-project-numeric-id": {
+      "digest": "90eba09d669065276ea0d5ab5d526babd67b895bd20b0a5a223289c6b7dc8145",
+      "wild": []
+    },
+    "run-automation-project-query": {
+      "digest": "d62b9195fdeeb8f7e0c1925673ec7ded0144eb5b44013f54534979df8ad5bc65",
+      "wild": []
+    },
+    "run-automation-project-query-ambiguous": {
+      "digest": "40592e92f99fef017d93ad7417a4e1baadfc8b337c07e13a01ff1ad47211bbed",
+      "wild": []
+    },
+    "run-automation-project-run-fail-running": {
+      "digest": "b3a31a33106ad5183d7db2e954998b4cc5359cbb7a36c30d5a39c2d0f13f9a26",
+      "wild": []
+    },
+    "run-automation-project-run-fail-self-started": {
+      "digest": "ceb0ceb3111ab43111b07072ef009c08d0a28b8d40f67355e95f5e08d2b843cd",
+      "wild": []
+    },
+    "run-automation-project-run-fail-stop-409": {
+      "digest": "90d6aa29433173ffb36e4c3fb522c17b66e401d2d40d7e66bb2a22698af17dbd",
+      "wild": []
+    },
+    "run-automation-project-running": {
+      "digest": "a64c97318ca0f8f149998824e5402e3658d7ea72bff0294bd38e062801a20924",
+      "wild": []
+    },
+    "run-automation-project-running-no-cdp": {
+      "digest": "1d4506c0bb513efd8408c96026577517e0e62d4a811fc6927801759dd286c283",
+      "wild": []
+    },
+    "run-automation-project-self-started": {
+      "digest": "9afe96cdc8de80acc598b8f134b9a73574cfa0397dd676d9cb52da378fe38627",
+      "wild": []
+    },
+    "run-automation-project-start-500": {
+      "digest": "6bb1860902b4bb39c959bc4500c04059a5134a50dced4867e32e2f57a666f709",
+      "wild": []
+    },
+    "run-automation-project-start-no-cdp": {
+      "digest": "7fa09bcf165eeda4a93fe38f6983229986ac2fb46263ba80708e409c302ff1c4",
+      "wild": []
+    },
+    "run-automation-project-start-no-cdp-cleanup-409": {
+      "digest": "d3bdb54cb8966e0b2452d9c1206f0b90f41815592c33f3248360e6be8cf0b58b",
+      "wild": []
+    },
+    "run-automation-project-start-no-pid": {
+      "digest": "3210d29d2a39b886a189e7298cbef5649e7f024e01727947408f3c0927e3246f",
+      "wild": []
+    },
+    "run-automation-project-start-no-token": {
+      "digest": "46516e980cd07a5d1202192c08dee8ec114a64980b066f31767240c47cd7a23d",
+      "wild": []
+    },
+    "run-automation-project-stop-409": {
+      "digest": "739cfab1c7a55203783c568547a1cd1cd79d343eb94e229a4cee92692cfaa6fc",
+      "wild": []
+    },
+    "run-automation-project-stop-500-then-gone": {
+      "digest": "25c552459ea996332560b76118c5d50d6f541335a7242b91e0ed1a427f3dc316",
+      "wild": []
+    },
+    "run-automation-project-variables-array": {
+      "digest": "ed35e07e927b38809386780abf996d5d90bd1b3382743f9ec6f34fb8d1d79c3a",
       "wild": []
     },
     "save-bookmark-missing-url": {
@@ -546,6 +726,54 @@
     },
     "unknown-tool": {
       "digest": "462dd99529c0e2313c4a742341ceb7468023f3814add8d27e99cae7916823ce7",
+      "wild": []
+    },
+    "verification-checkpoint-absent": {
+      "digest": "0aeb79d5f8a12e8fee3dbb1d9c261ebe0fa8357b604408429469a72a243a9fab",
+      "wild": []
+    },
+    "verification-checkpoint-ambiguous": {
+      "digest": "8f2c1692a861bfb7018fc820f591807a2d2edd7133a946fa64c77f94b47508ac",
+      "wild": []
+    },
+    "verification-checkpoint-bad": {
+      "digest": "babfeb7d33fbe85949d734e06fc41e692c5d8abea3be3a9b34af89749d3bd291",
+      "wild": []
+    },
+    "verification-checkpoint-corrupt": {
+      "digest": "2c6304a2c5b0f2973b2a68fb2c5906ba12637ad8d7db292f8dbb0b7ebbbe2ace",
+      "wild": []
+    },
+    "verification-checkpoint-expired": {
+      "digest": "9f9c79dcbc7d7882a253e75a1ed66a4ef21addbc172e0ac9b20167db60be773b",
+      "wild": []
+    },
+    "verification-checkpoint-not-required": {
+      "digest": "8be346effd98ba969f64540fe79b40588e8570f595b57540457a922205c27761",
+      "wild": []
+    },
+    "verification-checkpoint-numeric-id": {
+      "digest": "5719fa1c0adfbb72e75513faf2db2d1b59ffc79cd867a2c14bddf0ba0b5eb210",
+      "wild": []
+    },
+    "verification-checkpoint-other-profile": {
+      "digest": "cd4e9fecee33f7eddf9211bab0c49b1e8d205845fcb38e3833bd5c7c52cd02a0",
+      "wild": []
+    },
+    "verification-checkpoint-present": {
+      "digest": "ecab8ee19dfcf9c841b84582528d591ad839b68abb7b2710a2e5ed111fd78836",
+      "wild": []
+    },
+    "verification-checkpoint-present-minimal": {
+      "digest": "26057acfae8469480cb780f94c4690cb4a43a4fb873221c94f52842ea82408a8",
+      "wild": []
+    },
+    "verification-checkpoint-query": {
+      "digest": "cde27eb3ca5aa5b4cf181ec2273d484125ebb2b3529a1c1326426797d823847b",
+      "wild": []
+    },
+    "verification-checkpoint-wrong-version": {
+      "digest": "845464edb459b75da9547341c6c88eea32f21365eec4cc34776d5dea4d47bb57",
       "wild": []
     }
   }

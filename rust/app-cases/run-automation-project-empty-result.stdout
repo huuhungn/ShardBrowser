@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},[..]}},"jsonrpc":"2.0","id":0}
+{"result":{"content":[{"type":"text","text":"{\n  \"profile\": {\n    \"id\": \"p-2\",\n    \"running\": false\n  },\n  \"run\": null,\n  \"lifecycle\": {\n    \"was_running\": true,\n    \"started_by_helper\": false,\n    \"keep_running_requested\": false,\n    \"running_after\": true,\n    \"stopped_by_helper\": false,\n    \"restoration_confirmed\": null\n  }\n}"}]},"jsonrpc":"2.0","id":1}

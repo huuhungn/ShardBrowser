@@ -1,0 +1,14 @@
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/conflict/start
+content-type: application/json
+
+{"headless":false}
+http POST http://sink/automation/run
+content-type: application/json
+
+{"profile_id":"conflict","project":{"id":"mcp-traffic","name":"Traffic recording","notes":"","blocks":[{"id":"rec","kind":"recordTraffic","params":{}},{"id":"nav","kind":"navigate","params":{"url":"https://example.test"}},{"id":"settle","kind":"wait","params":{"ms":2000}},{"id":"stop","kind":"stopTraffic","params":{"into":"requests"}}],"run":{"loops":1,"hours":0,"start":""},"created_at":0,"updated_at":0},"variables":{}}
+http POST http://sink/profiles/conflict/stop-if-launch-instance
+content-type: application/json
+
+{"expected_pid":333,"launch_instance_token":"fake-launch-instance-token"}

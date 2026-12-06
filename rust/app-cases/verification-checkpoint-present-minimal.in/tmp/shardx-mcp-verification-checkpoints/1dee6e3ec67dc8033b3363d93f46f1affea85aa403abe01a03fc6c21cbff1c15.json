@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "profile_id": "p-1",
+  "required": true,
+  "kind": null,
+  "confidence": "high",
+  "operation": "safe_open_url",
+  "detected_at": "2099-01-01",
+  "last_seen_at": ""
+}

@@ -1,0 +1,17 @@
+http GET http://sink/profiles
+http GET http://sink/running
+http GET http://sink/health
+http POST http://sink/profiles/p-5/start
+content-type: application/json
+
+{"headless":false}
+http POST http://sink/automation/projects/demo/run
+content-type: application/json
+
+{"profile_id":"p-5","variables":{}}
+http POST http://sink/profiles/p-5/stop-if-launch-instance
+content-type: application/json
+
+{"expected_pid":333,"launch_instance_token":"fake-launch-instance-token"}
+http GET http://sink/running
+http GET http://sink/running
