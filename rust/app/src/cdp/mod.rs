@@ -338,7 +338,13 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(
             e,
-            "Timeout 300ms exceeded.\nCall log:\n\u{1b}[2m  - navigating to \"http://127.0.0.1:9/never\", waiting until \"domcontentloaded\"\u{1b}[22m\n"
+            format!(
+                "Timeout 300ms exceeded.{}",
+                selector::format_call_log(&[
+                    "navigating to \"http://127.0.0.1:9/never\", waiting until \"domcontentloaded\""
+                        .into()
+                ])
+            )
         );
     }
 }

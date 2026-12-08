@@ -459,13 +459,79 @@ fn js_message(v: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// Playwright's `formatCallLog`: the dimmed lines after an error message.
+/// Playwright's `formatCallLog`: the lines after an error message, dimmed when Node's `colors`
+/// package would colour them.
 pub fn format_call_log(lines: &[String]) -> String {
+    static COLORS: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| node_colors(|k| std::env::var(k).ok()));
+    call_log(lines, *COLORS)
+}
+
+fn call_log(lines: &[String], colors: bool) -> String {
     if lines.is_empty() {
         return String::new();
     }
-    let body: Vec<String> = lines.iter().map(|l| format!("  - {l}")).collect();
-    format!("\nCall log:\n\u{1b}[2m{}\u{1b}[22m\n", body.join("\n"))
+    let body = lines
+        .iter()
+        .map(|l| format!("  - {l}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if colors {
+        format!("\nCall log:\n\u{1b}[2m{body}\u{1b}[22m\n")
+    } else {
+        format!("\nCall log:\n{body}\n")
+    }
+}
+
+/// `colors.supportsColor()` of the `colors` package patchright bundles, called without a stream:
+/// only the environment decides, never whether stdout is a terminal.
+// shortcut: Node command-line flags such as --no-color are not read; the server never gets them.
+fn node_colors(env: impl Fn(&str) -> Option<String>) -> bool {
+    let force = env("FORCE_COLOR").map(|v| v.is_empty() || v.trim().parse::<i64>() != Ok(0));
+    if force == Some(false) {
+        return false;
+    }
+    // Windows 10 1511 or later, which every supported Windows is.
+    if cfg!(windows) {
+        return true;
+    }
+    let forced = force == Some(true);
+    if env("CI").is_some() {
+        return ["TRAVIS", "CIRCLECI", "APPVEYOR", "GITLAB_CI"]
+            .iter()
+            .any(|k| env(k).is_some())
+            || env("CI_NAME").as_deref() == Some("codeship")
+            || forced;
+    }
+    if let Some(v) = env("TEAMCITY_VERSION") {
+        let mut parts = v.split('.');
+        let major = parts.next().unwrap_or("");
+        let nine = major == "9"
+            && parts.next().is_some_and(|m| {
+                let m = m.trim_start_matches('0');
+                !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit())
+            });
+        return nine || (major.len() >= 2 && major.bytes().all(|b| b.is_ascii_digit()));
+    }
+    if matches!(
+        env("TERM_PROGRAM").as_deref(),
+        Some("iTerm.app" | "Hyper" | "Apple_Terminal")
+    ) {
+        return true;
+    }
+    let term = env("TERM").unwrap_or_default().to_ascii_lowercase();
+    if term.ends_with("-256")
+        || term.ends_with("-256color")
+        || ["screen", "xterm", "vt100", "rxvt"]
+            .iter()
+            .any(|p| term.starts_with(p))
+        || ["color", "ansi", "cygwin", "linux"]
+            .iter()
+            .any(|p| term.contains(p))
+    {
+        return true;
+    }
+    env("COLORTERM").is_some() || forced
 }
 
 #[cfg(test)]
@@ -474,10 +540,38 @@ mod tests {
 
     #[test]
     fn call_log_matches_playwright() {
+        let line = ["waiting for locator('#missing').first()".to_owned()];
         assert_eq!(
-            format_call_log(&["waiting for locator('#missing').first()".into()]),
+            call_log(&line, true),
             "\nCall log:\n\u{1b}[2m  - waiting for locator('#missing').first()\u{1b}[22m\n"
         );
+        assert_eq!(
+            call_log(&line, false),
+            "\nCall log:\n  - waiting for locator('#missing').first()\n"
+        );
         assert_eq!(format_call_log(&[]), "");
+    }
+
+    #[test]
+    fn colors_follow_the_colors_package() {
+        let with = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            node_colors(move |k| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
+        };
+        assert!(!with(&[("FORCE_COLOR", "0"), ("TERM", "xterm")]));
+        if cfg!(windows) {
+            assert!(with(&[("CI", "true")]));
+            return;
+        }
+        assert!(!with(&[("CI", "true"), ("TERM", "xterm")]));
+        assert!(with(&[("CI", "true"), ("FORCE_COLOR", "1")]));
+        assert!(with(&[("CI", "1"), ("GITLAB_CI", "1")]));
+        assert!(with(&[("TERM", "xterm-256color")]));
+        assert!(with(&[("COLORTERM", "truecolor")]));
+        assert!(!with(&[("TERM", "dumb")]));
+        assert!(!with(&[]));
     }
 }
