@@ -317,7 +317,8 @@
             "DOM.getDocument",
             "DOM.getFrameOwner",
             "DOM.querySelectorAll",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_navigate": {

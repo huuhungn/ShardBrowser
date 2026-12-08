@@ -802,7 +802,9 @@
           "DOM.resolveNode",
           "Emulation.setEmulatedMedia",
           "Emulation.setFocusEmulationEnabled",
+          "Fetch.continueRequest",
           "Fetch.enable",
+          "Fetch.failRequest",
           "Log.enable",
           "Network.enable",
           "Network.setCacheDisabled",
@@ -3493,7 +3495,6 @@
     "browser_unmock": {
       "cdp": {
         "page": [
-          "DOM.getFrameOwner",
           "Fetch.disable",
           "Network.setCacheDisabled",
           "Runtime.runIfWaitingForDebugger"

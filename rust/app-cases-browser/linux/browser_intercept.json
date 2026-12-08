@@ -423,8 +423,10 @@
         },
         "browser_navigate": {
           "page": [
+            "DOM.getFrameOwner",
             "Fetch.failRequest",
-            "Page.navigate"
+            "Page.navigate",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
