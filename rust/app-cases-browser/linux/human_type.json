@@ -1,6 +1,6 @@
 {
   "tool": "human_type",
-  "source": "5c991411",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "linux",
   "cases": [
@@ -46,11 +46,13 @@
             "allow_typos": true
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "typed": 8,
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -118,11 +120,13 @@
         },
         "human_type": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.getFrameOwner",
+            "Motion.createPointer",
+            "Motion.enterText",
             "Runtime.callFunctionOn",
             "Runtime.runIfWaitingForDebugger"
           ]
@@ -170,11 +174,13 @@
             "text": ""
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "typed": 0,
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -242,11 +248,13 @@
         },
         "human_type": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.getFrameOwner",
+            "Motion.createPointer",
+            "Motion.enterText",
             "Runtime.callFunctionOn",
             "Runtime.runIfWaitingForDebugger"
           ]

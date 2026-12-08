@@ -2353,6 +2353,7 @@
     },
     "browser_unmock": {
       "page": [
+        "DOM.querySelectorAll",
         "Fetch.disable",
         "Network.setCacheDisabled",
         "Runtime.runIfWaitingForDebugger"
@@ -2510,8 +2511,8 @@
       "browser": [
         "Browser.getVersion",
         "Browser.setDownloadBehavior",
-        "Motion.createPointer",
         "Target.attachToBrowserTarget",
+        "Target.attachToTarget",
         "Target.detachFromTarget",
         "Target.getTargetInfo",
         "Target.setAutoAttach"
@@ -2533,6 +2534,8 @@
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
+        "Motion.createPointer",
+        "Motion.glideTo",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2553,8 +2556,8 @@
       "browser": [
         "Browser.getVersion",
         "Browser.setDownloadBehavior",
-        "Motion.createPointer",
         "Target.attachToBrowserTarget",
+        "Target.attachToTarget",
         "Target.detachFromTarget",
         "Target.getTargetInfo",
         "Target.setAutoAttach"
@@ -2576,6 +2579,9 @@
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
+        "Motion.createPointer",
+        "Motion.glideTo",
+        "Motion.tap",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2596,8 +2602,8 @@
       "browser": [
         "Browser.getVersion",
         "Browser.setDownloadBehavior",
-        "Motion.createPointer",
         "Target.attachToBrowserTarget",
+        "Target.attachToTarget",
         "Target.detachFromTarget",
         "Target.getTargetInfo",
         "Target.setAutoAttach"
@@ -2615,6 +2621,8 @@
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
+        "Motion.createPointer",
+        "Motion.enterText",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2633,8 +2641,8 @@
       "browser": [
         "Browser.getVersion",
         "Browser.setDownloadBehavior",
-        "Motion.createPointer",
         "Target.attachToBrowserTarget",
+        "Target.attachToTarget",
         "Target.detachFromTarget",
         "Target.getTargetInfo",
         "Target.setAutoAttach"
@@ -2656,6 +2664,10 @@
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
+        "Motion.createPointer",
+        "Motion.enterText",
+        "Motion.glideTo",
+        "Motion.tap",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2674,6 +2686,7 @@
     },
     "human_release_pointer": {
       "page": [
+        "Motion.destroyPointer",
         "Runtime.runIfWaitingForDebugger"
       ]
     }

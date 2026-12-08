@@ -1,6 +1,6 @@
 {
   "tool": "human_move",
-  "source": "5c991411",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "linux",
   "cases": [
@@ -46,11 +46,14 @@
             "y": 100
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "x": 100,
+                  "y": 100,
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -118,11 +121,13 @@
         },
         "human_move": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.getFrameOwner",
+            "Motion.createPointer",
+            "Motion.glideTo",
             "Runtime.callFunctionOn",
             "Runtime.runIfWaitingForDebugger"
           ]
@@ -172,11 +177,14 @@
             "offset_y": 5
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "x": 5,
+                  "y": 92,
+                  "duration_ms": "<ms>"
+                }
               }
             ]
           }
@@ -244,8 +252,8 @@
         },
         "human_move": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",
@@ -253,6 +261,8 @@
             "DOM.getFrameOwner",
             "DOM.resolveNode",
             "DOM.scrollIntoViewIfNeeded",
+            "Motion.createPointer",
+            "Motion.glideTo",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.releaseObject",
@@ -373,7 +383,8 @@
         },
         "human_move": {
           "browser": [
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "Runtime.runIfWaitingForDebugger"
@@ -494,7 +505,8 @@
         },
         "human_move": {
           "browser": [
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",

@@ -165,7 +165,6 @@
             "DOM.resolveNode",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.getProperties",
             "Runtime.releaseObject"
           ]
         }
