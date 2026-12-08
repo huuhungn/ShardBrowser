@@ -108,12 +108,32 @@ pub struct Resolved {
     pub iframes: Vec<(String, String)>,
 }
 
+/// The state check of patchright's `waitForSelector`, with the line it logs. Run on the
+/// injected script's own search first; `fallback` asks for a run on patchright's
+/// closed-shadow search, whose `elements` then serve when the first finds nothing to attach to.
+const WAIT_STATE: &str = r#"(injected, elements, { selector, state }) => {
+  const parsed = typeof selector === "string" ? injected.parseSelector(selector) : selector;
+  const found = injected.querySelectorAll(parsed, document);
+  const element = found[0];
+  const visible = element ? injected.utils.isElementVisible(element) : false;
+  let log = "";
+  if (found.length > 1)
+    log = "  locator resolved to " + found.length + " elements. Proceeding with the first one: " + injected.previewNode(found[0]);
+  else if (element)
+    log = "  locator resolved to " + (visible ? "visible" : "hidden") + " " + injected.previewNode(element);
+  if ({ attached: !!element, detached: !element, visible, hidden: !visible }[state]) return { done: true, log };
+  if (element || state === "hidden" || state === "detached") return { done: false, log };
+  const fallback = elements[0];
+  if (!fallback) return { done: false, log, fallback: true };
+  return { done: state !== "visible" || injected.utils.isElementVisible(fallback), log };
+}"#;
+
 /// What an action needs from the search.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Search {
     /// `Frame.queryCount` / `_retryWithoutProgress`: patchright's search, no waiting.
     Custom,
-    /// patchright's search, waiting until something matches (`locator.first()` actions).
+    /// Waiting until something matches (`locator.first()` actions).
     Wait(u64),
     /// `evalOnSelectorAll`: the injected script's own `querySelectorAll`.
     Plain,
@@ -277,7 +297,10 @@ impl Target<'_> {
         }
     }
 
-    /// One search plus `action` = `(injected, elements, arg) => value` on what it found.
+    /// One search plus `action` = `(injected, elements, arg) => value` on what it found. A
+    /// `Search::Wait` uses the injected script's own search first and patchright's only when
+    /// that finds nothing, as `_retryWithProgressIfNotConnected` falls back to
+    /// `_retryWithoutProgress`.
     async fn attempt(
         &self,
         selector: &Value,
@@ -285,8 +308,25 @@ impl Target<'_> {
         action: &str,
         arg: &Value,
     ) -> Result<Value, String> {
-        let custom = search != Search::Plain;
         let need = matches!(search, Search::Wait(_));
+        if need {
+            let r = self.search(selector, false, true, action, arg).await?;
+            if r.get("notFound").is_none() {
+                return Ok(r);
+            }
+        }
+        self.search(selector, search != Search::Plain, need, action, arg)
+            .await
+    }
+
+    async fn search(
+        &self,
+        selector: &Value,
+        custom: bool,
+        need: bool,
+        action: &str,
+        arg: &Value,
+    ) -> Result<Value, String> {
         let roots = if custom {
             self.closed_roots().await?
         } else {
@@ -348,7 +388,7 @@ impl Target<'_> {
             if left.is_zero() {
                 return Err(format!(
                     "Timeout {timeout}ms exceeded.{}",
-                    self.call_log(selector).await
+                    self.call_log(selector, "").await
                 ));
             }
             tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
@@ -430,15 +470,110 @@ impl Target<'_> {
             if left.is_zero() {
                 return Err(format!(
                     "Timeout {timeout}ms exceeded.{}",
-                    self.call_log(selector).await
+                    self.call_log(selector, "").await
                 ));
             }
             tokio::time::sleep(Duration::from_millis(delay).min(left)).await;
         }
     }
 
-    /// The "Call log:" Playwright appends to a timeout: the locator it waited for.
-    async fn call_log(&self, selector: &str) -> String {
+    /// `frame.waitForSelector(selector, { state, timeout })` as patchright runs it: the injected
+    /// script's own search first, then, for `attached`/`visible`, its closed-shadow search
+    /// (`__patchrightWaitForSelector`). Any error but a script's own, a closed page or a bad
+    /// selector means "not yet" (`retryWithProgressAndBackoff`). `timeout` `None` waits forever
+    /// (Playwright's 0).
+    pub async fn wait_for_state(
+        &self,
+        selector: &str,
+        state: &str,
+        timeout: Option<f64>,
+    ) -> Result<(), String> {
+        let deadline = timeout.map(|t| Instant::now() + super::node_delay(t));
+        let mut log = Vec::new();
+        // `retryWithProgressAndBackoff`: steps over a fifth of the timeout are dropped.
+        let mut scale = vec![20u64, 50, 100, 100, 500];
+        while let (Some(&last), Some(t)) = (scale.last(), timeout)
+            && last as f64 > t / 5.0
+        {
+            scale.pop();
+        }
+        let repeat = scale.last().copied().unwrap_or(0);
+        // The first attempt runs at once; these are the waits after each.
+        let mut delays = scale.into_iter();
+        loop {
+            let r = async {
+                let Some(to) = self.resolve(selector).await? else {
+                    // A frame on the way is missing: nothing there to be visible or attached.
+                    let done = matches!(state, "hidden" | "detached");
+                    return Ok(json!({ "value": { "done": done, "log": "" } }));
+                };
+                let there = Target {
+                    browser: self.browser,
+                    page: self.page,
+                    frame: &to.frame,
+                };
+                let arg = json!({ "selector": to.selector, "state": state });
+                let mut r = there
+                    .attempt(&to.selector, Search::Plain, WAIT_STATE, &arg)
+                    .await;
+                if r.as_ref()
+                    .is_ok_and(|r| r["value"]["fallback"] == json!(true))
+                {
+                    r = there
+                        .attempt(&to.selector, Search::Custom, WAIT_STATE, &arg)
+                        .await;
+                }
+                if r.as_ref().is_err_and(|e| context_lost(e)) {
+                    there.forget_world();
+                }
+                r
+            }
+            .await;
+            let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
+            match r {
+                Ok(r) if !timed_out => {
+                    if let Some(e) = r.get("parseError") {
+                        return Err(e.as_str().unwrap_or_default().to_owned());
+                    }
+                    let v = &r["value"];
+                    if let Some(line) = v["log"].as_str().filter(|l| !l.is_empty()) {
+                        log.push(line.to_owned());
+                    }
+                    if v["done"] == json!(true) {
+                        return Ok(());
+                    }
+                }
+                Err(e) if !retriable(&e) => return Err(e),
+                Err(e) if context_lost(&e) => self.forget_world(),
+                _ => {}
+            }
+            let next = Instant::now() + Duration::from_millis(delays.next().unwrap_or(repeat));
+            if let (Some(deadline), Some(t)) = (deadline, timeout)
+                && deadline <= next
+            {
+                tokio::time::sleep_until(deadline).await;
+                let suffix = if state == "attached" {
+                    String::new()
+                } else {
+                    format!(" to be {state}")
+                };
+                let mut lines = vec![format!(
+                    "waiting for {}{suffix}",
+                    self.locator(selector).await
+                )];
+                lines.extend(log);
+                return Err(format!(
+                    "Timeout {}ms exceeded.{}",
+                    crate::js::string(Some(&json!(t))),
+                    format_call_log(&lines)
+                ));
+            }
+            tokio::time::sleep_until(next).await;
+        }
+    }
+
+    /// The selector as Playwright prints it in a call log.
+    async fn locator(&self, selector: &str) -> String {
         let locator = self
             .call_injected(
                 "function (selector) { try { return this.utils.asLocator('javascript', selector); } catch { return selector; } }",
@@ -447,9 +582,26 @@ impl Target<'_> {
             .await
             .ok()
             .flatten();
-        let locator = locator.as_ref().and_then(Value::as_str).unwrap_or(selector);
-        format_call_log(&[format!("waiting for {locator}")])
+        locator
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or(selector)
+            .to_owned()
     }
+
+    /// The "Call log:" Playwright appends to a timeout: the locator it waited for.
+    async fn call_log(&self, selector: &str, suffix: &str) -> String {
+        format_call_log(&[format!(
+            "waiting for {}{suffix}",
+            self.locator(selector).await
+        )])
+    }
+}
+
+/// Errors `retryWithProgressAndBackoff` polls through: not a script's own exception, a closed
+/// page or connection, or a bad selector (those come back as values).
+fn retriable(e: &str) -> bool {
+    context_lost(e) || e.starts_with("Protocol error") || e == "Frame was detached"
 }
 
 fn js_message(v: Option<&Value>) -> String {
@@ -459,8 +611,9 @@ fn js_message(v: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// Playwright's `formatCallLog`: the lines after an error message, dimmed when Node's `colors`
-/// package would colour them.
+/// Playwright's `compressCallLog` (with `findRepeatedSubsequences`) and the client's
+/// `formatCallLog`: the lines after an error message, repeats folded into `N × `, each dimmed
+/// when Node's `colors` package would colour them.
 pub fn format_call_log(lines: &[String]) -> String {
     static COLORS: std::sync::LazyLock<bool> =
         std::sync::LazyLock::new(|| node_colors(|k| std::env::var(k).ok()));
@@ -468,19 +621,53 @@ pub fn format_call_log(lines: &[String]) -> String {
 }
 
 fn call_log(lines: &[String], colors: bool) -> String {
-    if lines.is_empty() {
+    if lines.iter().all(String::is_empty) {
         return String::new();
     }
-    let body = lines
-        .iter()
-        .map(|l| format!("  - {l}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if colors {
-        format!("\nCall log:\n\u{1b}[2m{body}\u{1b}[22m\n")
-    } else {
-        format!("\nCall log:\n{body}\n")
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let (mut count, mut len) = (1, 1);
+        for p in 1..=lines.len() - i {
+            let mut k = 1;
+            while i + p * k <= lines.len() && lines[i + p * (k - 1)..i + p * k] == lines[i..i + p] {
+                k += 1;
+            }
+            k -= 1;
+            if k > 1 && k * p > count * len {
+                (count, len) = (k, p);
+            }
+        }
+        let count_prefix = format!("{count} \u{d7} ");
+        for (j, line) in lines[i..i + len].iter().enumerate() {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let prefix = format!("  {indent}");
+            out.push(if count > 1 && j == 0 {
+                format!("{prefix}{count_prefix}{}", line.trim())
+            } else if count > 1 {
+                let pad = " ".repeat(count_prefix.chars().count() - 2);
+                format!("{prefix}{pad}- {}", line.trim())
+            } else {
+                format!("{prefix}- {}", line.trim())
+            });
+        }
+        i += len * count;
     }
+    let out: Vec<String> = if colors {
+        out.iter().map(|l| format!("[2m{l}[22m")).collect()
+    } else {
+        out
+    };
+    format!(
+        "
+Call log:
+{}
+",
+        out.join(
+            "
+"
+        )
+    )
 }
 
 /// `colors.supportsColor()` of the `colors` package patchright bundles, called without a stream:
@@ -550,6 +737,18 @@ mod tests {
             "\nCall log:\n  - waiting for locator('#missing').first()\n"
         );
         assert_eq!(format_call_log(&[]), "");
+        let hidden = "  locator resolved to hidden <div id=\"h\">x</div>";
+        let mut lines = vec!["waiting for locator('#h') to be visible".to_owned()];
+        lines.extend(std::iter::repeat_n(hidden.to_owned(), 5));
+        assert_eq!(
+            call_log(&lines, true),
+            "\nCall log:\n\u{1b}[2m  - waiting for locator('#h') to be visible\u{1b}[22m\n\u{1b}[2m    5 \u{d7} locator resolved to hidden <div id=\"h\">x</div>\u{1b}[22m\n"
+        );
+        let pair = ["a", "  b", "a", "  b"].map(str::to_owned);
+        assert_eq!(
+            call_log(&pair, true),
+            "\nCall log:\n\u{1b}[2m  2 \u{d7} a\u{1b}[22m\n\u{1b}[2m      - b\u{1b}[22m\n"
+        );
     }
 
     #[test]

@@ -87,8 +87,7 @@
             "Storage.getCookies"
           ],
           "page": [
-            "DOM.querySelectorAll",
-            "Runtime.runIfWaitingForDebugger"
+            "DOM.querySelectorAll"
           ]
         },
         "browser_set_cookies": {

@@ -19,5 +19,16 @@
   "browser_evaluate",
   "browser_frame_evaluate",
   "browser_frames",
-  "browser_scroll_to_bottom"
+  "browser_scroll_to_bottom",
+  "browser_wait",
+  "browser_wait_for_selector",
+  "browser_wait_for_load",
+  "browser_wait_for_url",
+  "browser_wait_for_function",
+  "browser_aria_snapshot",
+  "devtools_context",
+  "challenge_status",
+  "wait_for_human_verification",
+  "safe_open_url",
+  "stop_profile"
 ]

@@ -6,10 +6,13 @@
 
 use crate::cdp::{self, browser::Browser, eval::Target, selector::Search};
 use crate::checkpoint;
-use crate::js::{self, truthy};
-use crate::tools::Api;
+use crate::js::{self, prop, truthy};
+use crate::lifecycle::{find_running, opt};
+use crate::tools::{Api, profile_summary};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::time::Instant;
 
 /// The browser tools this binary serves when `SHARDX_MCP_BROWSER=rust`.
 pub static PORTED: LazyLock<Vec<String>> = LazyLock::new(|| {
@@ -54,6 +57,9 @@ const ELEMENT_STATE: &str = r#"(injected, elements, state) => {
   if (r.received === "error:notconnected") throw injected.createStacklessError("Element is not attached to the DOM");
   return r.matches;
 }"#;
+
+const ARIA_SNAPSHOT: &str =
+    r#"(injected, elements) => injected.ariaSnapshot(elements[0], { mode: "default" })"#;
 
 struct Ctx {
     profile: String,
@@ -122,6 +128,14 @@ impl Ctx {
         .locate(selector, search, action, arg)
         .await
         .map_err(|e| format!("{api}: {e}"))
+    }
+
+    fn target<'a>(&'a self, frame: &'a str) -> Target<'a> {
+        Target {
+            browser: &self.browser,
+            page: &self.page,
+            frame,
+        }
     }
 
     async fn count(&self, selector: &str) -> Result<usize, String> {
@@ -199,32 +213,35 @@ pub fn classify(headers: Option<&Value>, title: &str, body: &str, turnstile: boo
 }
 
 async fn challenge_status(c: &Ctx, headers: Option<&Value>) -> Value {
-    let title = c.title().await.unwrap_or_default();
-    let body = c
-        .locate(
+    // One world and injected script for the three reads, which run together as index.js's
+    // `Promise.all`.
+    if let Ok(frame) = c.main() {
+        let _ = c.target(&frame).injected().await;
+    }
+    let (title, body, turnstile) = tokio::join!(
+        c.title(),
+        c.locate(
             "locator.innerText",
             "body",
             Search::Wait(2000),
             INNER_TEXT,
             Value::Null,
-        )
-        .await
-        .ok()
-        .flatten()
-        .map(|v| js::string(Some(&v)))
-        .unwrap_or_default();
-    let turnstile = c
-        .locate(
+        ),
+        c.locate(
             "locator.isVisible",
             "iframe[src*=\"challenges.cloudflare.com\"], .cf-turnstile >> nth=0",
             Search::Custom,
             "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches",
             Value::Null,
         )
-        .await
+    );
+    let title = title.unwrap_or_default();
+    let body = body
         .ok()
         .flatten()
-        .is_some_and(|v| v == json!(true));
+        .map(|v| js::string(Some(&v)))
+        .unwrap_or_default();
+    let turnstile = turnstile.ok().flatten().is_some_and(|v| v == json!(true));
     let mut status = classify(headers, &title, &body, turnstile);
     let o = status.as_object_mut().expect("classify returns an object");
     let url = if c.browser.is_closed(&c.page) {
@@ -270,8 +287,382 @@ async fn update_challenge_status(
     status
 }
 
+/// `existingPageFor(profileId, { autostart: false })`: the page to inspect, never a new one.
+async fn existing_page_for(api: &Api, profile: &str) -> Result<Option<Ctx>, String> {
+    let browser = cdp::browser_for(api, profile, false, false).await?;
+    Ok(browser.existing_page().map(|page| Ctx {
+        profile: profile.to_owned(),
+        browser,
+        page,
+    }))
+}
+
+/// What `waitForChallengeClear` returns.
+struct Cleared {
+    challenge: Value,
+    waited: bool,
+    timed_out: bool,
+    elapsed_ms: f64,
+}
+
+/// `waitForChallengeClear` from mcp/challenge.js: `check` again every `interval_ms` while a
+/// challenge is detected, the page is open and time is left.
+async fn wait_for_challenge_clear<C, S>(
+    initial: Value,
+    timeout_ms: f64,
+    interval_ms: f64,
+    now: impl Fn() -> f64,
+    sleep: impl Fn(f64) -> S,
+    mut check: impl FnMut() -> C,
+    is_closed: impl Fn() -> bool,
+) -> Cleared
+where
+    C: Future<Output = Value>,
+    S: Future<Output = ()>,
+{
+    let started = now();
+    let deadline = started + timeout_ms;
+    let detected = |c: &Value| truthy(opt(Some(c), "detected"));
+    let mut challenge = initial;
+    let waited = detected(&challenge);
+    while detected(&challenge) && !is_closed() && now() < deadline {
+        sleep(interval_ms.min((deadline - now()).max(1.0))).await;
+        challenge = check().await;
+    }
+    Cleared {
+        timed_out: detected(&challenge) && now() >= deadline,
+        elapsed_ms: now() - started,
+        challenge,
+        waited,
+    }
+}
+
+/// What `waitForVerification` returns.
+struct Verification {
+    cleared: Cleared,
+    page_closed: bool,
+    resumed: bool,
+}
+
+/// `waitForVerification(profileId, page, initialChallenge, timeoutMs, operation)`.
+async fn wait_for_verification(
+    api: &Api,
+    c: &Ctx,
+    initial: Value,
+    timeout_ms: f64,
+    operation: &str,
+) -> Verification {
+    if let Ok((_, session)) = c.browser.main_frame(&c.page) {
+        let _ = c
+            .browser
+            .conn
+            .send(Some(&session), "Page.bringToFront", json!({}))
+            .await;
+    }
+    let base = Instant::now();
+    let closed = || !c.browser.connected() || c.browser.is_closed(&c.page);
+    let mut cleared = wait_for_challenge_clear(
+        initial,
+        timeout_ms,
+        1000.0,
+        || base.elapsed().as_millis() as f64,
+        |ms| tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)),
+        || challenge_status(c, None),
+        closed,
+    )
+    .await;
+    if closed() {
+        cleared.timed_out = false;
+        return Verification {
+            cleared,
+            page_closed: true,
+            resumed: false,
+        };
+    }
+    cleared.challenge = update_challenge_status(api, c, None, operation).await;
+    let detected = cleared.challenge["detected"] == json!(true);
+    cleared.timed_out = detected && cleared.timed_out;
+    let resumed = cleared.waited && !detected;
+    Verification {
+        cleared,
+        page_closed: false,
+        resumed,
+    }
+}
+
+/// `timeout_ms ?? 30000` as Playwright takes it: 0 waits forever.
+fn wait_timeout(a: &Map<String, Value>) -> Option<f64> {
+    let t = a
+        .get("timeout_ms")
+        .and_then(Value::as_f64)
+        .unwrap_or(30000.0);
+    (t != 0.0).then_some(t)
+}
+
+/// The profile tools that look at a running profile without `pageFor`.
+async fn run_profile_tool(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, String> {
+    match tool {
+        "safe_open_url" => safe_open_url(api, a).await,
+        "challenge_status" | "wait_for_human_verification" => human_check(api, tool, &a).await,
+        "devtools_context" => devtools_context(api, &a).await,
+        _ => {
+            // stop_profile
+            let id = js::string(a.get("id"));
+            cdp::close(&id).await;
+            api.call(reqwest::Method::POST, &format!("/profiles/{id}/stop"), None)
+                .await
+        }
+    }
+}
+
+/// `challenge_status` and `wait_for_human_verification`: read-only, never start the profile.
+async fn human_check(api: &Api, tool: &str, a: &Map<String, Value>) -> Result<Value, String> {
+    let wait = tool == "wait_for_human_verification";
+    let profile = api.resolve_profile(a).await?;
+    let id = prop(&profile, "id")?.cloned();
+    let summary = profile_summary(&profile, None)?;
+    let running = api.get("/running").await?;
+    let entry = find_running(&running, id.as_ref(), "running")?;
+    let cdp_ready = truthy(opt(opt(entry, "cdp"), "http_url"));
+    let not_ready = |reason: &str, running: bool, cdp_ready: bool| {
+        if wait {
+            let next = if cdp_ready {
+                "Open the target page in the visible browser, then call this tool again."
+            } else {
+                "Start a visible CDP-enabled profile with ensure_profile_started, then open the target page again."
+            };
+            json!({ "profile": summary, "running": running, "cdp_ready": cdp_ready, "challenge_cleared": false, "waited": false, "reason": reason, "next_step": next })
+        } else {
+            json!({ "profile": summary, "running": running, "cdp_ready": cdp_ready, "checked": false, "reason": reason, "challenge": null })
+        }
+    };
+    if entry.is_none() {
+        return Ok(not_ready("profile_not_running", false, false));
+    }
+    if !cdp_ready {
+        return Ok(not_ready("cdp_unavailable", true, false));
+    }
+    let Some(c) = existing_page_for(api, &js::string(id.as_ref())).await? else {
+        return Ok(not_ready("no_page", true, true));
+    };
+    if !wait {
+        let challenge = update_challenge_status(api, &c, None, tool).await;
+        return Ok(
+            json!({ "profile": summary, "running": true, "cdp_ready": true, "checked": true, "challenge": challenge }),
+        );
+    }
+    let initial = update_challenge_status(api, &c, None, tool).await;
+    let timeout = a
+        .get("timeout_ms")
+        .and_then(Value::as_f64)
+        .unwrap_or(120000.0);
+    let w = wait_for_verification(api, &c, initial, timeout, tool).await;
+    let r = &w.cleared;
+    if w.page_closed {
+        return Ok(
+            json!({ "profile": summary, "running": true, "cdp_ready": true, "challenge_cleared": false, "waited": r.waited, "timed_out": false, "elapsed_ms": r.elapsed_ms, "reason": "page_closed", "challenge": r.challenge }),
+        );
+    }
+    let detected = r.challenge["detected"] == json!(true);
+    let mut out = json!({ "profile": summary, "running": true, "cdp_ready": true, "challenge_cleared": !detected, "waited": r.waited, "timed_out": r.timed_out, "elapsed_ms": r.elapsed_ms, "challenge": r.challenge });
+    if detected {
+        out["next_step"] = json!(
+            "Complete verification manually in the visible browser, then call this tool again."
+        );
+    }
+    Ok(out)
+}
+
+/// `safe_open_url`: the URL check comes before any profile is resolved or started.
+async fn safe_open_url(api: &Api, a: Map<String, Value>) -> Result<Value, String> {
+    let url = reqwest::Url::parse(&js::string(a.get("url"))).map_err(|_| "Invalid URL")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("safe_open_url only supports http(s) URLs".to_owned());
+    }
+    let profile = api.resolve_profile(&a).await?;
+    let id = prop(&profile, "id")?.cloned();
+    let headless = truthy(a.get("headless"));
+    let timeout = a
+        .get("verification_timeout_ms")
+        .and_then(Value::as_f64)
+        .unwrap_or(if headless { 0.0 } else { 120000.0 });
+    let (api2, name, url) = (api.clone(), js::string(id.as_ref()), url.to_string());
+    let open = async move { safe_open(&api2, &name, &url, headless, timeout).await };
+    let (r, lifecycle) = api.run_lifecycle(&a, id, open).await?;
+    Ok(json!({
+        "profile": profile_summary(&profile, None)?,
+        "url": r["url"],
+        "title": r["title"],
+        "challenge": r["challenge"],
+        "verification": r["verification"],
+        "self_healed": null,
+        "lifecycle": lifecycle,
+    }))
+}
+
+/// The `open` step of `safe_open_url`: `navigateActivePage`, the challenge check and the wait
+/// for a person to clear it.
+async fn safe_open(
+    api: &Api,
+    profile: &str,
+    url: &str,
+    headless: bool,
+    timeout: f64,
+) -> Result<Value, String> {
+    let browser = cdp::browser_for(api, profile, false, headless).await?;
+    let page = browser.page().await?;
+    let c = Ctx {
+        profile: profile.to_owned(),
+        browser,
+        page,
+    };
+    let headers = cdp::goto(&c.browser, &c.page, url, 60000)
+        .await
+        .map_err(|e| format!("page.goto: {e}"))?;
+    let (_, session) = c
+        .browser
+        .main_frame(&c.page)
+        .map_err(|e| format!("page.bringToFront: {e}"))?;
+    c.browser
+        .conn
+        .send(Some(&session), "Page.bringToFront", json!({}))
+        .await
+        .map_err(|e| format!("page.bringToFront: {e}"))?;
+    c.browser.with(|s| s.active = Some(c.page.clone()));
+    let mut challenge = update_challenge_status(api, &c, headers.as_ref(), "safe_open_url").await;
+    let mut verification = Value::Null;
+    if challenge["detected"] == json!(true) && timeout > 0.0 {
+        let w = wait_for_verification(api, &c, challenge, timeout, "safe_open_url").await;
+        if w.page_closed {
+            return Err("verification page closed while waiting".to_owned());
+        }
+        let r = w.cleared;
+        challenge = r.challenge;
+        verification = json!({ "paused": r.waited, "resumed": w.resumed, "timed_out": r.timed_out, "elapsed_ms": r.elapsed_ms });
+    }
+    let url = c.browser.page_url(&c.page);
+    let title = c.title().await.map_err(|e| format!("page.title: {e}"))?;
+    Ok(json!({ "url": url, "title": title, "challenge": challenge, "verification": verification }))
+}
+
+/// `targetSummary(cdp, target)`.
+fn target_summary(base: Option<&reqwest::Url>, t: &Value) -> Value {
+    let or = |k: &str, default: Value| {
+        t.get(k)
+            .filter(|v| truthy(Some(v)))
+            .cloned()
+            .unwrap_or(default)
+    };
+    let frontend = t
+        .get("devtoolsFrontendUrl")
+        .filter(|v| truthy(Some(v)))
+        .map(|rel| {
+            base.and_then(|b| b.join(&js::string(Some(rel))).ok())
+                .map_or(Value::Null, |u| json!(u.to_string()))
+        });
+    js::object([
+        ("id", t.get("id").cloned()),
+        ("type", t.get("type").cloned()),
+        ("title", Some(or("title", json!("")))),
+        ("url", Some(or("url", json!("")))),
+        ("attached", Some(json!(truthy(t.get("attached"))))),
+        (
+            "web_socket_debugger_url",
+            Some(or("webSocketDebuggerUrl", Value::Null)),
+        ),
+        (
+            "devtools_frontend_url",
+            Some(frontend.unwrap_or(Value::Null)),
+        ),
+    ])
+}
+
+/// `devtools_context`: the CDP endpoint (starting the profile when needed) and its page targets,
+/// without connecting to the browser.
+async fn devtools_context(api: &Api, a: &Map<String, Value>) -> Result<Value, String> {
+    let profile = api.resolve_profile(a).await?;
+    let id = js::string(prop(&profile, "id")?);
+    let cdp = api
+        .cdp_endpoint(&id, true, truthy(a.get("headless")))
+        .await?;
+    let base = reqwest::Url::parse(&js::string(cdp.get("http_url"))).ok();
+    let list = base
+        .as_ref()
+        .and_then(|b| b.join("/json/list").ok())
+        .ok_or("Invalid URL")?;
+    let res = api
+        .http
+        .get(list)
+        .send()
+        .await
+        .map_err(|_| "fetch failed")?;
+    let status = res.status();
+    let raw = res.bytes().await.map_err(|_| "terminated")?;
+    if !status.is_success() {
+        return Err(format!("CDP /json/list → HTTP {}", status.as_u16()));
+    }
+    let raw: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    let targets: Vec<Value> = raw
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("type") == Some(&json!("page")))
+        .map(|t| target_summary(base.as_ref(), t))
+        .collect();
+    let mut current = targets
+        .iter()
+        .find(|t| {
+            let url = js::string(t.get("url"));
+            !url.is_empty() && !url.starts_with("devtools://")
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    let active = cdp::existing(&id).and_then(|browser| {
+        let page = browser.with(|s| s.active.clone())?;
+        (!browser.is_closed(&page)).then(|| Ctx {
+            profile: id.clone(),
+            browser,
+            page,
+        })
+    });
+    if let Some(c) = active {
+        let url = c.browser.page_url(&c.page);
+        let target = targets.iter().find(|t| js::string(t.get("url")) == url);
+        let mut entry = target.cloned().unwrap_or_else(|| json!({}));
+        let fallback = target.map_or(json!(""), |t| {
+            t.get("title")
+                .filter(|v| truthy(Some(v)))
+                .cloned()
+                .unwrap_or(json!(""))
+        });
+        entry["url"] = json!(url);
+        entry["title"] = c.title().await.map_or(fallback, |t| json!(t));
+        current = entry;
+    }
+    Ok(json!({
+        "profile": js::object([
+            ("id", profile.get("id").cloned()),
+            ("name", profile.get("name").cloned()),
+            ("running", Some(json!(true))),
+        ]),
+        "cdp": cdp,
+        "targets": targets,
+        "current": current,
+    }))
+}
+
 /// Runs a validated call of a ported browser tool.
 pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, String> {
+    if matches!(
+        tool,
+        "safe_open_url"
+            | "challenge_status"
+            | "wait_for_human_verification"
+            | "devtools_context"
+            | "stop_profile"
+    ) {
+        return run_profile_tool(api, tool, a).await;
+    }
     let s = |k: &str| js::string(a.get(k));
     let profile = s("profile_id");
     let headless = tool == "browser_navigate" && truthy(a.get("headless"));
@@ -456,6 +847,70 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 .map_err(|e| format!("frame.evaluate: {e}"))?;
             eval_text(r.as_ref())
         }
+        "browser_wait" => {
+            let ms = a.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
+            tokio::time::sleep(cdp::node_delay(ms)).await;
+            Ok(json!(format!("waited {}ms", s("ms"))))
+        }
+        "browser_wait_for_selector" => {
+            let state = a.get("state").and_then(Value::as_str).unwrap_or("visible");
+            let frame = c.main().map_err(|e| format!("page.waitForSelector: {e}"))?;
+            c.target(&frame)
+                .wait_for_state(&s("selector"), state, wait_timeout(&a))
+                .await
+                .map_err(|e| format!("page.waitForSelector: {e}"))?;
+            Ok(json!(format!("ready: {}", s("selector"))))
+        }
+        "browser_wait_for_load" => {
+            let state = a.get("state").and_then(Value::as_str).unwrap_or("load");
+            cdp::wait_for_load_state(&c.browser, &c.page, state)
+                .await
+                .map_err(|e| format!("page.waitForLoadState: {e}"))?;
+            Ok(json!(format!("load state: {state}")))
+        }
+        "browser_wait_for_url" => {
+            let timeout = a
+                .get("timeout_ms")
+                .and_then(Value::as_f64)
+                .unwrap_or(30000.0);
+            cdp::wait_for_url(&c.browser, &c.page, &s("url"), timeout)
+                .await
+                .map_err(|e| format!("page.waitForURL: {e}"))?;
+            Ok(json!({ "url": c.browser.page_url(&c.page) }))
+        }
+        "browser_wait_for_function" => {
+            let timeout = wait_timeout(&a);
+            let frame = c.main().map_err(|e| format!("page.waitForFunction: {e}"))?;
+            let met = c
+                .target(&frame)
+                .wait_for_function(
+                    &s("expression"),
+                    timeout.map(|t| Instant::now() + cdp::node_delay(t)),
+                )
+                .await
+                .map_err(|e| format!("page.waitForFunction: {e}"))?;
+            if !met {
+                let t = js::string(timeout.map(|t| json!(t)).as_ref());
+                return Err(format!("page.waitForFunction: Timeout {t}ms exceeded."));
+            }
+            Ok(json!("condition met"))
+        }
+        "browser_aria_snapshot" => {
+            let selector = match a.get("selector").filter(|v| truthy(Some(v))) {
+                Some(sel) => first(&js::string(Some(sel))),
+                None => "body".to_owned(),
+            };
+            let r = c
+                .locate(
+                    "locator.ariaSnapshot",
+                    &selector,
+                    Search::Wait(DEFAULT_TIMEOUT),
+                    ARIA_SNAPSHOT,
+                    Value::Null,
+                )
+                .await?;
+            Ok(r.unwrap_or_default())
+        }
         _ => Err(format!("browser tool {tool} is not ported to Rust yet")),
     }
 }
@@ -559,9 +1014,149 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn challenge_waits_follow_challenge_js() {
+        let clock = std::cell::Cell::new(0.0);
+        let run = |timeout: f64, after: Value| {
+            clock.set(0.0);
+            wait_for_challenge_clear(
+                json!({ "detected": true, "kind": "interstitial" }),
+                timeout,
+                1000.0,
+                || clock.get(),
+                |ms| {
+                    clock.set(clock.get() + ms);
+                    std::future::ready(())
+                },
+                move || std::future::ready(after.clone()),
+                || false,
+            )
+        };
+        let cleared = run(5000.0, json!({ "detected": false, "kind": null })).await;
+        assert!(cleared.waited && !cleared.timed_out);
+        assert_eq!(cleared.challenge["detected"], false);
+        assert_eq!(cleared.elapsed_ms, 1000.0);
+        let stuck = run(1000.0, json!({ "detected": true, "kind": "turnstile" })).await;
+        assert!(stuck.waited && stuck.timed_out);
+        assert_eq!(stuck.challenge["kind"], "turnstile");
+        let clear = wait_for_challenge_clear(
+            json!({ "detected": false }),
+            1000.0,
+            1000.0,
+            || 0.0,
+            |_| std::future::ready(()),
+            || std::future::ready(Value::Null),
+            || false,
+        )
+        .await;
+        assert!(!clear.waited && !clear.timed_out && clear.elapsed_ms == 0.0);
+    }
+
+    /// A launcher on loopback: `routes` are "METHOD /path" with a status and a body, else 404.
+    async fn launcher(
+        routes: &'static [(&'static str, u16, &'static str)],
+    ) -> (Api, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = calls.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 4096];
+                let n = conn.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let call: Vec<_> = head.split(' ').take(2).collect();
+                let call = call.join(" ");
+                log.lock().unwrap().push(call.clone());
+                let (status, body) = routes
+                    .iter()
+                    .find(|(c, ..)| *c == call)
+                    .map_or((404, "{}"), |(_, s, b)| (*s, *b));
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(reply.as_bytes()).await;
+            }
+        });
+        let api = Api {
+            base,
+            token: String::new(),
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            lifecycles: Arc::default(),
+        };
+        (api, calls)
+    }
+
+    #[tokio::test]
+    async fn safe_open_url_checks_the_url_first_and_reports_failed_restores() {
+        let call = |api: Api, args: Value| async move {
+            let a = crate::tools::validate("safe_open_url", args.as_object().unwrap()).unwrap();
+            run(&api, "safe_open_url", a).await
+        };
+        let (api, calls) = launcher(&[]).await;
+        let bad = json!({ "profile_id": "so", "url": "file:///etc/hosts" });
+        assert_eq!(
+            call(api.clone(), bad).await.unwrap_err(),
+            "safe_open_url only supports http(s) URLs"
+        );
+        let bad = json!({ "profile_id": "so", "url": "not a url" });
+        assert_eq!(call(api, bad).await.unwrap_err(), "Invalid URL");
+        assert!(calls.lock().unwrap().is_empty());
+
+        const HEALTH: (&str, u16, &str) = (
+            "GET /health",
+            200,
+            r#"{"capabilities":["launch-instance-ownership-v1"]}"#,
+        );
+        const REFUSED: (&str, u16, &str) = (
+            "POST /profiles/so/stop-if-launch-instance",
+            409,
+            r#"{"error":"launch instance changed"}"#,
+        );
+        // Its own profile id: the CDP cache is shared with the other tests.
+        let url = json!({ "profile_id": "so", "url": "http://127.0.0.1:9/" });
+        // Started, but the open fails and the stop is refused: both are reported.
+        let (api, _) = launcher(&[
+            ("GET /running", 200, "[]"),
+            HEALTH,
+            (
+                "POST /profiles/so/start",
+                200,
+                r#"{"pid":5,"launch_instance_token":"t","cdp":{"http_url":"http://127.0.0.1:9"}}"#,
+            ),
+            REFUSED,
+        ])
+        .await;
+        assert_eq!(
+            call(api, url.clone()).await.unwrap_err(),
+            "profile so is not running with CDP (stop/restart it through MCP or the Automation API to enable DevTools); \
+             restoration failed: POST /profiles/so/stop-if-launch-instance → launch instance changed"
+        );
+        // Started without CDP, and the cleanup stop is refused.
+        let (api, _) = launcher(&[
+            ("GET /running", 200, "[]"),
+            HEALTH,
+            (
+                "POST /profiles/so/start",
+                200,
+                r#"{"pid":5,"launch_instance_token":"t"}"#,
+            ),
+            REFUSED,
+        ])
+        .await;
+        assert_eq!(
+            call(api, url).await.unwrap_err(),
+            "profile so did not start with CDP; startup cleanup failed: \
+             POST /profiles/so/stop-if-launch-instance → launch instance changed"
+        );
+    }
+
     #[test]
     fn ported_tools_are_browser_tools() {
-        assert_eq!(PORTED.len(), 21);
+        assert_eq!(PORTED.len(), 32);
         for tool in PORTED.iter() {
             assert!(!crate::tools::RUST_TOOLS.contains(&tool.as_str()), "{tool}");
         }

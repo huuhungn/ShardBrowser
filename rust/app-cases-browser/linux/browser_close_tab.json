@@ -92,6 +92,7 @@
             "Target.closeTarget"
           ],
           "page": [
+            "DOM.getFrameOwner",
             "Runtime.runIfWaitingForDebugger"
           ]
         },
@@ -222,7 +223,6 @@
             "Target.closeTarget"
           ],
           "page": [
-            "DOM.getFrameOwner",
             "Runtime.runIfWaitingForDebugger"
           ]
         },

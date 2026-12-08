@@ -64,6 +64,10 @@ enum Ty {
     Limit,
     /// `z.number().int().min(0).max(60000)`
     SettleMs,
+    /// `z.number().int().min(min).max(max)`
+    IntIn(u32, u32),
+    /// `z.enum([...])`
+    OneOf(&'static [&'static str]),
     Platform,
     ProxyKind,
     Strings,
@@ -227,6 +231,63 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("frame", Str, REQ),
             ("expression", Str, REQ),
         ],
+        "safe_open_url" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("url", Str, REQ),
+            ("headless", Bool, OPT),
+            ("keep_running", Bool, OPT),
+            ("verification_timeout_ms", IntIn(0, 600000), OPT),
+        ],
+        "challenge_status" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+        ],
+        "wait_for_human_verification" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("timeout_ms", IntIn(1000, 600000), OPT),
+        ],
+        "devtools_context" => &[
+            ("profile_id", Str, OPT),
+            ("profile_query", Str, OPT),
+            ("exact", Bool, OPT),
+            ("headless", Bool, OPT),
+        ],
+        "stop_profile" => &[("id", Str, REQ)],
+        "browser_wait_for_selector" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            (
+                "state",
+                OneOf(&["attached", "detached", "visible", "hidden"]),
+                OPT,
+            ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_wait_for_load" => &[
+            ("profile_id", Str, REQ),
+            (
+                "state",
+                OneOf(&["load", "domcontentloaded", "networkidle"]),
+                OPT,
+            ),
+        ],
+        "browser_wait" => &[("profile_id", Str, REQ), ("ms", Num, REQ)],
+        "browser_wait_for_url" => &[
+            ("profile_id", Str, REQ),
+            ("url", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_wait_for_function" => &[
+            ("profile_id", Str, REQ),
+            ("expression", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_aria_snapshot" => &[("profile_id", Str, REQ), ("selector", Str, OPT)],
         _ => &[],
     }
 }
@@ -265,6 +326,7 @@ pub fn validate(tool: &str, args: &Map<String, Value>) -> Result<Map<String, Val
                 let expected = match ty {
                     Bool => "boolean",
                     Strings => "array",
+                    Num => "number",
                     _ => "string",
                 };
                 issues.push(format!("{} at {key}", invalid_type(expected, None)));
@@ -289,7 +351,7 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
         Str if !v.is_string() => Some(invalid_type("string", Some(v))),
         Bool if !v.is_boolean() => Some(invalid_type("boolean", Some(v))),
         Num if !v.is_number() => Some(invalid_type("number", Some(v))),
-        Limit | SettleMs => match v.as_f64() {
+        Limit | SettleMs | IntIn(..) => match v.as_f64() {
             None => Some(invalid_type("number", Some(v))),
             Some(n) if n.fract() != 0.0 => Some(invalid_type("int", Some(v))),
             Some(n) => {
@@ -301,9 +363,19 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
                     (SettleMs, n) if n > 60000.0 => Some("Too big: expected number to be <=60000"),
                     _ => None,
                 };
+                let range = match ty {
+                    IntIn(min, _) if n < f64::from(min) => {
+                        Some(format!("Too small: expected number to be >={min}"))
+                    }
+                    IntIn(_, max) if n > f64::from(max) => {
+                        Some(format!("Too big: expected number to be <={max}"))
+                    }
+                    _ => None,
+                };
                 for message in safe_int_range(n)
                     .into_iter()
                     .chain(bound.map(str::to_owned))
+                    .chain(range)
                 {
                     issues.push(format!("{message} at {path}"));
                 }
@@ -311,6 +383,7 @@ fn check(ty: Ty, v: &Value, path: &str, issues: &mut Vec<String>) -> Value {
             }
         },
         Platform if !v.as_str().is_some_and(|s| PLATFORMS.contains(&s)) => Some(one_of(PLATFORMS)),
+        OneOf(values) if !v.as_str().is_some_and(|s| values.contains(&s)) => Some(one_of(values)),
         ProxyKind if !v.as_str().is_some_and(|s| PROXY_KINDS.contains(&s)) => {
             Some(one_of(PROXY_KINDS))
         }
@@ -496,7 +569,12 @@ impl Api {
         let _ = self.lifecycles.subscribe().wait_for(|n| *n == 0).await;
     }
 
-    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+    pub(crate) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
         self.request(method, path, body).await.map_err(|(_, e)| e)
     }
 
@@ -586,7 +664,7 @@ impl Api {
         }
     }
 
-    async fn get(&self, path: &str) -> Result<Value, String> {
+    pub(crate) async fn get(&self, path: &str) -> Result<Value, String> {
         self.call(Method::GET, path, None).await
     }
 
@@ -819,7 +897,7 @@ impl Api {
         Ok(matches)
     }
 
-    async fn resolve_profile(&self, a: &Map<String, Value>) -> Result<Value, String> {
+    pub(crate) async fn resolve_profile(&self, a: &Map<String, Value>) -> Result<Value, String> {
         if let Some(id) = a.get("profile_id").filter(|v| truthy(Some(v))) {
             return Ok(json!({ "id": id, "match": "id" }));
         }
@@ -881,6 +959,19 @@ impl Api {
         path: String,
         body: Value,
     ) -> Result<(Value, Value), String> {
+        let api = self.clone();
+        let open = async move { api.call(Method::POST, &path, Some(body)).await };
+        self.run_lifecycle(a, id, open).await
+    }
+
+    /// Runs `open` inside the safe-open lifecycle for the resolved profile `id`, in a task of
+    /// its own (see `lifecycle`).
+    pub(crate) async fn run_lifecycle(
+        &self,
+        a: &Map<String, Value>,
+        id: Option<Value>,
+        open: impl Future<Output = Result<Value, String>> + Send + 'static,
+    ) -> Result<(Value, Value), String> {
         let profile = Owned {
             api: self.clone(),
             id,
@@ -890,7 +981,6 @@ impl Api {
         let running = Running(self.lifecycles.clone());
         tokio::spawn(async move {
             let _running = running;
-            let open = profile.api.call(Method::POST, &path, Some(body));
             lifecycle::run(&profile, profile.id.as_ref(), headless, keep, open).await
         })
         .await
@@ -1038,10 +1128,12 @@ impl Launcher for Owned {
             js::string(self.id.as_ref())
         );
         let body = json!({ "expected_pid": pid, "launch_instance_token": token });
-        self.api
-            .request(Method::POST, &path, Some(body))
-            .await
-            .map(drop)
+        let stopped = self.api.request(Method::POST, &path, Some(body)).await;
+        // `stopStartedProfile` drops the cached connection unless the stop was refused (409).
+        if !matches!(stopped, Err((409, _))) {
+            crate::cdp::forget(&js::string(self.id.as_ref()));
+        }
+        stopped.map(drop)
     }
 }
 
@@ -1113,7 +1205,7 @@ fn match_profile(
     })
 }
 
-fn profile_summary(profile: &Value, m: Option<&'static str>) -> Result<Value, String> {
+pub(crate) fn profile_summary(profile: &Value, m: Option<&'static str>) -> Result<Value, String> {
     let field = |k| prop(profile, k).map(|v| v.cloned());
     Ok(js::object([
         ("id", field("id")?),
@@ -1235,6 +1327,39 @@ mod tests {
             "Invalid option: expected one of \"Windows\"|\"macOS\"|\"Linux\" at platform\n\
              Invalid input: expected string, received number at extensions[1]"
         ));
+    }
+
+    #[test]
+    fn browser_tool_shapes_word_issues_like_zod() {
+        let issue = |tool: &str, v: Value| {
+            let e = validate(tool, &args(v)).unwrap_err();
+            e.split_once(&format!("tool {tool}: "))
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        assert_eq!(
+            issue("browser_wait", json!({"profile_id": "p"})),
+            "Invalid input: expected number, received undefined at ms"
+        );
+        assert_eq!(
+            issue(
+                "browser_wait_for_selector",
+                json!({"profile_id": "p", "selector": "a", "state": "gone"})
+            ),
+            "Invalid option: expected one of \"attached\"|\"detached\"|\"visible\"|\"hidden\" at state"
+        );
+        assert_eq!(
+            issue("wait_for_human_verification", json!({"timeout_ms": 5})),
+            "Too small: expected number to be >=1000 at timeout_ms"
+        );
+        assert_eq!(
+            issue(
+                "safe_open_url",
+                json!({"url": "x", "verification_timeout_ms": 600001})
+            ),
+            "Too big: expected number to be <=600000 at verification_timeout_ms"
+        );
     }
 
     #[test]

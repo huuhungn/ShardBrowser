@@ -560,7 +560,9 @@
         "DOM.resolveNode",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
         "Fetch.enable",
+        "Fetch.failRequest",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -2382,7 +2384,6 @@
     },
     "browser_unmock": {
       "page": [
-        "DOM.getFrameOwner",
         "Fetch.disable",
         "Network.setCacheDisabled",
         "Runtime.runIfWaitingForDebugger"
