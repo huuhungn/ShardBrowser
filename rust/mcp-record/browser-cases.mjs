@@ -142,6 +142,17 @@ export const cases = [
     c("browser_wait_for_selector", { selector: "#vanish", state: "attached", timeout_ms: 2000 }),
   ]),
   t("browser_wait_for_selector", "timeout", [go("index.html"), c("browser_wait_for_selector", { selector: "#never", timeout_ms: 500 })]),
+  // Node runs a timer over 2^31-1 ms after 1 ms: such a timeout is reported at once.
+  t("browser_wait_for_selector", "huge-timeout", [
+    go("index.html"),
+    c("browser_wait_for_selector", { selector: "#never", timeout_ms: 1e23 }),
+    c("browser_wait_for_function", { expression: "window.neverSet === 1", timeout_ms: 1e23 }),
+  ]),
+  // The page navigates to form.html while the wait runs.
+  t("browser_wait_for_selector", "across-navigation", [go("wait.html?go"), c("browser_wait_for_selector", { selector: "#submit", timeout_ms: 5000 })]),
+  // Polls 0, 20, 50, 100, 100, then 500 ms apart: 9 fit in 2750 ms with room for 50 ms
+  // attempts, the 10th falls after it, and the call log folds their lines.
+  t("browser_wait_for_selector", "hidden-element", [go("index.html"), c("browser_wait_for_selector", { selector: "#hidden", timeout_ms: 2750 })]),
   t("browser_wait_for_load", "states", [go("index.html"), c("browser_wait_for_load"), c("browser_wait_for_load", { state: "domcontentloaded" })]),
   t("browser_wait_for_load", "networkidle", [go("wait.html"), c("browser_wait_for_load", { state: "networkidle" }), evaluate("window.readyFlag === true")]),
   t("browser_wait_for_url", "redirect", [go("wait.html?go"), c("browser_wait_for_url", { url: "**/form.html", timeout_ms: 5000 })]),
