@@ -194,11 +194,18 @@
     },
     "stop_profile": {
       "cdp": {},
-      "s2": null,
-      "s3": null,
-      "s4": null,
+      "s2": false,
+      "s3": {
+        "count": 0,
+        "marker": false
+      },
+      "s4": 0,
       "s5": null,
-      "s6": null,
+      "s6": {
+        "webdriver": true,
+        "chrome": "object",
+        "hasFocus": false
+      },
       "s7": null
     },
     "browser_navigate": {
@@ -3358,6 +3365,13 @@
     },
     "browser_capture_stop": {
       "cdp": {
+        "browser": [
+          "Browser.getVersion",
+          "Browser.setDownloadBehavior",
+          "Target.detachFromTarget",
+          "Target.getTargetInfo",
+          "Target.setAutoAttach"
+        ],
         "page": [
           "DOM.getDocument",
           "DOM.getFrameOwner",
@@ -3375,13 +3389,6 @@
           "Page.setFontFamilies",
           "Page.setLifecycleEventsEnabled",
           "Runtime.runIfWaitingForDebugger",
-          "Target.setAutoAttach"
-        ],
-        "browser": [
-          "Browser.getVersion",
-          "Browser.setDownloadBehavior",
-          "Target.detachFromTarget",
-          "Target.getTargetInfo",
           "Target.setAutoAttach"
         ],
         "child": [

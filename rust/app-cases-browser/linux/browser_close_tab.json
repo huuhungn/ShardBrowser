@@ -90,6 +90,9 @@
         "browser_close_tab": {
           "browser": [
             "Target.closeTarget"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_current_url": {
@@ -219,6 +222,7 @@
             "Target.closeTarget"
           ],
           "page": [
+            "DOM.getFrameOwner",
             "Runtime.runIfWaitingForDebugger"
           ]
         },
@@ -226,6 +230,7 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
+            "Runtime.evaluate",
             "Runtime.runIfWaitingForDebugger"
           ]
         },

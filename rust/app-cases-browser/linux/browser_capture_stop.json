@@ -211,7 +211,6 @@
             "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
-            "DOM.getDocument",
             "DOM.getFrameOwner",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",

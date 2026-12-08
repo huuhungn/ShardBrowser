@@ -2286,6 +2286,13 @@
       ]
     },
     "browser_capture_stop": {
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
+        "Target.setAutoAttach"
+      ],
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
@@ -2302,13 +2309,6 @@
         "Page.setFontFamilies",
         "Page.setLifecycleEventsEnabled",
         "Runtime.runIfWaitingForDebugger",
-        "Target.setAutoAttach"
-      ],
-      "browser": [
-        "Browser.getVersion",
-        "Browser.setDownloadBehavior",
-        "Target.detachFromTarget",
-        "Target.getTargetInfo",
         "Target.setAutoAttach"
       ],
       "child": [

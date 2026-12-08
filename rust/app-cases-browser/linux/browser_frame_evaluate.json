@@ -156,11 +156,6 @@
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
           ]
-        },
-        "browser_wait_for_load": {
-          "child": [
-            "Runtime.runIfWaitingForDebugger"
-          ]
         }
       }
     },
@@ -312,11 +307,6 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
-          ]
-        },
-        "browser_wait_for_load": {
-          "child": [
-            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
