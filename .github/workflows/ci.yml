@@ -406,7 +406,8 @@ jobs:
 
   # The 76 browser tools against Chromium pinned by rust/mcp-record/chromium-revision.txt: until
   # they are ported, the original Node server (5c991411) replays its own Linux goldens, and the
-  # drift guard keeps mcp/*.js what those goldens recorded. History is needed for both.
+  # drift guard keeps mcp/*.js what those goldens recorded. History is needed for both. The tools
+  # already ported replay and pass the stealth gate from the Rust binary too.
   mcp-browser:
     runs-on: ubuntu-22.04
     name: MCP browser tools (shard ${{ matrix.shard }}/3)
@@ -448,6 +449,34 @@ jobs:
       - name: Replay the original against the goldens
         shell: bash
         run: node rust/mcp-record/browser-harness.mjs replay original --shard ${{ matrix.shard }}/3 2>&1 | tee mcp-browser-replay.txt
+
+      - name: Vendored Playwright scripts match SOURCE.md
+        if: matrix.shard == 1
+        run: node rust/mcp-record/vendor-playwright.mjs --check
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/app -> target
+          key: mcp-browser
+
+      # The tools in rust/app/ported-browser-tools.json, served by Rust: the rest must refuse.
+      - name: Replay the Rust browser tools against the goldens
+        shell: bash
+        env:
+          SHARDX_MCP_BROWSER: rust
+        run: |
+          cargo build --release --locked --manifest-path rust/app/Cargo.toml
+          node rust/mcp-record/browser-harness.mjs replay rust/app/target/release/shardx-mcp --shard ${{ matrix.shard }}/3 2>&1 | tee -a mcp-browser-replay.txt
+
+      - name: Stealth gate on the Rust browser tools
+        shell: bash
+        env:
+          SHARDX_MCP_BROWSER: rust
+        run: node rust/mcp-record/browser-harness.mjs gate rust/app/target/release/shardx-mcp --shard ${{ matrix.shard }}/3 2>&1 | tee -a mcp-browser-replay.txt
 
       - name: Upload replay report
         if: failure()

@@ -423,10 +423,8 @@
         },
         "browser_navigate": {
           "page": [
-            "DOM.querySelectorAll",
             "Fetch.failRequest",
-            "Page.navigate",
-            "Runtime.runIfWaitingForDebugger"
+            "Page.navigate"
           ]
         }
       }

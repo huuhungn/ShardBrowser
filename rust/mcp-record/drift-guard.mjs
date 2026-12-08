@@ -25,8 +25,8 @@ const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
 const ported = new Set([...PR_A_TOOLS, ...(fs.existsSync(portedFile) ? JSON.parse(fs.readFileSync(portedFile, "utf8")) : [])]);
 // PR-M moved Motion onto a page session and re-recorded human_*. These are its hunks as ORIGINAL
 // line ranges of `git diff -U0 ORIGINAL PR_M`; a hunk at one of them must read exactly as in
-// PR_M. PR_M is the same commit as in browser-harness.mjs: for now PR-M's branch commit, re-pinned
-// to its merge commit in the next PR.
+// PR_M. PR_M is the same commit as in browser-harness.mjs (kept in main's history by #346's
+// merge commit).
 const PR_M = "5fd1c89a";
 const PR_M_HUNKS = { "mcp/index.js": ["221,2", "224,1", "226,2", "229,2", "1708,1", "1730,1", "1751,1", "1774,1"] };
 

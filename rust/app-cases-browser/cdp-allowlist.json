@@ -183,6 +183,7 @@
         "Page.createIsolatedWorld",
         "Page.enable",
         "Page.getFrameTree",
+        "Page.handleJavaScriptDialog",
         "Page.navigate",
         "Page.setFontFamilies",
         "Page.setLifecycleEventsEnabled",
@@ -652,8 +653,10 @@
         "Target.setAutoAttach"
       ],
       "child": [
+        "DOM.getFrameOwner",
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Runtime.callFunctionOn",
         "Runtime.evaluate",
         "Runtime.runIfWaitingForDebugger"
       ],
@@ -662,8 +665,10 @@
         "DOM.getDocument",
         "DOM.getFrameOwner",
         "DOM.querySelectorAll",
+        "DOM.resolveNode",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
         "Fetch.enable",
         "Fetch.failRequest",
         "Network.enable",
@@ -767,9 +772,14 @@
         "Target.setAutoAttach"
       ],
       "child": [
+        "DOM.describeNode",
+        "DOM.getFrameOwner",
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Runtime.callFunctionOn",
         "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
         "Runtime.runIfWaitingForDebugger"
       ],
       "page": [
@@ -806,9 +816,14 @@
         "Target.setAutoAttach"
       ],
       "child": [
+        "DOM.describeNode",
+        "DOM.getFrameOwner",
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Runtime.callFunctionOn",
         "Runtime.evaluate",
+        "Runtime.getProperties",
+        "Runtime.releaseObject",
         "Runtime.runIfWaitingForDebugger"
       ],
       "page": [
@@ -1526,9 +1541,15 @@
         "Target.setAutoAttach"
       ],
       "child": [
+        "DOM.describeNode",
+        "DOM.getBoxModel",
+        "DOM.getFrameOwner",
+        "DOM.resolveNode",
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Runtime.callFunctionOn",
         "Runtime.evaluate",
+        "Runtime.releaseObject",
         "Runtime.runIfWaitingForDebugger"
       ],
       "page": [
@@ -1540,7 +1561,9 @@
         "DOM.resolveNode",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
         "Fetch.enable",
+        "Fetch.failRequest",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
@@ -1551,6 +1574,7 @@
         "Page.setLifecycleEventsEnabled",
         "Runtime.callFunctionOn",
         "Runtime.evaluate",
+        "Runtime.getProperties",
         "Runtime.releaseObject",
         "Runtime.runIfWaitingForDebugger",
         "Target.setAutoAttach"
@@ -2106,15 +2130,20 @@
         "Target.setAutoAttach"
       ],
       "child": [
+        "DOM.getFrameOwner",
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Runtime.callFunctionOn",
         "Runtime.evaluate",
+        "Runtime.releaseObject",
         "Runtime.runIfWaitingForDebugger"
       ],
       "page": [
+        "DOM.describeNode",
         "DOM.getDocument",
         "DOM.getFrameOwner",
         "DOM.querySelectorAll",
+        "DOM.resolveNode",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
         "Fetch.enable",
@@ -2286,13 +2315,6 @@
       ]
     },
     "browser_capture_stop": {
-      "browser": [
-        "Browser.getVersion",
-        "Browser.setDownloadBehavior",
-        "Target.detachFromTarget",
-        "Target.getTargetInfo",
-        "Target.setAutoAttach"
-      ],
       "page": [
         "DOM.getDocument",
         "DOM.getFrameOwner",
@@ -2309,6 +2331,13 @@
         "Page.setFontFamilies",
         "Page.setLifecycleEventsEnabled",
         "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach"
+      ],
+      "browser": [
+        "Browser.getVersion",
+        "Browser.setDownloadBehavior",
+        "Target.detachFromTarget",
+        "Target.getTargetInfo",
         "Target.setAutoAttach"
       ],
       "child": [
@@ -2353,7 +2382,7 @@
     },
     "browser_unmock": {
       "page": [
-        "DOM.querySelectorAll",
+        "DOM.getFrameOwner",
         "Fetch.disable",
         "Network.setCacheDisabled",
         "Runtime.runIfWaitingForDebugger"

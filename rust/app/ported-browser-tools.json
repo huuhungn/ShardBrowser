@@ -1,0 +1,23 @@
+[
+  "browser_navigate",
+  "browser_current_url",
+  "browser_back",
+  "browser_forward",
+  "browser_reload",
+  "browser_content",
+  "browser_text",
+  "browser_get_html",
+  "browser_get_text",
+  "browser_get_texts",
+  "browser_get_attribute",
+  "browser_input_value",
+  "browser_exists",
+  "browser_count",
+  "browser_links",
+  "browser_element_state",
+  "browser_bounding_box",
+  "browser_evaluate",
+  "browser_frame_evaluate",
+  "browser_frames",
+  "browser_scroll_to_bottom"
+]

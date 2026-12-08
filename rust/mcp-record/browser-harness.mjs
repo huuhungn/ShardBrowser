@@ -9,6 +9,13 @@
 //   node rust/mcp-record/browser-harness.mjs gate    <cmd> [--engine]    # stealth gate (plan section 6)
 //   node rust/mcp-record/browser-harness.mjs gate original --write-baseline   # stealth-baseline.json + cdp-allowlist.json
 //
+// With SHARDX_MCP_BROWSER=rust and a <cmd> other than `original`, replay, compare and gate cover
+// only the tools in rust/app/ported-browser-tools.json (every tool once that file is gone): a case
+// that needs a tool not ported yet is listed as blocked, and every other browser tool must answer
+// "browser tool <name> is not ported to Rust yet". Accepted differences of a port are in
+// rust/app-cases-browser/known-diffs.jsonl: such a step passes only with exactly the result noted
+// there, and an entry the port no longer needs fails the run.
+//
 // <cmd> may be `original`: mcp/index.js and friends as of ORIGINAL (or TOOL_SOURCE per tool), taken
 // with `git show` into a temp dir and installed from that commit's lockfile, so this keeps working
 // after the Node server is gone from the tree.
@@ -40,9 +47,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const ORIGINAL = "5c991411";
 // Tools whose recording comes from a later commit than ORIGINAL. PR-M moved Motion onto a page
-// session, so human_* record from PR_M. PR_M is for now the PR-M branch commit that changes
-// mcp/index.js; the next PR re-pins it (and PR_M in drift-guard.mjs) to PR-M's merge commit and
-// re-runs `record --only ^human_` so each golden's `source` names it. A one-off run can override
+// session, so human_* record from PR_M: the PR-M commit that changes mcp/index.js (#346 was
+// merged with a merge commit, so it stays in main's history). A one-off run can override
 // with --source <tool>=<commit or ref>, e.g. HEAD.
 const PR_M = "5fd1c89a";
 const TOOL_SOURCE = Object.fromEntries(["human_move", "human_click", "human_type", "human_fill", "human_release_pointer"].map((t) => [t, PR_M]));
@@ -853,9 +859,28 @@ async function pool(items, fn) {
 const goldenFile = (tool) => path.join(goldenDir, `${tool}.json`);
 const sortedJson = (v) => `${JSON.stringify(v, null, 2)}\n`;
 
+// ---------- ported tools (plan PR-B1) ----------
+
+const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
+// After the cut-over the file is gone and every tool counts as ported.
+const ported = fs.existsSync(portedFile) ? new Set(JSON.parse(fs.readFileSync(portedFile, "utf8"))) : null;
+const rustMode = mode !== "record" && process.env.SHARDX_MCP_BROWSER === "rust" && !isOriginal(command);
+const browserTools = Object.keys(stealth);
+const isPorted = (tool) => !ported || ported.has(tool);
+// The tools a case is about: its own, or the matrix's three.
+const caseTools = (k) => (k.tool === "selector-matrix" ? ["browser_count", "browser_exists", "browser_get_texts"] : k.tool === "tools-call-task" ? [] : [k.tool]);
+// Raw requests check routing (tools-call-task), which holds for every tool.
+const blockedBy = (k) => [...new Set(k.steps.filter((s) => !s.raw).flatMap(toolsOf).filter((t) => browserTools.includes(t) && !isPorted(t)))];
+const knownDiffs = (() => {
+  const file = path.join(casesRoot, "known-diffs.jsonl");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
+})();
+
 // ---------- modes ----------
 
-const cases = select(allCases, (k) => k.name, (k) => !!k.timeout);
+const inScope = (k) => !rustMode || caseTools(k).every(isPorted);
+const cases = select(allCases.filter(inScope), (k) => k.name, (k) => !!k.timeout);
 let exit = 0;
 
 if (mode === "record") {
@@ -891,14 +916,23 @@ if (mode === "record") {
   };
   let ok = 0;
   let flaky = 0;
-  const results = await pool(cases, async (kase) => {
+  const blocked = rustMode ? cases.filter((k) => blockedBy(k).length) : [];
+  const run = cases.filter((k) => !blocked.includes(k));
+  const results = await pool(run, async (kase) => {
     let expected = want(kase);
     if (expected === undefined) return `MISSING ${kase.name}: no golden on ${osKey}`;
     if (expected === null) expected = await runCase(["original"], kase);
+    const diffs = rustMode ? knownDiffs.filter((d) => d.case === kase.name && d.step !== undefined) : [];
     const check = async () => {
       const got = await runCase(command, kase);
       if (got.harness_error) return `harness error: ${got.harness_error.split(/\r?\n/).slice(0, 2).join(" | ")}`;
-      return firstDifference(comparable(expected), comparable(got));
+      const want = comparable(expected);
+      for (const d of diffs) {
+        if (JSON.stringify(want.steps[d.step]) === JSON.stringify(got.steps[d.step]))
+          return `stale known-diff ${kase.name} step ${d.step}: the port now matches the original`;
+        want.steps[d.step] = d.rust;
+      }
+      return firstDifference(want, comparable(got));
     };
     const d1 = await check();
     if (!d1) return null;
@@ -912,10 +946,24 @@ if (mode === "record") {
       console.log(r);
     }
   }
-  console.log(`${ok}/${cases.length} browser cases match (${mode}; ${flaky} flaky)`);
-  exit = ok === cases.length ? 0 : 1;
+  for (const k of blocked) console.log(`BLOCKED ${k.name}: needs ${blockedBy(k).join(", ")}, not ported yet`);
+  let refused = true;
+  if (rustMode && ported && !opts.only && (!opts.shard || opts.shard.i === 1)) {
+    // Every browser tool not ported yet refuses, and never reaches Node.
+    const pending = browserTools.filter((t) => !isPorted(t));
+    const got = await runCase(command, { name: "not-yet-ported", tool: "not-yet-ported", steps: pending.map((t) => ({ call: t, args: {} })) });
+    const bad = pending.filter((t, i) => {
+      const want = { isError: true, content: [{ type: "text", text: `browser tool ${t} is not ported to Rust yet` }] };
+      return JSON.stringify(got.steps?.[i]?.result) !== JSON.stringify(want);
+    });
+    refused = !got.harness_error && !bad.length;
+    console.log(refused ? `${pending.length}/${pending.length} unported browser tools refuse` : `NOT REFUSED ${got.harness_error ?? bad.join(", ")}`);
+  }
+  const note = blocked.length ? `; ${blocked.length} blocked by unported tools` : "";
+  console.log(`${ok}/${run.length} browser cases match (${mode}; ${flaky} flaky${note})`);
+  exit = ok === run.length && refused ? 0 : 1;
 } else if (mode === "gate") {
-  const tools = select(Object.keys(stealth), (t) => t);
+  const tools = select(Object.keys(stealth).filter((t) => !rustMode || isPorted(t)), (t) => t);
   const S = `${F}/stealth/index.html`;
   let runs = 0;
   const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: `${S}?run=${tool}-${++runs}`, stealthRead: true });

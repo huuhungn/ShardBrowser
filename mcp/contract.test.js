@@ -39,6 +39,14 @@ test("stdio server exposes the versioned ShardX tool contract", async () => {
     // without reading what it guards.
     assert.equal(version, pkg.version);
     assert.equal(tools.length, 118);
+    assert.equal(names.size, 118, "tool names repeat");
+    // In Node's order, as recorded from the original server (the recording is not in the package).
+    const recorded = path.join(dir, "..", "rust", "app-cases", "tools-list.stdout");
+    if (existsSync(recorded)) {
+      const lines = (await readFile(recorded, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+      const order = lines.find((l) => l.id === 1).result.tools.map((t) => t.name);
+      assert.deepEqual(tools.map((t) => t.name), order);
+    }
     for (const name of [
       "health_check",
       "startup_status",

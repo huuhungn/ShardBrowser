@@ -1,10 +1,13 @@
 //! `shardx-mcp`: the MCP server for the ShardX Launcher, on stdio or, with `MCP_HTTP_PORT`,
 //! Streamable HTTP.
 //!
-//! The tools that need no browser connection (`tools::RUST_TOOLS`) run here; every other
-//! message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
+//! The tools that need no browser connection (`tools::RUST_TOOLS`) run here, and with
+//! `SHARDX_MCP_BROWSER=rust` the browser tools too (those not ported yet are refused); every
+//! other message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
 //! through unchanged. Without Node the Rust tools still work.
 
+mod browser_tools;
+mod cdp;
 mod checkpoint;
 mod http;
 mod js;
@@ -21,8 +24,8 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
-/// The Rust tools' definitions from Node's tools/list, each with its index there
-/// (regenerate with `node rust/app/freeze-tools.mjs`).
+/// Node's whole tools/list, each tool with its index there (regenerate with
+/// `node rust/app/freeze-tools.mjs`).
 static FROZEN_TOOLS: LazyLock<Vec<(usize, Value)>> = LazyLock::new(|| {
     let list: Vec<Value> =
         serde_json::from_str(include_str!("../tools.json")).expect("tools.json is valid JSON");
@@ -211,10 +214,7 @@ impl Router {
                         .and_then(|m| m.get("id").map(id_key))
                         .and_then(|key| node.lock().unwrap().pending.remove(&key))
                         .map(|(method, ..)| method);
-                    let _ = out.send(match answered.as_deref() {
-                        Some("tools/list") => merge_tools(&line).unwrap_or(line),
-                        _ => line,
-                    });
+                    let _ = out.send(line);
                     if answered.as_deref() == Some("initialize") {
                         initialized.send_replace(true);
                     }
@@ -283,15 +283,25 @@ impl Router {
             Some(Value::Object(args)) => Some(args.clone()),
             Some(_) => None,
         };
+        let has_task = params
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.contains_key("task"));
+        let route = call_route(name, has_task, *RUST_BROWSER);
         match (method, id) {
-            (Some("tools/call"), Some(id))
-                // `task` carries SDK validation and semantics: Node keeps it. zod drops other keys.
-                if params
-                    .and_then(Value::as_object)
-                    .is_some_and(|p| !p.contains_key("task"))
-                    && tools::RUST_TOOLS.contains(&name)
-                    && args.is_some() =>
-            {
+            (Some("tools/call"), Some(id)) if route == Route::TaskRefused => {
+                // What the SDK answers: this server declares no task support.
+                let (out, mut ready, id) =
+                    (self.out.clone(), self.initialized.subscribe(), id.clone());
+                self.tasks.spawn(async move {
+                    let _ = ready.wait_for(|done| *done).await;
+                    let error = json!({ "code": -32603, "message": "Server does not support task creation (required for tools/call)" });
+                    let _ = out.send(error_response(&id, error));
+                });
+            }
+            (Some("tools/call"), Some(id)) if route == Route::Rust && args.is_none() => {
+                let _ = self.out.send(fallback("tools/call", id, params));
+            }
+            (Some("tools/call"), Some(id)) if route == Route::Rust => {
                 let (api, out, mut ready, calls) = (
                     self.api.clone(),
                     self.out.clone(),
@@ -308,9 +318,18 @@ impl Router {
                 let task = self.tasks.spawn({
                     let key = key.clone();
                     async move {
-                        let result = match tools::validate(&name, &args) {
-                            Ok(args) => api.run(&name, args).await,
-                            Err(e) => Err(e),
+                        let result = if !tools::RUST_TOOLS.contains(&name.as_str())
+                            && !browser_tools::PORTED.contains(&name)
+                        {
+                            Err(format!("browser tool {name} is not ported to Rust yet"))
+                        } else {
+                            match tools::validate(&name, &args) {
+                                Ok(args) if tools::RUST_TOOLS.contains(&name.as_str()) => {
+                                    api.run(&name, args).await
+                                }
+                                Ok(args) => browser_tools::run(&api, &name, args).await,
+                                Err(e) => Err(e),
+                            }
                         };
                         let _ = ready.wait_for(|done| *done).await;
                         calls.lock().unwrap().remove(&key);
@@ -330,6 +349,16 @@ impl Router {
                     }
                     forward(&mut self.child_stdin, raw).await;
                 }
+            }
+            (Some("tools/list"), Some(id)) if self.node.lock().unwrap().alive => {
+                // Node's list as frozen: every tool, in its order, whoever serves it.
+                let (out, mut ready, id) =
+                    (self.out.clone(), self.initialized.subscribe(), id.clone());
+                self.tasks.spawn(async move {
+                    let _ = ready.wait_for(|done| *done).await;
+                    let tools: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
+                    let _ = out.send(response(&id, "result", json!({ "tools": tools })));
+                });
             }
             (Some(method), Some(id)) => {
                 let forwarded = {
@@ -436,7 +465,17 @@ fn fallback(method: &str, id: &Value, params: Option<&Value>) -> String {
         }
         "ping" => response(id, "result", json!({})),
         "tools/list" => {
-            let tools: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
+            // Without Node: only the tools this process can serve.
+            let tools: Vec<_> = FROZEN_TOOLS
+                .iter()
+                .map(|(_, t)| t)
+                .filter(|t| {
+                    let name = t["name"].as_str().unwrap_or_default();
+                    tools::RUST_TOOLS.contains(&name)
+                        || *RUST_BROWSER && browser_tools::PORTED.iter().any(|p| p == name)
+                })
+                .cloned()
+                .collect();
             response(id, "result", json!({ "tools": tools }))
         }
         "tools/call" => match param("arguments") {
@@ -499,18 +538,26 @@ fn tool_result(result: Result<Value, String>) -> Value {
     }
 }
 
-/// Adds the Rust tools Node no longer lists, at their place in its list.
-/// `None` leaves Node's line as it is.
-fn merge_tools(line: &str) -> Option<String> {
-    let mut msg = js::parse(line)?;
-    let tools = msg.get_mut("result")?.get_mut("tools")?.as_array_mut()?;
-    let before = tools.len();
-    for (index, tool) in FROZEN_TOOLS.iter() {
-        if !tools.iter().any(|t| t.get("name") == tool.get("name")) {
-            tools.insert((*index).min(tools.len()), tool.clone());
-        }
+/// `SHARDX_MCP_BROWSER=rust`, read once.
+static RUST_BROWSER: LazyLock<bool> = LazyLock::new(browser_tools::rust_mode);
+
+#[derive(Debug, PartialEq)]
+enum Route {
+    Rust,
+    TaskRefused,
+    Node,
+}
+
+/// Where a `tools/call` goes. `task` carries SDK semantics: Node keeps it for the API tools,
+/// while in `rust` mode a browser tool never reaches Node, so it is refused as the SDK would.
+fn call_route(name: &str, has_task: bool, rust_browser: bool) -> Route {
+    let api_tool = tools::RUST_TOOLS.contains(&name);
+    let browser_tool = !api_tool && FROZEN_TOOLS.iter().any(|(_, t)| t["name"] == name);
+    match (api_tool, browser_tool && rust_browser, has_task) {
+        (_, true, true) => Route::TaskRefused,
+        (true, _, false) | (_, true, false) => Route::Rust,
+        _ => Route::Node,
     }
-    (tools.len() != before).then(|| js::stringify(&msg, false))
 }
 
 #[cfg(test)]
@@ -518,38 +565,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frozen_tools_are_the_rust_tools_in_node_order() {
+    fn frozen_tools_are_nodes_118_in_order_and_cover_the_rust_tools() {
         let names: Vec<_> = FROZEN_TOOLS
             .iter()
             .map(|(_, t)| t["name"].as_str().unwrap())
             .collect();
-        let mut sorted = names.clone();
-        sorted.sort_unstable();
-        let mut expected = tools::RUST_TOOLS.to_vec();
-        expected.sort_unstable();
-        assert_eq!(sorted, expected);
-        assert!(FROZEN_TOOLS.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(names.len(), 118);
+        let unique: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), 118);
+        assert!(
+            FROZEN_TOOLS
+                .iter()
+                .enumerate()
+                .all(|(i, (index, _))| i == *index)
+        );
+        for tool in tools::RUST_TOOLS.iter().chain(
+            browser_tools::PORTED
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .iter(),
+        ) {
+            assert!(names.contains(tool), "{tool}");
+        }
         assert!(!VERSION.is_empty());
     }
 
     #[test]
-    fn merge_restores_missing_tools_in_place() {
-        let all: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
-        let full = js::stringify(
-            &json!({"result": {"tools": all}, "jsonrpc": "2.0", "id": 1}),
-            false,
+    fn calls_route_by_mode_and_task() {
+        assert_eq!(call_route("get_profile", false, false), Route::Rust);
+        assert_eq!(call_route("get_profile", true, true), Route::Node);
+        assert_eq!(call_route("browser_current_url", false, false), Route::Node);
+        assert_eq!(call_route("browser_current_url", true, false), Route::Node);
+        assert_eq!(call_route("browser_current_url", false, true), Route::Rust);
+        // A browser tool with `task` never reaches Node in rust mode, ported or not.
+        assert_eq!(
+            call_route("browser_current_url", true, true),
+            Route::TaskRefused
         );
-        assert_eq!(merge_tools(&full), None);
-        let without = json!({"result": {"tools": [all[0].clone(), {"name": "browser_x"}]}, "jsonrpc": "2.0", "id": 1});
-        let merged = js::parse(&merge_tools(&js::stringify(&without, false)).unwrap()).unwrap();
-        let names: Vec<_> = merged["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].clone())
-            .collect();
-        assert_eq!(names.len(), tools::RUST_TOOLS.len() + 1);
-        assert!(names.contains(&json!("browser_x")));
+        assert_eq!(call_route("browser_wait", true, true), Route::TaskRefused);
+        assert_eq!(call_route("browser_click", false, true), Route::Rust);
+        assert_eq!(call_route("no_such_tool", false, true), Route::Node);
     }
 
     #[test]
@@ -574,6 +630,8 @@ mod tests {
         let id = json!(1);
         let call = |params: Value| fallback("tools/call", &id, Some(&params));
         assert!(call(json!({"name": "browser_click"})).contains("Tool browser_click not found"));
+        let list = fallback("tools/list", &id, None);
+        assert!(list.contains("\"get_profile\"") && !list.contains("\"browser_click\""));
         let bad = call(json!({"name": "get_profile", "arguments": [1]}));
         assert!(bad.contains("-32603") && bad.contains("expected record, received array"));
         let init = fallback(
