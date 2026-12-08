@@ -82,7 +82,7 @@ export const cases = [
   t("browser_get_text", "first-of-many", [go("index.html"), c("browser_get_text", { selector: "#items li" })]),
   timeoutCase("browser_get_text", {}),
   // The page navigates while the locator searches: the search starts again in the new document.
-  t("browser_get_text", "navigates-meanwhile", [go("index.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_get_text", { selector: "#intro" })]),
+  t("browser_get_text", "navigates-meanwhile", [go("empty.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_get_text", { selector: "#intro" })]),
   t("browser_get_texts", "list", [go("index.html"), c("browser_get_texts", { selector: "#items li" })]),
   t("browser_get_texts", "none", [go("index.html"), c("browser_get_texts", { selector: ".nothing" })]),
   t("browser_get_attribute", "present", [go("index.html"), c("browser_get_attribute", { selector: "#box", name: "data-kind" })]),
@@ -114,7 +114,7 @@ export const cases = [
     c("browser_element_state", { selector: "h1" }),
   ]),
   t("browser_bounding_box", "fixed", [go("index.html"), c("browser_bounding_box", { selector: "#box" })]),
-  t("browser_bounding_box", "navigates-meanwhile", [go("index.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_bounding_box", { selector: "#box" })]),
+  t("browser_bounding_box", "navigates-meanwhile", [go("empty.html"), evaluate("setTimeout(() => { location.href = '/index.html'; }, 40); 1"), c("browser_bounding_box", { selector: "#box" })]),
   t("browser_bounding_box", "hidden", [go("index.html"), c("browser_bounding_box", { selector: "#hidden" })]),
   t("browser_frames", "nested", [go("frames.html"), c("browser_wait_for_load", { state: "load" }), c("browser_frames")]),
   t("browser_frames", "single", [go("index.html"), c("browser_frames")]),
