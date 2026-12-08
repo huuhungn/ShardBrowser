@@ -213,7 +213,11 @@ pub fn classify(headers: Option<&Value>, title: &str, body: &str, turnstile: boo
 }
 
 async fn challenge_status(c: &Ctx, headers: Option<&Value>) -> Value {
-    // The three reads run together, as index.js's `Promise.all`.
+    // One world and injected script for the three reads, which run together as index.js's
+    // `Promise.all`.
+    if let Ok(frame) = c.main() {
+        let _ = c.target(&frame).injected().await;
+    }
     let (title, body, turnstile) = tokio::join!(
         c.title(),
         c.locate(
@@ -393,10 +397,6 @@ fn wait_timeout(a: &Map<String, Value>) -> Option<f64> {
         .and_then(Value::as_f64)
         .unwrap_or(30000.0);
     (t != 0.0).then_some(t)
-}
-
-fn millis(ms: f64) -> Duration {
-    Duration::try_from_secs_f64(ms.max(0.0) / 1000.0).unwrap_or(Duration::from_secs(365 * 86400))
 }
 
 /// The profile tools that look at a running profile without `pageFor`.
@@ -849,9 +849,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
         }
         "browser_wait" => {
             let ms = a.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
-            // Node runs a timer longer than 2^31-1 ms after 1 ms.
-            let ms = if ms > 2147483647.0 { 1.0 } else { ms };
-            tokio::time::sleep(millis(ms)).await;
+            tokio::time::sleep(cdp::node_delay(ms)).await;
             Ok(json!(format!("waited {}ms", s("ms"))))
         }
         "browser_wait_for_selector" => {
@@ -887,7 +885,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 .target(&frame)
                 .wait_for_function(
                     &s("expression"),
-                    timeout.map(|t| Instant::now() + millis(t)),
+                    timeout.map(|t| Instant::now() + cdp::node_delay(t)),
                 )
                 .await
                 .map_err(|e| format!("page.waitForFunction: {e}"))?;
