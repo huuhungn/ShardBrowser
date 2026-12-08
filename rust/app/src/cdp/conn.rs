@@ -10,6 +10,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 type Reply = Result<Value, String>;
+/// A request waiting for its reply: (method, session, waiter).
+type Pending = (String, Option<String>, oneshot::Sender<Reply>);
 
 /// Called for every event, on the reader task, before the next message is read.
 pub type OnEvent = Box<dyn Fn(Option<&str>, &str, &Value) + Send + Sync>;
@@ -18,7 +20,7 @@ pub struct Conn {
     /// `None` closes the socket.
     out: mpsc::UnboundedSender<Option<String>>,
     next_id: AtomicU64,
-    pending: Mutex<HashMap<u64, (String, oneshot::Sender<Reply>)>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     closed: watch::Sender<bool>,
 }
 
@@ -66,7 +68,7 @@ impl Conn {
                 };
                 if let Some(id) = msg.get("id").and_then(Value::as_u64) {
                     let waiter = reader.pending.lock().unwrap().remove(&id);
-                    if let Some((method, tx)) = waiter {
+                    if let Some((method, _, tx)) = waiter {
                         let reply = match msg.get("error") {
                             Some(e) => Err(protocol_error(&method, e)),
                             None => Ok(msg.get("result").cloned().unwrap_or(json!({}))),
@@ -74,17 +76,37 @@ impl Conn {
                         let _ = tx.send(reply);
                     }
                 } else if let Some(method) = msg.get("method").and_then(Value::as_str) {
+                    if method == "Target.detachedFromTarget" {
+                        reader.fail_session(msg["params"]["sessionId"].as_str());
+                    }
                     let session = msg.get("sessionId").and_then(Value::as_str);
                     on_event(session, method, msg.get("params").unwrap_or(&Value::Null));
                 }
             }
             reader.closed.send_replace(true);
-            for (_, (_, tx)) in reader.pending.lock().unwrap().drain() {
+            for (_, (_, _, tx)) in reader.pending.lock().unwrap().drain() {
                 let _ = tx.send(Err(CLOSED.to_owned()));
             }
             eprintln!("[shardx-mcp] CDP connection closed");
         });
         Ok(conn)
+    }
+
+    /// A detached session answers nothing more: its requests fail as patchright's
+    /// `CRSession.dispose()` rejects them.
+    fn fail_session(&self, session: Option<&str>) {
+        let Some(session) = session else { return };
+        let mut pending = self.pending.lock().unwrap();
+        let gone: Vec<u64> = pending
+            .iter()
+            .filter(|(_, (_, s, _))| s.as_deref() == Some(session))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            if let Some((_, _, tx)) = pending.remove(&id) {
+                let _ = tx.send(Err(CLOSED.to_owned()));
+            }
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -114,7 +136,7 @@ impl Conn {
         self.pending
             .lock()
             .unwrap()
-            .insert(id, (method.to_owned(), tx));
+            .insert(id, (method.to_owned(), session.map(str::to_owned), tx));
         if self.out.send(Some(Value::Object(msg).to_string())).is_err() {
             self.pending.lock().unwrap().remove(&id);
             return Err(CLOSED.to_owned());
@@ -143,5 +165,44 @@ fn protocol_error(method: &str, error: &Value) -> String {
     match data {
         Some(data) => format!("Protocol error ({method}): {message} {data}"),
         None => format!("Protocol error ({method}): {message}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_detached_session_fails_its_pending_requests() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/devtools/browser/x", listener.local_addr().unwrap());
+        // Never answers; detaches session "s1" after the first request on it.
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let msg: Value = serde_json::from_str(&text).unwrap();
+                if msg["sessionId"] == "s1" {
+                    let event = json!({ "method": "Target.detachedFromTarget", "params": { "sessionId": "s1" } });
+                    ws.send(Message::text(event.to_string())).await.unwrap();
+                }
+            }
+        });
+        let conn = Conn::connect(&url, Box::new(|_, _, _| {})).await.unwrap();
+        let other = conn.clone();
+        let survivor =
+            tokio::spawn(
+                async move { other.send(Some("s2"), "Runtime.evaluate", json!({})).await },
+            );
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            conn.send(Some("s1"), "Runtime.callFunctionOn", json!({})),
+        )
+        .await
+        .expect("the detach ends the request");
+        assert_eq!(r.unwrap_err(), CLOSED);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!survivor.is_finished());
+        survivor.abort();
     }
 }
