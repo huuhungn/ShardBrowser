@@ -4016,6 +4016,549 @@
           ]
         }
       }
+    },
+    {
+      "name": "selector-enter-frame-same",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/frames.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/frames.html",
+                  "title": "Harness Frames",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/frames.html",
+                    "title": "Harness Frames",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_text",
+          "args": {
+            "profile_id": "p1",
+            "selector": "iframe[name=\"same\"] >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "child frame"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_count",
+          "args": {
+            "profile_id": "p1",
+            "selector": "iframe[name=\"same\"] >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "count": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_exists",
+          "args": {
+            "profile_id": "p1",
+            "selector": "iframe[name=\"same\"] >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "exists": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_texts",
+          "args": {
+            "profile_id": "p1",
+            "selector": "iframe[name=\"same\"] >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": [
+                  "child frame"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_bounding_box",
+          "args": {
+            "profile_id": "p1",
+            "selector": "iframe[name=\"same\"] >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "x": 18,
+                  "y": 68,
+                  "width": 284,
+                  "height": 18
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_bounding_box": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getBoxModel",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_count": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_exists": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_get_text": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Page.createIsolatedWorld",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_get_texts": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setUserAgentOverride",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "selector-matrix": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
+    },
+    {
+      "name": "selector-enter-frame-cross",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/frames.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/frames.html",
+                  "title": "Harness Frames",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/frames.html",
+                    "title": "Harness Frames",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_text",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#cross >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "child frame"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_count",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#cross >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "count": 1
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_exists",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#cross >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "exists": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_texts",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#cross >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": [
+                  "child frame"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_bounding_box",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#cross >> internal:control=enter-frame >> #child"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "x": 324,
+                  "y": 66,
+                  "width": 284,
+                  "height": 18
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_bounding_box": {
+          "child": [
+            "DOM.describeNode",
+            "DOM.getBoxModel",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.releaseObject"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getBoxModel",
+            "DOM.getFrameOwner",
+            "DOM.resolveNode",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_count": {
+          "child": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_exists": {
+          "child": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_get_text": {
+          "child": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_get_texts": {
+          "child": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setUserAgentOverride",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "selector-matrix": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
     }
   ]
 }

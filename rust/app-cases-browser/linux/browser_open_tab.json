@@ -55,8 +55,7 @@
         "browser_current_url": {
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn",
-            "Runtime.runIfWaitingForDebugger"
+            "Runtime.callFunctionOn"
           ]
         },
         "browser_open_tab": {
