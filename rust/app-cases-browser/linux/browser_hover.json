@@ -1,0 +1,400 @@
+{
+  "tool": "browser_hover",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "linux",
+  "cases": [
+    {
+      "name": "browser_hover-mouseover",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_hover",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#box"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "hovered #box"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_get_attribute",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#box",
+            "name": "data-hovered"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "yes"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_get_attribute": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_hover": {
+          "page": [
+            "DOM.getContentQuads",
+            "DOM.getFrameOwner",
+            "DOM.scrollIntoViewIfNeeded",
+            "Input.dispatchMouseEvent",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_hover-link",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/index.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/index.html",
+                  "title": "Harness Home",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/index.html",
+                    "title": "Harness Home",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_hover",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#to-form"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "hovered #to-form"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_hover": {
+          "page": [
+            "DOM.getContentQuads",
+            "DOM.getFrameOwner",
+            "DOM.scrollIntoViewIfNeeded",
+            "Input.dispatchMouseEvent",
+            "Runtime.callFunctionOn",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_hover-timeout",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/form.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/form.html",
+                  "title": "Harness Form",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/form.html",
+                    "title": "Harness Form",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_hover",
+          "args": {
+            "profile_id": "p1",
+            "selector": "#missing"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "locator.hover: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('#missing').first()\n"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_hover": {
+          "page": [
+            "DOM.describeNode",
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    }
+  ]
+}

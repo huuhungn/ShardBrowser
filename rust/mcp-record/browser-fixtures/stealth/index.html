@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Stealth</title>
+<script>
+// Stealth probes (plan section 6). Runs first, in the main world, before any tool touches the page.
+// The harness reads __stealthReport() over its own CDP connection, never through the MCP server.
+(() => {
+  const own = ["__stealthReport", "__s7probe"];
+  const r = { s2: false, s4: 0, s5: { events: 0, trusted: true, moveBeforeDown: null, downInBox: null, keysConsistent: null }, s7: [] };
+  const names0 = new Set(Object.getOwnPropertyNames(window).concat(own));
+  const attrs0 = new Set();
+  const rect = Element.prototype.getBoundingClientRect;
+  const keyOk = (e) => {
+    if (/^[a-z]$/i.test(e.key)) return e.code === "Key" + e.key.toUpperCase() && e.keyCode === e.key.toUpperCase().charCodeAt(0);
+    if (/^[0-9]$/.test(e.key)) return e.code === "Digit" + e.key && e.keyCode === e.key.charCodeAt(0);
+    const known = { Enter: ["Enter", 13], Tab: ["Tab", 9], Escape: ["Escape", 27], Backspace: ["Backspace", 8], " ": ["Space", 32] };
+    return known[e.key] ? e.code === known[e.key][0] && e.keyCode === known[e.key][1] : true;
+  };
+
+  // S2: a getter that only runs when something serializes console arguments (Runtime/Console enabled).
+  const bait = () => {
+    const err = new Error("bait");
+    Object.defineProperty(err, "stack", { get() { r.s2 = true; return ""; } });
+    console.debug(err);
+    console.log({ get probe() { r.s2 = true; return 1; } });
+  };
+  bait();
+  setInterval(bait, 100);
+
+  // S4: calls into the main world's DOM API that the page itself never makes.
+  const wrap = (obj, key) => {
+    const orig = obj[key];
+    if (typeof orig !== "function") return;
+    obj[key] = function (...a) { r.s4++; return orig.apply(this, a); };
+  };
+  for (const [o, k] of [
+    [Document.prototype, "querySelector"], [Document.prototype, "querySelectorAll"],
+    [Element.prototype, "querySelector"], [Element.prototype, "querySelectorAll"],
+    [Element.prototype, "getBoundingClientRect"], [HTMLElement.prototype, "click"],
+    [HTMLElement.prototype, "focus"], [Document.prototype, "evaluate"], [Function.prototype, "toString"],
+  ]) wrap(o, k);
+
+  // S5: what the input events look like.
+  let moved = false;
+  for (const t of ["mousemove", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "keydown", "keyup", "input", "pointerdown"]) {
+    addEventListener(t, (e) => {
+      r.s5.events++;
+      if (!e.isTrusted) r.s5.trusted = false;
+      if (t === "mousemove") moved = true;
+      if (t === "mousedown") {
+        if (r.s5.moveBeforeDown === null) r.s5.moveBeforeDown = moved;
+        const b = rect.call(e.target);
+        const inside = e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom;
+        r.s5.downInBox = (r.s5.downInBox ?? true) && inside;
+      }
+      if (t === "keydown") r.s5.keysConsistent = (r.s5.keysConsistent ?? true) && keyOk(e);
+    }, true);
+  }
+
+  // S7: whoever reads this sees their own stack captured.
+  Object.defineProperty(window, "__s7probe", { get() { r.s7.push(String(new Error().stack)); return true; } });
+
+  Object.defineProperty(window, "__stealthReport", {
+    value: () => {
+      const names = Object.getOwnPropertyNames(window).filter((n) => !names0.has(n));
+      const attrs = [...document.documentElement.attributes].map((a) => a.name).filter((n) => !attrs0.has(n));
+      const all = names.concat(attrs);
+      return {
+        s2: r.s2,
+        s3: { count: all.length, marker: all.some((n) => /__playwright|__pw|__injected|__cleanupDrag|cdc_/.test(n)) },
+        s4: r.s4,
+        s5: r.s5.events ? { trusted: r.s5.trusted, moveBeforeDown: r.s5.moveBeforeDown, downInBox: r.s5.downInBox, keysConsistent: r.s5.keysConsistent } : null,
+        s6: { webdriver: navigator.webdriver, chrome: typeof window.chrome, hasFocus: document.hasFocus() },
+        s7: r.s7.length ? r.s7.some((s) => /__playwright|evaluation_script|pptr/.test(s)) : null,
+      };
+    },
+  });
+  // A tool that navigates away (back, reload, closing the tab) takes the page with it: leave the
+  // last report with the fixture server, under this gate run's token.
+  const run = new URLSearchParams(location.search).get("run");
+  if (run) addEventListener("pagehide", () => navigator.sendBeacon(`/stealth/report?run=${encodeURIComponent(run)}`, JSON.stringify(window.__stealthReport())));
+  for (const a of document.documentElement.attributes) attrs0.add(a.name);
+})();
+</script>
+<style>body{margin:0;font:16px/20px monospace}#s-input,#s-button,#s-select,#s-check,#s-link,#s-drop,#s-file{position:absolute;left:40px;width:200px;height:30px}</style>
+</head>
+<body>
+<input id="s-input" style="top:40px">
+<button id="s-button" style="top:90px" onclick="this.dataset.n = (+this.dataset.n || 0) + 1">Stealth button</button>
+<select id="s-select" style="top:140px"><option value="a">A</option><option value="b">B</option></select>
+<input id="s-check" type="checkbox" style="top:190px;width:20px;height:20px">
+<a id="s-link" href="/stealth/index.html?next" style="top:230px">Stealth link</a>
+<div id="s-drop" style="top:280px;left:300px;width:100px;height:100px;background:#ddd">drop</div>
+<input id="s-file" type="file" style="top:400px">
+<ul id="s-list" style="position:absolute;top:450px"><li>alpha</li><li>beta</li></ul>
+</body>
+</html>

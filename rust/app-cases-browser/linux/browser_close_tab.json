@@ -1,0 +1,345 @@
+{
+  "tool": "browser_close_tab",
+  "source": "5c991411",
+  "chromium": "1243",
+  "platform": "linux",
+  "cases": [
+    {
+      "name": "browser_close_tab-active",
+      "steps": [
+        {
+          "call": "browser_open_tab",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/form.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/form.html",
+                  "title": "Harness Form"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_close_tab",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "closed tab"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_list_tabs",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": [
+                  {
+                    "index": 0,
+                    "url": "about:blank",
+                    "title": "",
+                    "active": false
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_current_url",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "about:blank",
+                  "title": ""
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_close_tab": {
+          "browser": [
+            "Target.closeTarget"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_current_url": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_list_tabs": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate"
+          ]
+        },
+        "browser_open_tab": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.createTarget",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_close_tab-by-index",
+      "steps": [
+        {
+          "call": "browser_open_tab",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/form.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/form.html",
+                  "title": "Harness Form"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_close_tab",
+          "args": {
+            "profile_id": "p1",
+            "index": 0
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "closed tab"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_list_tabs",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": [
+                  {
+                    "index": 0,
+                    "url": "http://<fixture>/form.html",
+                    "title": "Harness Form",
+                    "active": false
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_close_tab": {
+          "browser": [
+            "Target.closeTarget"
+          ],
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_list_tabs": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_open_tab": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.createTarget",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_close_tab-none",
+      "steps": [
+        {
+          "call": "browser_close_tab",
+          "args": {
+            "profile_id": "p1",
+            "index": 7
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "no tab to close"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_close_tab": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        }
+      }
+    }
+  ]
+}

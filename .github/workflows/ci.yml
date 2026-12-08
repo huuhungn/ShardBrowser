@@ -403,3 +403,57 @@ jobs:
             rustup toolchain install "$msrv" --profile minimal
             cargo "+$msrv" check --locked --all-targets --manifest-path "$crate/Cargo.toml"
           done
+
+  # The 76 browser tools against Chromium pinned by rust/mcp-record/chromium-revision.txt: until
+  # they are ported, the original Node server (5c991411) replays its own Linux goldens, and the
+  # drift guard keeps mcp/*.js what those goldens recorded. History is needed for both.
+  mcp-browser:
+    runs-on: ubuntu-22.04
+    name: MCP browser tools (shard ${{ matrix.shard }}/3)
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node 20
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 20
+
+      # Pinned here, not through the root devDependency: playwright 1.63.0 installs revision 1243.
+      # Raising the revision is its own PR that re-records every golden and the stealth baseline.
+      - name: Install Chromium by revision
+        run: |
+          rev=$(cat rust/mcp-record/chromium-revision.txt)
+          npx -y playwright@1.63.0 install --with-deps chromium
+          test -x "$HOME/.cache/ms-playwright/chromium-$rev/chrome-linux64/chrome"
+
+      - name: Drift guard
+        run: |
+          node --test rust/mcp-record/drift-guard.test.mjs
+          node rust/mcp-record/drift-guard.mjs
+
+      - name: The stealth gate can fail
+        if: matrix.shard == 1
+        run: node rust/mcp-record/gate-selftest.mjs
+
+      - name: Replay the original against the goldens
+        shell: bash
+        run: node rust/mcp-record/browser-harness.mjs replay original --shard ${{ matrix.shard }}/3 2>&1 | tee mcp-browser-replay.txt
+
+      - name: Upload replay report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcp-browser-replay-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: mcp-browser-replay.txt
+          if-no-files-found: ignore
+          retention-days: 7

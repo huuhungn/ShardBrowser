@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness Wait</title></head>
+<body>
+<div id="gone">going away</div>
+<div id="vanish">will hide</div>
+<script>
+// Timing comes from the fixture server's delayed reply, never from a page timer.
+// The redirecting variant waits longer, so browser_navigate's own reads finish on this page first.
+fetch(location.search.includes("go") ? "/delay?ms=1500" : "/delay?ms=300").then(() => {
+  const d = document.createElement("div");
+  d.id = "late";
+  d.textContent = "late element";
+  document.body.append(d);
+  document.getElementById("gone").remove();
+  document.getElementById("vanish").style.display = "none";
+  window.readyFlag = true;
+  if (location.search.includes("go")) location.href = "/form.html";
+});
+</script>
+</body>
+</html>
