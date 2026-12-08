@@ -40,11 +40,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
 const ORIGINAL = "5c991411";
 // Tools whose recording comes from a later commit than ORIGINAL. PR-M moved Motion onto a page
-// session, so human_* record from PR_M. PR_M is the PR-M commit that changes mcp/index.js; once
-// PR-M is merged, set it (and PR_M in drift-guard.mjs) to the merge commit and re-run `record
-// --only ^human_` so each golden's `source` names it. A one-off run can override with
-// --source <tool>=<commit or ref>, e.g. HEAD.
-const PR_M = "45a25e34";
+// session, so human_* record from PR_M. PR_M is for now the PR-M branch commit that changes
+// mcp/index.js; the next PR re-pins it (and PR_M in drift-guard.mjs) to PR-M's merge commit and
+// re-runs `record --only ^human_` so each golden's `source` names it. A one-off run can override
+// with --source <tool>=<commit or ref>, e.g. HEAD.
+const PR_M = "5fd1c89a";
 const TOOL_SOURCE = Object.fromEntries(["human_move", "human_click", "human_type", "human_fill", "human_release_pointer"].map((t) => [t, PR_M]));
 const SOURCE_FILES = ["index.js", "challenge.js", "safe-open-lifecycle.js", "verification-checkpoint.js", "package.json", "package-lock.json"];
 const TOKEN = "fake-token-for-browser-harness";

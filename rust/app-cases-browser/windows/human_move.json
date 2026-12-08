@@ -1,6 +1,6 @@
 {
   "tool": "human_move",
-  "source": "45a25e34",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "windows",
   "cases": [
@@ -128,7 +128,8 @@
             "DOM.getFrameOwner",
             "Motion.createPointer",
             "Motion.glideTo",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -264,7 +265,8 @@
             "Motion.glideTo",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
-            "Runtime.releaseObject"
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -383,6 +385,9 @@
           "browser": [
             "Target.attachToBrowserTarget",
             "Target.attachToTarget"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

@@ -1,6 +1,6 @@
 {
   "tool": "human_type",
-  "source": "45a25e34",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "windows",
   "cases": [
@@ -127,7 +127,8 @@
             "DOM.getFrameOwner",
             "Motion.createPointer",
             "Motion.enterText",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
@@ -254,7 +255,8 @@
             "DOM.getFrameOwner",
             "Motion.createPointer",
             "Motion.enterText",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }

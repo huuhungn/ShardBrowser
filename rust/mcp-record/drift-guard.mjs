@@ -25,8 +25,9 @@ const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
 const ported = new Set([...PR_A_TOOLS, ...(fs.existsSync(portedFile) ? JSON.parse(fs.readFileSync(portedFile, "utf8")) : [])]);
 // PR-M moved Motion onto a page session and re-recorded human_*. These are its hunks as ORIGINAL
 // line ranges of `git diff -U0 ORIGINAL PR_M`; a hunk at one of them must read exactly as in
-// PR_M. PR_M is the same commit as in browser-harness.mjs: update both to the merge commit.
-const PR_M = "45a25e34";
+// PR_M. PR_M is the same commit as in browser-harness.mjs: for now PR-M's branch commit, re-pinned
+// to its merge commit in the next PR.
+const PR_M = "5fd1c89a";
 const PR_M_HUNKS = { "mcp/index.js": ["221,2", "224,1", "226,2", "229,2", "1708,1", "1730,1", "1751,1", "1774,1"] };
 
 const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -78,11 +79,15 @@ function hunks(file, to) {
 // PR-M's hunks count as neither when they read as in PR_M; anything else there is a problem.
 function removedLines(file) {
   const allowed = PR_M_HUNKS[file] ?? [];
-  const prm = allowed.length ? new Map(hunks(file, PR_M).map((h) => [h.key, h.added.join("\n")])) : new Map();
+  return sortHunks(hunks(file), allowed, allowed.length ? hunks(file, PR_M) : []);
+}
+
+export function sortHunks(current, allowed, prmHunks) {
+  const prm = new Map(prmHunks.map((h) => [h.key, h.added.join("\n")]));
   const removed = new Set();
   const problems = [];
   let added = 0;
-  for (const h of hunks(file)) {
+  for (const h of current) {
     if (allowed.includes(h.key)) {
       if (prm.get(h.key) !== h.added.join("\n")) problems.push(`PR-M hunk at ${h.key} differs from ${PR_M}`);
       continue;

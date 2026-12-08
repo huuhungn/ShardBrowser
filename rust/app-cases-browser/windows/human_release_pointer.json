@@ -1,6 +1,6 @@
 {
   "tool": "human_release_pointer",
-  "source": "45a25e34",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "windows",
   "cases": [
@@ -163,12 +163,14 @@
             "DOM.getFrameOwner",
             "Motion.createPointer",
             "Motion.glideTo",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "human_release_pointer": {
           "page": [
-            "Motion.destroyPointer"
+            "Motion.destroyPointer",
+            "Runtime.runIfWaitingForDebugger"
           ]
         }
       }
