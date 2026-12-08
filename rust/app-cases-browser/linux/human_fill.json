@@ -1,6 +1,6 @@
 {
   "tool": "human_fill",
-  "source": "5c991411",
+  "source": "5fd1c89a",
   "chromium": "1243",
   "platform": "linux",
   "cases": [
@@ -47,11 +47,15 @@
             "clear": true
           },
           "result": {
-            "isError": true,
             "content": [
               {
                 "type": "text",
-                "text": "cdpSession.send: Protocol error (Motion.createPointer): no live frame"
+                "json": {
+                  "filled": "#name",
+                  "at": "120,101",
+                  "move_ms": "<ms>",
+                  "type_ms": "<ms>"
+                }
               }
             ]
           }
@@ -119,8 +123,8 @@
         },
         "human_fill": {
           "browser": [
-            "Motion.createPointer",
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",
@@ -128,6 +132,10 @@
             "DOM.getFrameOwner",
             "DOM.resolveNode",
             "DOM.scrollIntoViewIfNeeded",
+            "Motion.createPointer",
+            "Motion.enterText",
+            "Motion.glideTo",
+            "Motion.tap",
             "Runtime.callFunctionOn",
             "Runtime.evaluate",
             "Runtime.releaseObject",
@@ -250,7 +258,8 @@
         },
         "human_fill": {
           "browser": [
-            "Target.attachToBrowserTarget"
+            "Target.attachToBrowserTarget",
+            "Target.attachToTarget"
           ],
           "page": [
             "DOM.describeNode",

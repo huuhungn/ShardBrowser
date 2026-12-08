@@ -5,7 +5,8 @@
 //     rust/app/ported-browser-tools.json),
 //   - whole module-level helpers (function/const/let/class) nothing left refers to,
 //   - import lines whose bindings nothing left uses,
-//   - comments right above something removed, and blank lines.
+//   - comments right above something removed, and blank lines;
+// except PR-M's hunks (PR_M_HUNKS), which must read exactly as in PR_M.
 // Changing Node's behaviour on purpose means re-recording the goldens in the same PR.
 //
 //   node rust/mcp-record/drift-guard.mjs          # needs ORIGINAL in history (CI: fetch-depth 0)
@@ -22,6 +23,12 @@ const FILES = ["mcp/index.js", "mcp/challenge.js", "mcp/safe-open-lifecycle.js",
 const PR_A_TOOLS = ["import_cookies", "verification_checkpoint", "cleanup_stale_profile_processes", "run_automation_project", "record_profile_traffic"];
 const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
 const ported = new Set([...PR_A_TOOLS, ...(fs.existsSync(portedFile) ? JSON.parse(fs.readFileSync(portedFile, "utf8")) : [])]);
+// PR-M moved Motion onto a page session and re-recorded human_*. These are its hunks as ORIGINAL
+// line ranges of `git diff -U0 ORIGINAL PR_M`; a hunk at one of them must read exactly as in
+// PR_M. PR_M is the same commit as in browser-harness.mjs: for now PR-M's branch commit, re-pinned
+// to its merge commit in the next PR.
+const PR_M = "5fd1c89a";
+const PR_M_HUNKS = { "mcp/index.js": ["221,2", "224,1", "226,2", "229,2", "1708,1", "1730,1", "1751,1", "1774,1"] };
 
 const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 const lines = (s) => s.replace(/\r\n/g, "\n").split("\n");
@@ -57,21 +64,38 @@ export function segments(src) {
   return out;
 }
 
-// Line numbers of ORIGINAL that the working tree no longer has, and whether anything was added.
-function removedLines(file) {
-  const diff = git("diff", "--no-color", "-U0", ORIGINAL, "--", file);
-  const removed = new Set();
-  let added = 0;
-  for (const l of lines(diff)) {
+// `git diff -U0 ORIGINAL [to]` as hunks keyed by their ORIGINAL range ("start,count").
+function hunks(file, to) {
+  const out = [];
+  for (const l of lines(git("diff", "--no-color", "-U0", ORIGINAL, ...(to ? [to] : []), "--", file))) {
     const m = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
-    if (m) {
-      const start = Number(m[1]);
-      const count = m[2] === undefined ? 1 : Number(m[2]);
-      for (let k = 0; k < count; k++) removed.add(start + k);
-      added += m[3] === undefined ? 1 : Number(m[3]);
-    }
+    if (m) out.push({ key: `${m[1]},${m[2] ?? 1}`, start: Number(m[1]), count: Number(m[2] ?? 1), added: [] });
+    else if (out.length && l.startsWith("+") && !l.startsWith("+++")) out[out.length - 1].added.push(l.slice(1));
   }
-  return { removed, added };
+  return out;
+}
+
+// Line numbers of ORIGINAL that the working tree no longer has, and how many lines were added.
+// PR-M's hunks count as neither when they read as in PR_M; anything else there is a problem.
+function removedLines(file) {
+  const allowed = PR_M_HUNKS[file] ?? [];
+  return sortHunks(hunks(file), allowed, allowed.length ? hunks(file, PR_M) : []);
+}
+
+export function sortHunks(current, allowed, prmHunks) {
+  const prm = new Map(prmHunks.map((h) => [h.key, h.added.join("\n")]));
+  const removed = new Set();
+  const problems = [];
+  let added = 0;
+  for (const h of current) {
+    if (allowed.includes(h.key)) {
+      if (prm.get(h.key) !== h.added.join("\n")) problems.push(`PR-M hunk at ${h.key} differs from ${PR_M}`);
+      continue;
+    }
+    for (let k = 0; k < h.count; k++) removed.add(h.start + k);
+    added += h.added.length;
+  }
+  return { removed, added, problems };
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -154,11 +178,13 @@ export function check(original, current, removed, otherCurrent = "") {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try {
-    git("cat-file", "-e", `${ORIGINAL}^{commit}`);
-  } catch {
-    console.error(`${ORIGINAL} is not in this clone's history (CI: actions/checkout with fetch-depth: 0)`);
-    process.exit(2);
+  for (const c of [ORIGINAL, PR_M]) {
+    try {
+      git("cat-file", "-e", `${c}^{commit}`);
+    } catch {
+      console.error(`${c} is not in this clone's history (CI: actions/checkout with fetch-depth: 0)`);
+      process.exit(2);
+    }
   }
   const current = Object.fromEntries(FILES.map((f) => [f, fs.existsSync(path.join(repo, f)) ? fs.readFileSync(path.join(repo, f), "utf8") : null]));
   let failed = 0;
@@ -168,9 +194,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       failed++;
       continue;
     }
-    const { removed, added } = removedLines(file);
+    const { removed, added, problems } = removedLines(file);
     const others = FILES.filter((f) => f !== file).map((f) => current[f] ?? "").join("\n");
-    const problems = added ? [`${added} line(s) added or changed`] : [];
+    if (added) problems.push(`${added} line(s) added or changed`);
     problems.push(...check(git("show", `${ORIGINAL}:${file}`), current[file], removed, others));
     if (problems.length) {
       failed++;

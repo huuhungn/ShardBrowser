@@ -178,7 +178,6 @@
           "page": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.evaluate",
             "Runtime.runIfWaitingForDebugger"
           ]
         },
