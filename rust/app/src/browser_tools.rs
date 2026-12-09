@@ -4,6 +4,8 @@
 //! for `content`, `innerText` and `inputValue` are Playwright's `frames.ts` (Apache-2.0,
 //! Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
 
+use crate::cdp::action::{Pointer, Progress};
+use crate::cdp::input::Pad;
 use crate::cdp::{self, browser::Browser, eval::Target, selector::Search};
 use crate::checkpoint;
 use crate::js::{self, prop, truthy};
@@ -128,6 +130,13 @@ impl Ctx {
         .locate(selector, search, action, arg)
         .await
         .map_err(|e| format!("{api}: {e}"))
+    }
+
+    fn pad(&self) -> Pad<'_> {
+        Pad {
+            browser: &self.browser,
+            page: &self.page,
+        }
     }
 
     fn target<'a>(&'a self, frame: &'a str) -> Target<'a> {
@@ -911,7 +920,256 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 .await?;
             Ok(r.unwrap_or_default())
         }
+        "browser_click" | "browser_double_click" | "browser_right_click" | "browser_hover" => {
+            let sel = s("selector");
+            let (api, selector, what, wait_after, done) = match tool {
+                "browser_click" => (
+                    "page.click",
+                    sel.clone(),
+                    Pointer::Click("left", 1),
+                    true,
+                    "clicked",
+                ),
+                "browser_double_click" => (
+                    "locator.dblclick",
+                    first(&sel),
+                    Pointer::Click("left", 2),
+                    false,
+                    "double-clicked",
+                ),
+                "browser_right_click" => (
+                    "locator.click",
+                    first(&sel),
+                    Pointer::Click("right", 1),
+                    true,
+                    "right-clicked",
+                ),
+                _ => (
+                    "locator.hover",
+                    first(&sel),
+                    Pointer::Hover,
+                    false,
+                    "hovered",
+                ),
+            };
+            act(&c, api, async |t, p| {
+                t.act(p, &selector, async |el| {
+                    t.pointer(p, &el, what, wait_after).await
+                })
+                .await
+            })
+            .await?;
+            Ok(json!(format!("{done} {sel}")))
+        }
+        "browser_fill" => {
+            let (sel, text) = (s("selector"), s("text"));
+            act(&c, "page.fill", async |t, p| {
+                t.act(p, &sel, async |el| t.fill(p, &el, &text).await).await
+            })
+            .await?;
+            Ok(json!(format!("filled {sel}")))
+        }
+        "browser_type" => {
+            let (sel, text) = (s("selector"), s("text"));
+            let delay = a.get("delay_ms").and_then(Value::as_f64).unwrap_or(20.0);
+            act(&c, "locator.pressSequentially", async |t, p| {
+                t.act(p, &first(&sel), async |el| {
+                    t.type_into(p, &el, &text, Some(delay)).await
+                })
+                .await
+            })
+            .await?;
+            Ok(json!(format!("typed into {sel}")))
+        }
+        "browser_press" => {
+            let key = s("key");
+            c.pad()
+                .press(&key, None)
+                .await
+                .map_err(|e| format!("keyboard.press: {e}"))?;
+            Ok(json!(format!("pressed {key}")))
+        }
+        "browser_press_on" => {
+            let (sel, key) = (s("selector"), s("key"));
+            act(&c, "locator.press", async |t, p| {
+                t.act(p, &first(&sel), async |el| t.press_on(p, &el, &key).await)
+                    .await
+            })
+            .await?;
+            Ok(json!(format!("pressed {key} on {sel}")))
+        }
+        "browser_insert_text" => {
+            c.pad()
+                .insert_text(&s("text"))
+                .await
+                .map_err(|e| format!("keyboard.insertText: {e}"))?;
+            Ok(json!("inserted"))
+        }
+        "browser_focus" => {
+            let sel = s("selector");
+            act(&c, "locator.focus", async |t, p| {
+                t.act(p, &first(&sel), async |el| t.focus(&el, false).await)
+                    .await
+            })
+            .await?;
+            Ok(json!(format!("focused {sel}")))
+        }
+        "browser_select_option" => {
+            let key = if s("by") == "label" { "label" } else { "value" };
+            let options = json!([{ key: s("value") }]);
+            let picked = act(&c, "locator.selectOption", async |t, p| {
+                t.act(p, &first(&s("selector")), async |el| {
+                    t.select(p, &el, &options).await
+                })
+                .await
+            })
+            .await?;
+            Ok(json!({ "selected": picked }))
+        }
+        "browser_set_checkbox" => {
+            let sel = s("selector");
+            let checked = truthy(a.get("checked"));
+            act(&c, "locator.setChecked", async |t, p| {
+                t.act(p, &first(&sel), async |el| {
+                    t.set_checked(p, &el, checked).await
+                })
+                .await
+            })
+            .await?;
+            let done = if checked { "checked" } else { "unchecked" };
+            Ok(json!(format!("{done} {sel}")))
+        }
+        "browser_scroll" => {
+            if let Some(sel) = a.get("selector").filter(|v| truthy(Some(v))) {
+                let sel = js::string(Some(sel));
+                let api = "locator.scrollIntoViewIfNeeded";
+                let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
+                let t = c.target(&frame);
+                let p = Progress::new(TIMEOUT);
+                let el = p
+                    .run(t.attached(&p, &first(&sel)))
+                    .await
+                    .map_err(|e| format!("{api}: {e}"))?;
+                let r = t.scroll_to(&el, p.deadline()).await;
+                c.browser.conn.spawn_send(
+                    Some(&el.session),
+                    "Runtime.releaseObject",
+                    json!({ "objectId": el.object }),
+                );
+                r.map_err(|e| format!("{api}: {e}"))?;
+                return Ok(json!(format!("scrolled to {sel}")));
+            }
+            let num = |k: &str, d: f64| a.get(k).and_then(Value::as_f64).unwrap_or(d);
+            let (dx, dy) = (num("dx", 0.0), num("dy", 600.0));
+            c.pad()
+                .wheel(dx, dy)
+                .await
+                .map_err(|e| format!("mouse.wheel: {e}"))?;
+            let show = |v: f64| js::string(Some(&json!(v)));
+            Ok(json!(format!("scrolled by ({}, {})", show(dx), show(dy))))
+        }
+        "browser_mouse_click" => {
+            let (x, y) = (a.get("x"), a.get("y"));
+            let num = |v: Option<&Value>| v.and_then(Value::as_f64).unwrap_or(0.0);
+            c.pad()
+                .click(num(x), num(y), "left", 1)
+                .await
+                .map_err(|e| format!("mouse.click: {e}"))?;
+            Ok(json!(format!(
+                "clicked at ({}, {})",
+                js::string(x),
+                js::string(y)
+            )))
+        }
+        "browser_drag" => {
+            let (from, to) = (s("from"), s("to"));
+            act(&c, "locator.dragTo", async |t, p| {
+                t.act(p, &first(&from), async |el| {
+                    t.pointer(p, &el, Pointer::MoveAndDown, false).await
+                })
+                .await?;
+                t.act(p, &first(&to), async |el| {
+                    t.pointer(p, &el, Pointer::MoveAndUp, false).await
+                })
+                .await
+            })
+            .await?;
+            Ok(json!(format!("dragged {from} → {to}")))
+        }
+        "browser_set_files" => {
+            let sel = s("selector");
+            let paths: Vec<String> = a
+                .get("paths")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|v| js::string(Some(v)))
+                .collect();
+            let (files, dir) = input_files(&paths)?;
+            act(&c, "locator.setInputFiles", async |t, p| {
+                t.act(p, &first(&sel), async |el| {
+                    t.set_files(&el, &files, dir.as_deref()).await
+                })
+                .await
+            })
+            .await?;
+            Ok(json!(format!("set {} file(s) on {sel}", paths.len())))
+        }
         _ => Err(format!("browser tool {tool} is not ported to Rust yet")),
+    }
+}
+
+/// One server-side element action in the main frame (`frame.click(selector)` and the like):
+/// its own progress, errors prefixed with the client API's name.
+async fn act<T>(
+    c: &Ctx,
+    api: &str,
+    body: impl AsyncFnOnce(&Target<'_>, &Progress) -> Result<T, String>,
+) -> Result<T, String> {
+    let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
+    let t = c.target(&frame);
+    let p = Progress::new(TIMEOUT);
+    p.run(body(&t, &p)).await.map_err(|e| format!("{api}: {e}"))
+}
+
+/// The client's `resolvePathsAndDirectoryForInputFiles`: absolute file paths, or one directory.
+fn input_files(paths: &[String]) -> Result<(Vec<String>, Option<String>), String> {
+    let (mut files, mut dir) = (Vec::new(), None);
+    for item in paths {
+        let meta = std::fs::metadata(item).map_err(|e| stat_error(item, &e))?;
+        let full = std::path::absolute(item)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
+        if meta.is_dir() {
+            if dir.is_some() {
+                return Err("Multiple directories are not supported".to_owned());
+            }
+            dir = Some(full);
+        } else {
+            files.push(full);
+        }
+    }
+    if !files.is_empty() && dir.is_some() {
+        return Err("File paths must be all files or a single directory".to_owned());
+    }
+    Ok((files, dir))
+}
+
+/// Node's `fs.stat` error for `path`.
+fn stat_error(path: &str, e: &std::io::Error) -> String {
+    // shortcut: Node on Windows shows the path with backslashes; other errors than a missing
+    // file keep Rust's wording, upgrade if a case records one.
+    let shown = if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_owned()
+    };
+    match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            format!("ENOENT: no such file or directory, stat '{shown}'")
+        }
+        _ => format!("{e}, stat '{shown}'"),
     }
 }
 
@@ -1156,7 +1414,7 @@ mod tests {
 
     #[test]
     fn ported_tools_are_browser_tools() {
-        assert_eq!(PORTED.len(), 32);
+        assert_eq!(PORTED.len(), 48);
         for tool in PORTED.iter() {
             assert!(!crate::tools::RUST_TOOLS.contains(&tool.as_str()), "{tool}");
         }

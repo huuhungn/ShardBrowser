@@ -35,6 +35,8 @@ pub struct Frame {
     pub world: Option<World>,
     /// The main resource's response headers of a document: (loaderId, headers).
     pub response: Option<(String, Value)>,
+    /// Bumped on every `Page.frameStoppedLoading`.
+    pub stopped: u64,
 }
 
 pub struct Page {
@@ -44,6 +46,12 @@ pub struct Page {
     pub ready: bool,
     /// Attach order; the main frame has no parent.
     pub frames: Vec<Frame>,
+    /// The page's keyboard, mouse and drag state (Playwright's `Keyboard`, `Mouse`, `DragManager`).
+    pub input: super::input::State,
+    /// Bumped on every navigation the main frame's document asks for (`frameRequestedNavigation`).
+    pub requested: u64,
+    /// The data of the last `Input.dragIntercepted`.
+    pub drag_intercepted: Option<Value>,
 }
 
 #[derive(Default)]
@@ -59,6 +67,8 @@ struct Shared {
     changed: watch::Sender<u64>,
     conn: OnceLock<Weak<Conn>>,
     world_name: String,
+    /// `/json/version`'s user agent, which patchright's `_platform()` reads.
+    user_agent: String,
 }
 
 pub struct Browser {
@@ -143,6 +153,7 @@ impl Page {
                 fired: Vec::new(),
                 world: None,
                 response: None,
+                stopped: 0,
             });
         }
     }
@@ -201,6 +212,10 @@ impl Browser {
             changed: watch::channel(0).0,
             conn: OnceLock::new(),
             world_name: format!("__shardx_{}", uuid::Uuid::new_v4().simple()),
+            user_agent: version["User-Agent"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         });
         let events = shared.clone();
         let conn = Conn::connect(
@@ -240,6 +255,12 @@ impl Browser {
 
     pub fn world_name(&self) -> &str {
         &self.shared.world_name
+    }
+
+    /// CRBrowser `_platform() === "mac"`: the keyboard then sends macOS editing commands.
+    pub fn is_mac(&self) -> bool {
+        let ua = &self.shared.user_agent;
+        !ua.contains("Windows") && ua.contains("Macintosh")
     }
 
     /// Waits until `cond` holds (checked on every state change), up to `timeout`.
@@ -363,6 +384,9 @@ impl Shared {
                             closed: false,
                             ready: false,
                             frames: Vec::new(),
+                            input: Default::default(),
+                            requested: 0,
+                            drag_intercepted: None,
                         });
                         self.spawn_init(child, None, waiting);
                     }
@@ -451,6 +475,26 @@ impl Shared {
                     let page = &mut state.pages[i];
                     page.remove_children(&id);
                     page.frames.retain(|f| f.id != id);
+                }
+            }
+            "Page.frameRequestedNavigation" => {
+                if s("disposition") == "currentTab"
+                    && let Some(i) = page_of(&mut state, session)
+                    && state.pages[i].main().is_some_and(|f| f.id == s("frameId"))
+                {
+                    state.pages[i].requested += 1;
+                }
+            }
+            "Page.frameStoppedLoading" => {
+                if let Some(i) = page_of(&mut state, session)
+                    && let Some(f) = state.pages[i].frame_mut(s("frameId"))
+                {
+                    f.stopped += 1;
+                }
+            }
+            "Input.dragIntercepted" => {
+                if let Some(i) = page_of(&mut state, session) {
+                    state.pages[i].drag_intercepted = Some(p["data"].clone());
                 }
             }
             "Page.lifecycleEvent" => {
