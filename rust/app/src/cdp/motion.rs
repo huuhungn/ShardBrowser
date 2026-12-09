@@ -12,8 +12,6 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 pub struct Motion {
     browser: Weak<Browser>,
     page: String,
-    /// The browser target session the page session hangs off (patchright's `_clientRootSession`).
-    root: String,
     session: String,
     pointer: AtomicBool,
 }
@@ -53,23 +51,22 @@ pub async fn motion_for(
     if let Some(m) = ours.as_ref().filter(|m| m.page == page && open) {
         return Ok(m.clone());
     }
-    let root = match &ours {
-        Some(m) => {
-            let detach = json!({ "sessionId": m.session });
-            let _ = b
-                .conn
-                .send(Some(&m.root), "Target.detachFromTarget", detach)
-                .await;
-            m.root.clone()
-        }
-        None => attach(b, None, "Target.attachToBrowserTarget", json!({})).await?,
-    };
+    let root = b
+        .motion_root
+        .get_or_try_init(|| attach(b, None, "Target.attachToBrowserTarget", json!({})))
+        .await?;
+    if let Some(m) = &ours {
+        let detach = json!({ "sessionId": m.session });
+        let _ = b
+            .conn
+            .send(Some(root), "Target.detachFromTarget", detach)
+            .await;
+    }
     let target = json!({ "targetId": page, "flatten": true });
-    let session = attach(b, Some(&root), "Target.attachToTarget", target).await?;
+    let session = attach(b, Some(root), "Target.attachToTarget", target).await?;
     let m = Arc::new(Motion {
         browser: Arc::downgrade(b),
         page: page.to_owned(),
-        root,
         session,
         pointer: AtomicBool::new(false),
     });
@@ -88,7 +85,10 @@ async fn attach(
         .send(session, method, params)
         .await
         .map_err(|e| format!("browserContext.newCDPSession: {e}"))?;
-    Ok(r["sessionId"].as_str().unwrap_or_default().to_owned())
+    r["sessionId"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("browserContext.newCDPSession: {method} returned no sessionId"))
 }
 
 /// `human_release_pointer`: destroys the profile's pointer if it has one; errors are ignored.
