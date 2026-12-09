@@ -471,6 +471,8 @@ impl Shared {
                             self.spawn_init(child, Some(target), waiting);
                         }
                     }
+                    // A browser target session of our own (motion.rs), as CRBrowser skips it.
+                    (None, "browser") => {}
                     (None, _) => {
                         // Not a page: let it run, and drop it as patchright does.
                         if let Some(conn) = self.conn() {

@@ -460,12 +460,20 @@ export const cases = [
   t("human_click", "selector", [go("form.html"), c("human_click", { selector: "#submit" })]),
   t("human_click", "point-right", [go("form.html"), c("human_click", { x: 450, y: 40, button: "right", click_count: 2 })]),
   t("human_click", "timeout", [go("form.html"), c("human_click", { selector: "#missing" })], { timeout: true }),
+  t("human_click", "point-rounding", [go("form.html"), c("human_click", { x: 10.5, y: -0.5 })]),
   t("human_type", "text", [go("form.html"), c("human_type", { text: "hi there", allow_typos: true })]),
   t("human_type", "empty", [go("form.html"), c("human_type", { text: "" })]),
+  t("human_type", "utf16", [go("form.html"), c("human_type", { text: "né\u{1F600}" })]),
   t("human_fill", "field", [go("form.html"), c("human_fill", { selector: "#name", text: "Kim", clear: true })]),
   t("human_fill", "timeout", [go("form.html"), c("human_fill", { selector: "#missing", text: "x" })], { timeout: true }),
   t("human_release_pointer", "never-created", [c("human_release_pointer")]),
   t("human_release_pointer", "after-move", [go("form.html"), c("human_move", { x: 10, y: 10 }), c("human_release_pointer")]),
+  t("human_release_pointer", "then-move", [
+    go("form.html"),
+    c("human_move", { x: 10, y: 10 }),
+    c("human_release_pointer"),
+    c("human_move", { x: 20, y: 20 }),
+  ]),
 
   // ---- the selector matrix (count + first text) ----
   ...[

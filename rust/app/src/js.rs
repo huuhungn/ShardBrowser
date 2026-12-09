@@ -212,6 +212,21 @@ pub fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// `Math.round`: halves go up (`-2.5` → `-2`), unlike `f64::round`.
+pub fn round(x: f64) -> f64 {
+    let floor = x.floor();
+    if x - floor >= 0.5 { floor + 1.0 } else { floor }
+}
+
+/// A JS number as `JSON.stringify` sends it: an integral value has no fraction.
+pub fn num(f: f64) -> Value {
+    if f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 {
+        Value::from(f as i64)
+    } else {
+        Value::from(f)
+    }
+}
+
 pub fn object(pairs: impl IntoIterator<Item = (&'static str, Option<Value>)>) -> Value {
     Value::Object(
         pairs
@@ -235,6 +250,25 @@ mod tests {
             stringify(&v, false),
             "[1,0,0,12345678901234567000,1e+21,1e-7,1.5e+300,0.1,1.23e-18]"
         );
+    }
+
+    #[test]
+    fn round_is_math_round() {
+        let cases = [
+            (2.5, 3.0),
+            (-2.5, -2.0),
+            (-0.5, 0.0),
+            (0.49999999999999994, 0.0),
+            (10.4, 10.0),
+            (-10.6, -11.0),
+            (4503599627370497.0, 4503599627370497.0),
+        ];
+        for (x, want) in cases {
+            assert_eq!(round(x), want, "{x}");
+        }
+        assert_eq!(num(round(-0.4)).to_string(), "0");
+        assert_eq!(num(192.0).to_string(), "192");
+        assert_eq!(num(0.5).to_string(), "0.5");
     }
 
     #[test]

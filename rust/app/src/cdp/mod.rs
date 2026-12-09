@@ -13,6 +13,7 @@ pub mod eval;
 pub mod glob;
 pub mod input;
 pub mod media;
+pub mod motion;
 pub mod net;
 pub mod selector;
 
