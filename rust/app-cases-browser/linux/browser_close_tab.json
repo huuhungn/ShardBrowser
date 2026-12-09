@@ -92,7 +92,6 @@
             "Target.closeTarget"
           ],
           "page": [
-            "DOM.getFrameOwner",
             "Runtime.runIfWaitingForDebugger"
           ]
         },
@@ -223,13 +222,15 @@
             "Target.closeTarget"
           ],
           "page": [
+            "DOM.getFrameOwner",
             "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_list_tabs": {
           "page": [
             "DOM.getFrameOwner",
-            "Runtime.callFunctionOn"
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_open_tab": {

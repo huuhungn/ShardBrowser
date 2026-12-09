@@ -277,7 +277,6 @@
           "page": [
             "DOM.getDocument",
             "DOM.getFrameOwner",
-            "DOM.querySelectorAll",
             "Emulation.setDeviceMetricsOverride",
             "Emulation.setEmulatedMedia",
             "Emulation.setFocusEmulationEnabled",

@@ -156,6 +156,7 @@
         "Fetch.enable",
         "Network.enable",
         "Network.setCacheDisabled",
+        "Network.setExtraHTTPHeaders",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
         "Page.createIsolatedWorld",
         "Page.enable",
@@ -215,13 +216,16 @@
         "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
         "Fetch.enable",
+        "Fetch.fulfillRequest",
         "Network.enable",
         "Network.setCacheDisabled",
         "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
         "Page.createIsolatedWorld",
         "Page.enable",
         "Page.getFrameTree",
+        "Page.handleJavaScriptDialog",
         "Page.setFontFamilies",
         "Page.setLifecycleEventsEnabled",
         "Runtime.callFunctionOn",
@@ -632,6 +636,7 @@
         "DOM.querySelectorAll",
         "Emulation.setEmulatedMedia",
         "Emulation.setFocusEmulationEnabled",
+        "Fetch.continueRequest",
         "Fetch.enable",
         "Fetch.failRequest",
         "Network.enable",
@@ -1961,6 +1966,7 @@
       "child": [
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Network.setExtraHTTPHeaders",
         "Runtime.evaluate",
         "Runtime.runIfWaitingForDebugger"
       ],
@@ -2095,6 +2101,8 @@
       "child": [
         "DOM.getFrameOwner",
         "Emulation.setUserAgentOverride",
+        "Fetch.continueRequest",
+        "Fetch.fulfillRequest",
         "Network.enable",
         "Runtime.callFunctionOn",
         "Runtime.evaluate",
@@ -2360,6 +2368,7 @@
       "child": [
         "Emulation.setUserAgentOverride",
         "Network.enable",
+        "Network.setCacheDisabled",
         "Runtime.evaluate",
         "Runtime.runIfWaitingForDebugger"
       ],

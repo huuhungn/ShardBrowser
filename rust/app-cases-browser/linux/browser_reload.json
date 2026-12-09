@@ -170,6 +170,7 @@
         },
         "browser_reload": {
           "page": [
+            "DOM.getFrameOwner",
             "Fetch.continueRequest",
             "Page.reload",
             "Runtime.runIfWaitingForDebugger"

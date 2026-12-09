@@ -4190,6 +4190,9 @@
           ]
         },
         "browser_get_text": {
+          "child": [
+            "Runtime.runIfWaitingForDebugger"
+          ],
           "page": [
             "DOM.describeNode",
             "DOM.getFrameOwner",
@@ -4471,7 +4474,8 @@
           "child": [
             "DOM.getFrameOwner",
             "Runtime.callFunctionOn",
-            "Runtime.evaluate"
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
             "DOM.describeNode",
@@ -4554,7 +4558,6 @@
             "Runtime.runIfWaitingForDebugger"
           ],
           "page": [
-            "Runtime.callFunctionOn",
             "Runtime.runIfWaitingForDebugger"
           ]
         }

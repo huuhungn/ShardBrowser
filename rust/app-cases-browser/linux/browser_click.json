@@ -253,7 +253,6 @@
         "browser_click": {
           "page": [
             "DOM.getContentQuads",
-            "DOM.getDocument",
             "DOM.getFrameOwner",
             "DOM.querySelectorAll",
             "DOM.scrollIntoViewIfNeeded",
@@ -307,6 +306,13 @@
             "Runtime.releaseObject",
             "Runtime.runIfWaitingForDebugger",
             "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_url": {
+          "page": [
+            "DOM.getDocument",
+            "Fetch.failRequest",
+            "Page.createIsolatedWorld"
           ]
         }
       }
