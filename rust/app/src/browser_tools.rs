@@ -1051,11 +1051,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                     .await
                     .map_err(|e| format!("{api}: {e}"))?;
                 let r = t.scroll_to(&el, p.deadline()).await;
-                c.browser.conn.spawn_send(
-                    Some(&el.session),
-                    "Runtime.releaseObject",
-                    json!({ "objectId": el.object }),
-                );
+                t.release(&el.session, &el.object).await;
                 r.map_err(|e| format!("{api}: {e}"))?;
                 return Ok(json!(format!("scrolled to {sel}")));
             }

@@ -268,6 +268,20 @@ impl Target<'_> {
         }))
     }
 
+    /// `JSHandle.dispose()`, sent before the call returns as Node writes it at once: a release
+    /// sent later would land in the next tool call's CDP traffic.
+    pub async fn release(&self, session: &str, object: &str) {
+        let _ = self
+            .browser
+            .conn
+            .send(
+                Some(session),
+                "Runtime.releaseObject",
+                json!({ "objectId": object }),
+            )
+            .await;
+    }
+
     /// `retryWithProgressAndTimeouts` around `find` until something matches.
     async fn wait_found(
         &self,
@@ -309,15 +323,17 @@ impl Target<'_> {
                 el.session.clone(),
                 el.object.clone(),
             );
-            let release = Defer(Some(move || {
+            let mut release = Defer(Some(move || {
                 conn.spawn_send(
                     Some(&session),
                     "Runtime.releaseObject",
                     json!({ "objectId": object }),
                 )
             }));
+            let (session, object) = (el.session.clone(), el.object.clone());
             let r = action(el).await;
-            drop(release);
+            release.disarm();
+            self.release(&session, &object).await;
             match r {
                 Ok(Some(v)) => return Ok(v),
                 Ok(None) => p.log("element was detached from the DOM, retrying"),
@@ -574,11 +590,7 @@ impl Target<'_> {
             )
             .await;
         cancel.disarm();
-        self.browser.conn.spawn_send(
-            Some(&el.session),
-            "Runtime.releaseObject",
-            json!({ "objectId": interceptor }),
-        );
+        self.release(&el.session, &interceptor).await;
         acted?;
         let stopped = stopped
             .ok()
@@ -956,11 +968,7 @@ impl Target<'_> {
                 sent.await.map(|_| ())
             }
         };
-        self.browser.conn.spawn_send(
-            Some(&el.session),
-            "Runtime.releaseObject",
-            json!({ "objectId": input }),
-        );
+        self.release(&el.session, &input).await;
         r.map(Some)
     }
 }
