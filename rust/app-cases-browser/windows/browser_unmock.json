@@ -440,6 +440,344 @@
           ]
         }
       }
+    },
+    {
+      "name": "browser_unmock-one-eval",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/net.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/net.html",
+                  "title": "Harness Net",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/net.html",
+                    "title": "Harness Net",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_mock",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/api/data.json",
+            "body": "mocked"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "mocking **/api/data.json"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_unmock",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/api/data.json"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "unmocked"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "fetch('/api/data.json').then(async (r) => r.status + ':' + (await r.text()))"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "200:{\"real\":true}"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_mock": {
+          "page": [
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_unmock": {
+          "page": [
+            "Fetch.disable",
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_unmock-all-eval",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/net.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/net.html",
+                  "title": "Harness Net",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/net.html",
+                    "title": "Harness Net",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_mock",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/api/data.json",
+            "body": "m1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "mocking **/api/data.json"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_intercept",
+          "args": {
+            "profile_id": "p1",
+            "url_pattern": "**/echo-post",
+            "post_data": "changed"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "intercepting **/echo-post"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_unmock",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "unmocked"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "expression": "fetch('/echo-post', { method: 'POST', body: 'original' }).then((r) => r.text())"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "got:original"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Runtime.callFunctionOn"
+          ]
+        },
+        "browser_mock": {
+          "page": [
+            "Network.setCacheDisabled"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_unmock": {
+          "page": [
+            "Fetch.disable",
+            "Network.setCacheDisabled",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
     }
   ]
 }

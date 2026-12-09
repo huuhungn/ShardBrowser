@@ -6,13 +6,16 @@
 
 use crate::cdp::action::{Pointer, Progress};
 use crate::cdp::input::Pad;
-use crate::cdp::{self, browser::Browser, eval::Target, selector::Search};
+use crate::cdp::net::{self, Handler, Log, Route};
+use crate::cdp::selector::Resolved;
+use crate::cdp::{self, browser::Browser, conn::CLOSED, eval::Target, media, selector::Search};
 use crate::checkpoint;
 use crate::js::{self, prop, truthy};
 use crate::lifecycle::{find_running, opt};
 use crate::tools::{Api, profile_summary};
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -27,6 +30,25 @@ pub static PORTED: LazyLock<Vec<String>> = LazyLock::new(|| {
 pub fn rust_mode() -> bool {
     std::env::var("SHARDX_MCP_BROWSER").is_ok_and(|v| v == "rust")
 }
+
+/// The MCP result of a tool call: the screenshot tools' PNG as an image block, as index.js
+/// returns it, anything else as `text()`.
+pub fn content(tool: &str, result: Result<Value, String>) -> Value {
+    match result {
+        Ok(Value::String(data))
+            if matches!(tool, "browser_screenshot" | "browser_element_screenshot") =>
+        {
+            json!({ "content": [{ "type": "image", "data": data, "mimeType": "image/png" }] })
+        }
+        r => crate::tool_result(r),
+    }
+}
+
+// index.js's per-profile maps: dialogHandlers, captures and mocks (pattern → handler; the
+// handlers themselves sit on the page they were added to).
+static DIALOGS: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Mutex::default);
+static CAPTURES: LazyLock<Mutex<HashMap<String, (u64, Log)>>> = LazyLock::new(Mutex::default);
+static MOCKS: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Mutex::default);
 
 const TIMEOUT: u64 = 15000;
 /// Playwright's default timeout for actions that take none.
@@ -60,6 +82,18 @@ const ELEMENT_STATE: &str = r#"(injected, elements, state) => {
   return r.matches;
 }"#;
 
+const LOCAL_STORAGE: &str = r#"({ action, key, value }) => {
+        if (action === "get") {
+          if (key) return localStorage.getItem(key);
+          return Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]));
+        }
+        if (action === "set") { localStorage.setItem(key, value ?? ""); return "ok"; }
+        if (action === "remove") { localStorage.removeItem(key); return "ok"; }
+        localStorage.clear();
+        return "ok";
+      }"#;
+const CHECK_VISIBLE_STABLE: &str =
+    r#"function(node) { return this.checkElementStates(node, ["visible", "stable"]); }"#;
 const ARIA_SNAPSHOT: &str =
     r#"(injected, elements) => injected.ariaSnapshot(elements[0], { mode: "default" })"#;
 
@@ -674,6 +708,19 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
     }
     let s = |k: &str| js::string(a.get(k));
     let profile = s("profile_id");
+    if matches!(
+        tool,
+        "browser_list_tabs"
+            | "browser_open_tab"
+            | "browser_switch_tab"
+            | "browser_close_tab"
+            | "browser_get_cookies"
+            | "browser_set_cookies"
+            | "browser_clear_cookies"
+    ) {
+        let b = cdp::browser_for(api, &profile, true, false).await?;
+        return context_tool(&b, &profile, tool, &a).await;
+    }
     let headless = tool == "browser_navigate" && truthy(a.get("headless"));
     let c = page_for(api, &profile, headless).await?;
     let first = |selector: &str| format!("{selector} >> nth=0");
@@ -1111,6 +1158,188 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             .await?;
             Ok(json!(format!("set {} file(s) on {sel}", paths.len())))
         }
+        "browser_local_storage" => {
+            let mut arg = Map::new();
+            for k in ["action", "key", "value"] {
+                if let Some(v) = a.get(k) {
+                    arg.insert(k.to_owned(), v.clone());
+                }
+            }
+            let call = format!("({LOCAL_STORAGE})({})", Value::Object(arg));
+            c.page_evaluate(&call, false).await
+        }
+        "browser_set_extra_headers" => {
+            let headers = js::js_order(a.get("headers").cloned().unwrap_or_default());
+            let headers = headers.as_object().cloned().unwrap_or_default();
+            set_extra_headers(&c, &headers)
+                .await
+                .map_err(|e| format!("page.setExtraHTTPHeaders: {e}"))?;
+            Ok(json!({ "headers": headers.keys().collect::<Vec<_>>() }))
+        }
+        "browser_dialog" => {
+            let action = s("action");
+            if let Some(id) = DIALOGS.lock().unwrap().remove(&profile) {
+                net::with_net(&c.browser, &c.page, |n| n.dialogs.retain(|d| d.0 != id));
+            }
+            if action != "off" {
+                let id = net::next_id();
+                let text = a.get("prompt_text").map(|v| js::string(Some(v)));
+                net::with_net(&c.browser, &c.page, |n| {
+                    n.dialogs.push((id, action == "accept", text))
+                });
+                DIALOGS.lock().unwrap().insert(profile, id);
+            }
+            Ok(json!(format!("dialog handling: {action}")))
+        }
+        "browser_block_resources" => {
+            let types: Vec<String> = a
+                .get("types")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|t| js::string(Some(t)))
+                .collect();
+            let _ = unroute(&c, "**/*").await;
+            let joined = types.join(", ");
+            if !types.is_empty() {
+                route(&c, "**/*", Handler::Block(types)).await?;
+            }
+            Ok(json!(format!(
+                "blocking: {}",
+                if joined.is_empty() { "none" } else { &joined }
+            )))
+        }
+        "browser_wait_for_response" => {
+            let timeout = a
+                .get("timeout_ms")
+                .and_then(Value::as_f64)
+                .unwrap_or(30000.0);
+            net::wait_for_response(&c.browser, &c.page, &s("url_pattern"), timeout)
+                .await
+                .map_err(|e| format!("page.waitForResponse: {e}"))
+        }
+        "browser_capture_start" => {
+            let prev = CAPTURES.lock().unwrap().get(&profile).map(|(id, _)| *id);
+            if let Some(id) = prev {
+                net::with_net(&c.browser, &c.page, |n| {
+                    n.captures.retain(|(i, _)| *i != id)
+                });
+            }
+            let (id, log) = (net::next_id(), Log::default());
+            net::with_net(&c.browser, &c.page, |n| n.captures.push((id, log.clone())));
+            CAPTURES.lock().unwrap().insert(profile, (id, log));
+            Ok(json!("capturing network"))
+        }
+        "browser_capture_stop" => {
+            let Some((id, log)) = CAPTURES.lock().unwrap().remove(&profile) else {
+                return Ok(json!([]));
+            };
+            net::with_net(&c.browser, &c.page, |n| {
+                n.captures.retain(|(i, _)| *i != id)
+            });
+            Ok(Value::Array(log.lock().unwrap().clone()))
+        }
+        "browser_mock" => {
+            let pattern = s("url_pattern");
+            let handler = Handler::Fulfill {
+                status: a.get("status").cloned().unwrap_or(json!(200)),
+                content_type: a
+                    .get("content_type")
+                    .map_or("application/json".to_owned(), |v| js::string(Some(v))),
+                body: a
+                    .get("body")
+                    .map(|v| js::string(Some(v)))
+                    .unwrap_or_default(),
+            };
+            route(&c, &pattern, handler).await?;
+            remember_mock(&profile, &pattern);
+            Ok(json!(format!("mocking {pattern}")))
+        }
+        "browser_intercept" => {
+            let pattern = s("url_pattern");
+            let handler = Handler::Intercept {
+                headers: a.get("headers").and_then(Value::as_object).cloned(),
+                post_data: a.get("post_data").map(|v| js::string(Some(v))),
+                abort: truthy(a.get("abort")),
+            };
+            route(&c, &pattern, handler).await?;
+            remember_mock(&profile, &pattern);
+            Ok(json!(format!("intercepting {pattern}")))
+        }
+        "browser_unmock" => {
+            match a.get("url_pattern").filter(|v| truthy(Some(v))) {
+                Some(p) => {
+                    let p = js::string(Some(p));
+                    let _ = unroute(&c, &p).await;
+                    if let Some(m) = MOCKS.lock().unwrap().get_mut(&profile) {
+                        m.retain(|k| *k != p);
+                    }
+                }
+                None => {
+                    let keys = MOCKS.lock().unwrap().remove(&profile).unwrap_or_default();
+                    for k in keys {
+                        let _ = unroute(&c, &k).await;
+                    }
+                }
+            }
+            Ok(json!("unmocked"))
+        }
+        "browser_wait_for_download" => {
+            let timeout = a
+                .get("timeout_ms")
+                .and_then(Value::as_f64)
+                .unwrap_or(60000.0);
+            net::wait_for_download(&c.browser, &c.page, &s("dir"), timeout).await
+        }
+        "browser_set_network_conditions" => {
+            // Owner decision QO3: on the page's own session, so it lasts until reset.
+            let offline = truthy(a.get("offline"));
+            let given = |k: &str| a.get(k).cloned().unwrap_or(json!(0));
+            let throughput = |k: &str| match a.get(k).and_then(Value::as_f64) {
+                Some(kbps) if kbps != 0.0 => json!((kbps * 1024.0 / 8.0 + 0.5).floor()),
+                _ => json!(-1),
+            };
+            let (_, session) = c.browser.main_frame(&c.page)?;
+            c.browser
+                .conn
+                .send(
+                    Some(&session),
+                    "Network.emulateNetworkConditions",
+                    json!({
+                        "offline": offline,
+                        "latency": given("latency_ms"),
+                        "downloadThroughput": throughput("download_kbps"),
+                        "uploadThroughput": throughput("upload_kbps"),
+                    }),
+                )
+                .await
+                .map_err(|e| format!("cDPSession.send: {e}"))?;
+            Ok(json!({
+                "offline": offline,
+                "latency_ms": given("latency_ms"),
+                "download_kbps": given("download_kbps"),
+                "upload_kbps": given("upload_kbps"),
+            }))
+        }
+        "browser_screenshot" => media::screenshot(&c.browser, &c.page, truthy(a.get("full_page")))
+            .await
+            .map(Value::String)
+            .map_err(|e| format!("page.screenshot: {e}")),
+        "browser_element_screenshot" => element_screenshot(&c, &first(&s("selector")))
+            .await
+            .map(Value::String)
+            .map_err(|e| format!("locator.screenshot: {e}")),
+        "browser_set_viewport" => {
+            let (w, h) = (a["width"].clone(), a["height"].clone());
+            media::set_viewport(&c.browser, &c.page, &w, &h)
+                .await
+                .map_err(|e| format!("page.setViewportSize: {e}"))?;
+            Ok(json!({ "width": w, "height": h }))
+        }
+        "browser_pdf" => media::pdf(&c.browser, &c.page)
+            .await
+            .map(Value::String)
+            .map_err(|e| format!("page.pdf: {e}")),
         _ => Err(format!("browser tool {tool} is not ported to Rust yet")),
     }
 }
@@ -1169,6 +1398,286 @@ fn stat_error(path: &str, e: &std::io::Error) -> String {
     }
 }
 
+/// The tab and cookie tools, which index.js runs on `contextFor` without touching the active
+/// page.
+async fn context_tool(
+    b: &Arc<Browser>,
+    profile: &str,
+    tool: &str,
+    a: &Map<String, Value>,
+) -> Result<Value, String> {
+    // `context.pages()`: every initialized tab in attach order.
+    let pages = || {
+        b.with(|s| {
+            s.pages
+                .iter()
+                .filter(|p| p.ready)
+                .map(|p| p.target_id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let at = |index: Option<&Value>| {
+        let i = index.and_then(Value::as_f64)?;
+        (i >= 0.0 && i.fract() == 0.0)
+            .then(|| pages().get(i as usize).cloned())
+            .flatten()
+    };
+    let ctx = |page: &str| Ctx {
+        profile: profile.to_owned(),
+        browser: b.clone(),
+        page: page.to_owned(),
+    };
+    let summary = |page: String| async move {
+        let title = ctx(&page)
+            .title()
+            .await
+            .map_err(|e| format!("page.title: {e}"))?;
+        Ok::<Value, String>(json!({ "url": b.page_url(&page), "title": title }))
+    };
+    match tool {
+        "browser_list_tabs" => {
+            let active = b.with(|s| s.active.clone());
+            let mut out = Vec::new();
+            for (i, page) in pages().into_iter().enumerate() {
+                let url = b.page_url(&page);
+                let title = ctx(&page).title().await.unwrap_or_default();
+                let active = active.as_ref() == Some(&page);
+                out.push(json!({ "index": i, "url": url, "title": title, "active": active }));
+            }
+            Ok(Value::Array(out))
+        }
+        "browser_open_tab" => {
+            let page = b
+                .new_page()
+                .await
+                .map_err(|e| format!("browserContext.newPage: {e}"))?;
+            if let Some(url) = a.get("url").filter(|v| truthy(Some(v))) {
+                cdp::goto(b, &page, &js::string(Some(url)), 60000)
+                    .await
+                    .map_err(|e| format!("page.goto: {e}"))?;
+            }
+            b.with(|s| s.active = Some(page.clone()));
+            summary(page).await
+        }
+        "browser_switch_tab" => {
+            let Some(page) = at(a.get("index")) else {
+                return Err(format!("no tab at index {}", js::string(a.get("index"))));
+            };
+            if let Ok((_, session)) = b.main_frame(&page) {
+                let _ = b
+                    .conn
+                    .send(Some(&session), "Page.bringToFront", json!({}))
+                    .await;
+            }
+            b.with(|s| s.active = Some(page.clone()));
+            summary(page).await
+        }
+        "browser_close_tab" => {
+            let page = match a.get("index") {
+                None => b.with(|s| s.active.clone()),
+                index => at(index),
+            };
+            let Some(page) = page else {
+                return Err("no tab to close".to_owned());
+            };
+            if !b.is_closed(&page) {
+                b.conn
+                    .send(None, "Target.closeTarget", json!({ "targetId": page }))
+                    .await
+                    .map_err(|e| format!("page.close: {e}"))?;
+                b.wait(Duration::from_secs(30), |s| {
+                    (!s.pages.iter().any(|p| p.target_id == page)).then_some(())
+                })
+                .await;
+            }
+            b.with(|s| s.active = None);
+            Ok(json!("closed tab"))
+        }
+        "browser_get_cookies" => cdp::cookies::get(b)
+            .await
+            .map_err(|e| format!("browserContext.cookies: {e}")),
+        "browser_set_cookies" => {
+            let cookies = a
+                .get("cookies")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            cdp::cookies::add(b, &cookies)
+                .await
+                .map_err(|e| format!("browserContext.addCookies: {e}"))?;
+            Ok(json!(format!("added {} cookie(s)", cookies.len())))
+        }
+        _ => {
+            b.conn
+                .send(None, "Storage.clearCookies", json!({}))
+                .await
+                .map_err(|e| format!("browserContext.clearCookies: {e}"))?;
+            Ok(json!("cookies cleared"))
+        }
+    }
+}
+
+/// `page.setExtraHTTPHeaders(headers)`: `mergeHeaders` (one entry per lower-cased name, the
+/// last spelling and value win), sent unless both the old and the new list are empty.
+async fn set_extra_headers(c: &Ctx, headers: &Map<String, Value>) -> Result<(), String> {
+    let mut merged: Vec<(String, String, Value)> = Vec::new();
+    for (name, value) in headers {
+        let lower = name.to_lowercase();
+        match merged.iter_mut().find(|e| e.0 == lower) {
+            Some(e) => (e.1, e.2) = (name.clone(), value.clone()),
+            None => merged.push((lower, name.clone(), value.clone())),
+        }
+    }
+    let empty = merged.is_empty();
+    let was = net::with_net(&c.browser, &c.page, |n| {
+        std::mem::replace(&mut n.extra_headers, !empty)
+    })
+    .ok_or_else(|| CLOSED.to_owned())?;
+    if !was && empty {
+        return Ok(());
+    }
+    let headers: Map<String, Value> = merged.into_iter().map(|(_, k, v)| (k, v)).collect();
+    let (_, session) = c.browser.main_frame(&c.page)?;
+    c.browser
+        .conn
+        .send(
+            Some(&session),
+            "Network.setExtraHTTPHeaders",
+            json!({ "headers": headers }),
+        )
+        .await?;
+    Ok(())
+}
+
+/// `page.route(pattern, handler)`: the newest handler is tried first.
+async fn route(c: &Ctx, pattern: &str, handler: Handler) -> Result<(), String> {
+    cdp::glob::url_matches("", pattern).map_err(|e| format!("page.route: {e}"))?;
+    let route = Route {
+        pattern: pattern.to_owned(),
+        handler: Arc::new(handler),
+    };
+    net::update_routes(&c.browser, &c.page, |routes| routes.insert(0, route))
+        .await
+        .map_err(|e| format!("page.route: {e}"))
+}
+
+/// `page.unroute(pattern)`: every handler of that pattern.
+async fn unroute(c: &Ctx, pattern: &str) -> Result<(), String> {
+    net::update_routes(&c.browser, &c.page, |routes| {
+        routes.retain(|r| r.pattern != pattern)
+    })
+    .await
+    .map_err(|e| format!("page.unroute: {e}"))
+}
+
+/// `mocks.get(profile).set(pattern, handler)`: a pattern keeps its first place.
+fn remember_mock(profile: &str, pattern: &str) {
+    let mut mocks = MOCKS.lock().unwrap();
+    let m = mocks.entry(profile.to_owned()).or_default();
+    if !m.iter().any(|k| k == pattern) {
+        m.push(pattern.to_owned());
+    }
+}
+
+/// `locator.screenshot({ timeout: 15000 })`: the element waited for, then Screenshotter's
+/// `screenshotElement`.
+async fn element_screenshot(c: &Ctx, selector: &str) -> Result<String, String> {
+    let started = Instant::now();
+    let frame = c.main()?;
+    let (element, to) = c.target(&frame).first_handle(selector, TIMEOUT).await?;
+    let (vw, vh) = media::viewport_size(&c.browser, &c.page).await?;
+    media::prepare(&c.browser, &c.page, &to.frame).await;
+    let shot = shoot_element(c, &element, &to, started, (vw, vh)).await;
+    media::restore(&c.browser, &c.page).await;
+    if shot.is_err()
+        && let Ok((session, _)) = c.target(&to.frame).world().await
+    {
+        let _ = c
+            .browser
+            .conn
+            .send(
+                Some(&session),
+                "Runtime.releaseObject",
+                json!({ "objectId": element }),
+            )
+            .await;
+    }
+    shot
+}
+
+async fn shoot_element(
+    c: &Ctx,
+    element: &str,
+    to: &Resolved,
+    started: Instant,
+    (vw, vh): (f64, f64),
+) -> Result<String, String> {
+    let there = c.target(&to.frame);
+    let (session, _) = there.world().await?;
+    // _waitAndScrollIntoViewIfNeeded(waitForVisible): checkElementStates, then
+    // DOM.scrollIntoViewIfNeeded, retried while the element is not ready.
+    let mut delays = [0u64, 20, 100, 100, 500].into_iter();
+    loop {
+        let state = there
+            .call_injected(CHECK_VISIBLE_STABLE, &[json!({ "objectId": element })])
+            .await?
+            .filter(|v| !v.is_null());
+        let outcome = match state {
+            Some(v) => js::string(Some(&v)),
+            None => match c
+                .browser
+                .conn
+                .send(
+                    Some(&session),
+                    "DOM.scrollIntoViewIfNeeded",
+                    json!({ "objectId": element }),
+                )
+                .await
+            {
+                Ok(_) => "done".to_owned(),
+                Err(e) if e.contains("Node does not have a layout object") => {
+                    "error:notvisible".to_owned()
+                }
+                Err(e) if e.contains("Node is detached from document") => {
+                    "error:notconnected".to_owned()
+                }
+                Err(e) => return Err(e),
+            },
+        };
+        match outcome.as_str() {
+            "done" => break,
+            "error:notconnected" => return Err("Element is not attached to the DOM".to_owned()),
+            _ => {}
+        }
+        // shortcut: the timeout error carries no call log; add it if a case needs one.
+        let left = Duration::from_millis(TIMEOUT).saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err(format!("Timeout {TIMEOUT}ms exceeded."));
+        }
+        let delay = Duration::from_millis(delays.next().unwrap_or(500));
+        tokio::time::sleep(delay.min(left)).await;
+    }
+    let Some([x, y, w, h]) = element_box(c, element, to).await? else {
+        return Err("Node is either not visible or not an HTMLElement".to_owned());
+    };
+    if w == 0.0 {
+        return Err("Node has 0 width.".to_owned());
+    }
+    if h == 0.0 {
+        return Err("Node has 0 height.".to_owned());
+    }
+    let scroll = c
+        .page_evaluate("() => ({ x: window.scrollX, y: window.scrollY })", true)
+        .await?;
+    let scroll: Value = serde_json::from_str(scroll.as_str().unwrap_or("{}")).unwrap_or_default();
+    let (sx, sy) = (
+        scroll["x"].as_f64().unwrap_or(0.0),
+        scroll["y"].as_f64().unwrap_or(0.0),
+    );
+    let rect = media::enclosing_int_rect([x + sx, y + sy, w, h]);
+    media::capture(&c.browser, &c.page, Some(rect), None, w <= vw && h <= vh).await
+}
+
 /// `locator.boundingBox()`: CRPage `getBoundingBox` on the first match, moved by the border box
 /// of every iframe on the way (`_framePosition`).
 async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
@@ -1179,24 +1688,27 @@ async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
         frame: &frame,
     };
     let (element, to) = target.first_handle(selector, DEFAULT_TIMEOUT).await?;
-    let there = Target {
-        browser: &c.browser,
-        page: &c.page,
-        frame: &to.frame,
-    };
-    let (session, _) = there.world().await?;
-    let Some(mut box_) = border_box(c, &session, &element).await? else {
+    let Some([x, y, width, height]) = element_box(c, &element, &to).await? else {
         return Ok(Value::Null);
+    };
+    Ok(json!({ "x": x, "y": y, "width": width, "height": height }))
+}
+
+/// CRPage `getBoundingBox` of an element: its border box moved by every out-of-process iframe
+/// on the way; `None` without a layout box. Releases the element.
+async fn element_box(c: &Ctx, element: &str, to: &Resolved) -> Result<Option<[f64; 4]>, String> {
+    let (session, _) = c.target(&to.frame).world().await?;
+    let Some(mut box_) = border_box(c, &session, element).await? else {
+        return Ok(None);
     };
     for (session, iframe) in &to.iframes {
         let Some(outer) = border_box(c, session, iframe).await? else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         box_[0] += outer[0];
         box_[1] += outer[1];
     }
-    let [x, y, width, height] = box_;
-    Ok(json!({ "x": x, "y": y, "width": width, "height": height }))
+    Ok(Some(box_))
 }
 
 /// DOM.getBoxModel's border quad as [x, y, width, height]; `None` without a layout box.
@@ -1410,7 +1922,7 @@ mod tests {
 
     #[test]
     fn ported_tools_are_browser_tools() {
-        assert_eq!(PORTED.len(), 48);
+        assert_eq!(PORTED.len(), 71);
         for tool in PORTED.iter() {
             assert!(!crate::tools::RUST_TOOLS.contains(&tool.as_str()), "{tool}");
         }

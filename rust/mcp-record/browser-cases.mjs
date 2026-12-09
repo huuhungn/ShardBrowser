@@ -355,6 +355,50 @@ export const cases = [
   t("browser_set_viewport", "small", [c("browser_set_viewport", { width: 320, height: 480 }), go("index.html"), evaluate("innerWidth")]),
   t("browser_pdf", "index", [go("index.html"), c("browser_pdf")]),
   t("browser_pdf", "blank", [c("browser_pdf")]),
+  // The same flows driven by browser_evaluate, so a port can run them before browser_click is
+  // ported; `click-first` sends the click before the wait (owner decision QO2's race).
+  t("browser_dialog", "accept-prompt-eval", [go("dialog.html"), c("browser_dialog", { action: "accept", prompt_text: "Zed" }), evaluate("document.getElementById('prompt').click(); document.getElementById('result').textContent")]),
+  t("browser_dialog", "dismiss-confirm-eval", [go("dialog.html"), c("browser_dialog", { action: "dismiss" }), evaluate("document.getElementById('confirm').click(); document.getElementById('result').textContent")]),
+  t("browser_dialog", "off-defaults-eval", [go("dialog.html"), c("browser_dialog", { action: "accept" }), c("browser_dialog", { action: "off" }), evaluate("document.getElementById('confirm').click(); document.getElementById('result').textContent")]),
+  t("browser_dialog", "no-handler-eval", [go("dialog.html"), evaluate("document.getElementById('alert').click(); document.getElementById('result').textContent")]),
+  t("browser_wait_for_response", "fetch-eval", [go("net.html"), par(c("browser_wait_for_response", { url_pattern: "**/delay?ms=500", timeout_ms: 5000 }), evaluate("fetch('/delay?ms=500').then((r) => r.status)"))]),
+  t("browser_capture_start", "fetch-eval", [go("net.html"), c("browser_capture_start"), evaluate("fetch('/api/data.json').then((r) => r.text())"), c("browser_wait", { ms: 300 }), c("browser_capture_stop")]),
+  t("browser_mock", "json-eval", [go("net.html"), c("browser_mock", { url_pattern: "**/api/data.json", body: '{"mocked":true}' }), evaluate("fetch('/api/data.json').then(async (r) => r.status + ':' + (await r.text()))")]),
+  t("browser_mock", "status-and-type-eval", [
+    go("net.html"),
+    c("browser_mock", { url_pattern: "**/api/*", status: 503, body: "down", content_type: "text/plain" }),
+    evaluate("fetch('/api/data.json').then(async (r) => r.status + ':' + r.headers.get('content-type') + ':' + (await r.text()))"),
+  ]),
+  t("browser_unmock", "one-eval", [
+    go("net.html"),
+    c("browser_mock", { url_pattern: "**/api/data.json", body: "mocked" }),
+    c("browser_unmock", { url_pattern: "**/api/data.json" }),
+    evaluate("fetch('/api/data.json').then(async (r) => r.status + ':' + (await r.text()))"),
+  ]),
+  t("browser_unmock", "all-eval", [
+    go("net.html"),
+    c("browser_mock", { url_pattern: "**/api/data.json", body: "m1" }),
+    c("browser_intercept", { url_pattern: "**/echo-post", post_data: "changed" }),
+    c("browser_unmock"),
+    evaluate("fetch('/echo-post', { method: 'POST', body: 'original' }).then((r) => r.text())"),
+  ]),
+  t("browser_intercept", "post-data-eval", [
+    go("net.html"),
+    c("browser_intercept", { url_pattern: "**/echo-post", post_data: "replaced" }),
+    evaluate("fetch('/echo-post', { method: 'POST', body: 'original' }).then((r) => r.text())"),
+  ]),
+  t("browser_wait_for_download", "click-eval", [go("download.html"), par(c("browser_wait_for_download", { dir: "{TMP}/dl", timeout_ms: 10000 }), evaluate("document.getElementById('dl').click()"))], {
+    observe: ["downloads"],
+  }),
+  t("browser_wait_for_download", "click-first-eval", [go("download.html"), par(evaluate("document.getElementById('dl').click()"), c("browser_wait_for_download", { dir: "{TMP}/dl", timeout_ms: 10000 }))], {
+    observe: ["downloads"],
+  }),
+  // The wait lets the download's navigation end, which browser_click waits for itself.
+  t("browser_wait_for_download", "outside-wait-eval", [go("download.html"), evaluate("document.getElementById('dl-fast').click()"), c("browser_wait", { ms: 500 }), c("browser_current_url")], {
+    observe: ["downloads"],
+  }),
+  // Owner decision QO3: offline lasts until reset, so this navigation fails in the port.
+  t("browser_set_network_conditions", "offline-blocks-navigation", [c("browser_set_network_conditions", { offline: true }), go("form.html"), c("browser_set_network_conditions")]),
 
   // ---- human_* (Motion; the proxy answers Motion.* like the engine does, see MOTION-MEASUREMENT.md) ----
   t("human_move", "point", [go("form.html"), c("human_move", { x: 100, y: 100 })]),

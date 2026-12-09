@@ -339,6 +339,68 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("selector", Str, REQ),
             ("paths", Strings, REQ),
         ],
+        "browser_list_tabs"
+        | "browser_get_cookies"
+        | "browser_clear_cookies"
+        | "browser_capture_start"
+        | "browser_capture_stop"
+        | "browser_pdf" => &[("profile_id", Str, REQ)],
+        "browser_open_tab" => &[("profile_id", Str, REQ), ("url", Str, OPT)],
+        "browser_switch_tab" => &[("profile_id", Str, REQ), ("index", Num, REQ)],
+        "browser_close_tab" => &[("profile_id", Str, REQ), ("index", Num, OPT)],
+        "browser_set_cookies" => &[("profile_id", Str, REQ), ("cookies", Array, REQ)],
+        "browser_local_storage" => &[
+            ("profile_id", Str, REQ),
+            ("action", OneOf(&["get", "set", "remove", "clear"]), REQ),
+            ("key", Str, OPT),
+            ("value", Str, OPT),
+        ],
+        "browser_set_extra_headers" => &[("profile_id", Str, REQ), ("headers", StrRecord, REQ)],
+        "browser_dialog" => &[
+            ("profile_id", Str, REQ),
+            ("action", OneOf(&["accept", "dismiss", "off"]), REQ),
+            ("prompt_text", Str, OPT),
+        ],
+        "browser_block_resources" => &[("profile_id", Str, REQ), ("types", Strings, REQ)],
+        "browser_wait_for_response" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_mock" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("status", Num, OPT),
+            ("body", Str, OPT),
+            ("content_type", Str, OPT),
+        ],
+        "browser_unmock" => &[("profile_id", Str, REQ), ("url_pattern", Str, OPT)],
+        "browser_wait_for_download" => &[
+            ("profile_id", Str, REQ),
+            ("dir", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_intercept" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("headers", StrRecord, OPT),
+            ("post_data", Str, OPT),
+            ("abort", Bool, OPT),
+        ],
+        "browser_set_network_conditions" => &[
+            ("profile_id", Str, REQ),
+            ("offline", Bool, OPT),
+            ("latency_ms", Num, OPT),
+            ("download_kbps", Num, OPT),
+            ("upload_kbps", Num, OPT),
+        ],
+        "browser_screenshot" => &[("profile_id", Str, REQ), ("full_page", Bool, OPT)],
+        "browser_element_screenshot" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
+        "browser_set_viewport" => &[
+            ("profile_id", Str, REQ),
+            ("width", Num, REQ),
+            ("height", Num, REQ),
+        ],
         _ => &[],
     }
 }
