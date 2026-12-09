@@ -87,7 +87,9 @@
             "Storage.getCookies"
           ],
           "page": [
-            "DOM.querySelectorAll"
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Runtime.runIfWaitingForDebugger"
           ]
         },
         "browser_set_cookies": {
@@ -196,6 +198,28 @@
           ]
         }
       }
+    },
+    {
+      "name": "browser_set_cookies-missing-cookies",
+      "steps": [
+        {
+          "call": "browser_set_cookies",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "MCP error -32602: Input validation error: Invalid arguments for tool browser_set_cookies: Invalid input: expected array, received undefined at cookies"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [],
+      "cdp": {}
     }
   ]
 }

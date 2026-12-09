@@ -220,6 +220,7 @@
             "Network.enable",
             "Network.setCacheDisabled",
             "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
             "Page.enable",
             "Page.getFrameTree",
             "Page.setFontFamilies",
@@ -252,7 +253,6 @@
         "browser_wait": {
           "page": [
             "DOM.getDocument",
-            "DOM.getFrameOwner",
             "DOM.querySelectorAll",
             "Fetch.failRequest",
             "Runtime.runIfWaitingForDebugger"

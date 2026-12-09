@@ -1,12 +1,15 @@
 //! A profile's browser over CDP: the pages in attach order, their frames, lifecycle events and
 //! isolated worlds, kept from CDP events the way patchright's CRBrowser/CRPage/FrameManager do
 //! (Playwright and patchright are Apache-2.0; see vendor/playwright/NOTICE). Unlike patchright
-//! this never sends `Log.enable`, `Fetch.enable` or `Browser.setDownloadBehavior` (owner
-//! decision QO2), and like it never `Runtime.enable`, `Console.enable` or `Runtime.addBinding`.
+//! this never sends `Log.enable`, and `Fetch.enable` or `Browser.setDownloadBehavior` only while
+//! a route is set or a download awaited (owner decision QO2); like it, it never sends
+//! `Runtime.enable`, `Console.enable` or `Runtime.addBinding`.
 
 use super::conn::{CLOSED, Conn};
+use super::net::{Download, Net};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -52,6 +55,11 @@ pub struct Page {
     pub requested: u64,
     /// The data of the last `Input.dragIntercepted`.
     pub drag_intercepted: Option<Value>,
+    pub net: Net,
+    /// `page.setViewportSize`: the emulated viewport.
+    pub viewport: Option<(Value, Value)>,
+    /// The page that opened this one (`targetInfo.openerId`), when attached.
+    pub opener: Option<String>,
 }
 
 #[derive(Default)]
@@ -60,6 +68,40 @@ pub struct State {
     /// sessionId → page target id, for the page's own session and its iframes'.
     sessions: HashMap<String, String>,
     pub active: Option<String>,
+    /// Downloads seen while `browser_wait_for_download` waited, in order.
+    pub downloads: Vec<Download>,
+    /// `browser_wait_for_download` calls in progress.
+    pub download_waits: usize,
+    pub artifacts: Option<PathBuf>,
+}
+
+impl State {
+    /// `_onDownloadWillBegin`: the page of the frame, or its opener while that page is not
+    /// initialized (a new tab is not until its first navigation commits, which a download's
+    /// never does).
+    pub fn download_owner(&self, frame: &str) -> Option<String> {
+        let initialized = |p: &Page| p.ready && p.url() != ":";
+        let owner = self.pages.iter().find(|p| p.frame(frame).is_some())?;
+        if initialized(owner) {
+            return Some(owner.target_id.clone());
+        }
+        let opener = owner.opener.as_deref()?;
+        let opener = self.pages.iter().find(|p| p.target_id == opener)?;
+        initialized(opener).then(|| opener.target_id.clone())
+    }
+
+    /// Every session of the page: its own first, then its out-of-process iframes'.
+    pub fn sessions_of(&self, page: &str) -> Vec<String> {
+        let Some(p) = self.pages.iter().find(|p| p.target_id == page && !p.closed) else {
+            return Vec::new();
+        };
+        let iframes = self
+            .sessions
+            .iter()
+            .filter(|(session, target)| *target == page && **session != p.session)
+            .map(|(session, _)| session.clone());
+        std::iter::once(p.session.clone()).chain(iframes).collect()
+    }
 }
 
 struct Shared {
@@ -101,6 +143,11 @@ impl Page {
 
     fn frame_mut(&mut self, id: &str) -> Option<&mut Frame> {
         self.frames.iter_mut().find(|f| f.id == id)
+    }
+
+    /// A request's `frameId` names one of the page's frames (or the page's own target).
+    pub fn owns_frame(&self, id: &str) -> bool {
+        !id.is_empty() && (id == self.target_id || self.frame(id).is_some())
     }
 
     pub fn url(&self) -> String {
@@ -226,6 +273,15 @@ impl Browser {
         .map_err(|e| format!("browserType.connectOverCDP: {e}"))?;
         let _ = shared.conn.set(Arc::downgrade(&conn));
         eprintln!("[shardx-mcp] CDP connected");
+        // patchright removes its artifacts directory when the browser disconnects.
+        let (closed, state) = (conn.clone(), shared.clone());
+        tokio::spawn(async move {
+            closed.wait_closed().await;
+            let dir = state.state.lock().unwrap().artifacts.take();
+            if let Some(dir) = dir {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        });
         let browser = Arc::new(Browser { conn, shared });
         // Existing targets attach before this returns.
         browser
@@ -311,6 +367,13 @@ impl Browser {
         if let Some(page) = self.existing_page() {
             return Ok(page);
         }
+        let id = self.new_page().await?;
+        self.with(|s| s.active = Some(id.clone()));
+        Ok(id)
+    }
+
+    /// `context.newPage()`: a new about:blank tab, once initialized.
+    pub async fn new_page(&self) -> Result<String, String> {
         let created = self
             .conn
             .send(None, "Target.createTarget", json!({ "url": "about:blank" }))
@@ -325,7 +388,6 @@ impl Browser {
             })
             .await;
         found.ok_or_else(|| CLOSED.to_owned())?;
-        self.with(|s| s.active = Some(id.clone()));
         Ok(id)
     }
 
@@ -387,6 +449,9 @@ impl Shared {
                             input: Default::default(),
                             requested: 0,
                             drag_intercepted: None,
+                            net: Net::default(),
+                            viewport: None,
+                            opener: info["openerId"].as_str().map(str::to_owned),
                         });
                         self.spawn_init(child, None, waiting);
                     }
@@ -455,7 +520,13 @@ impl Shared {
             }
             "Page.frameNavigated" => {
                 if let (Some(i), Some(session)) = (page_of(&mut state, session), session) {
-                    state.pages[i].navigated(&p["frame"], session);
+                    let page = &mut state.pages[i];
+                    let frame = &p["frame"];
+                    if frame.get("parentId").is_none() && page.session == session {
+                        page.net
+                            .new_document(frame["loaderId"].as_str().unwrap_or(""));
+                    }
+                    page.navigated(frame, session);
                 }
             }
             "Page.navigatedWithinDocument" => {
@@ -513,24 +584,88 @@ impl Shared {
                 }
             }
             "Network.responseReceived" => {
-                if s("type") == "Document"
-                    && s("requestId") == s("loaderId")
-                    && let Some(i) = page_of(&mut state, session)
-                    && let Some(f) = state.pages[i].frame_mut(s("frameId"))
-                {
-                    f.response = Some((s("loaderId").to_owned(), p["response"]["headers"].clone()));
+                if let Some(i) = page_of(&mut state, session) {
+                    let page = &mut state.pages[i];
+                    page.net.response_received(p);
+                    if s("type") == "Document"
+                        && s("requestId") == s("loaderId")
+                        && let Some(f) = page.frame_mut(s("frameId"))
+                    {
+                        f.response =
+                            Some((s("loaderId").to_owned(), p["response"]["headers"].clone()));
+                    }
                 }
             }
-            "Page.javascriptDialogOpening" => {
-                // No `dialog` listener (browser_dialog comes in PR-C3, and its handler then takes
-                // every type): Playwright accepts `beforeunload` and dismisses the others.
-                let accept = s("type") == "beforeunload";
+            "Network.requestWillBeSent" => {
+                // Requests of no frame of the page (the favicon) are not the page's.
+                if let Some(i) = page_of(&mut state, session)
+                    && state.pages[i].owns_frame(s("frameId"))
+                {
+                    state.pages[i].net.request_will_be_sent(p);
+                }
+            }
+            "Network.loadingFinished" | "Network.loadingFailed" => {
+                if let Some(i) = page_of(&mut state, session) {
+                    state.pages[i]
+                        .net
+                        .loading_done(p, method == "Network.loadingFinished");
+                }
+            }
+            "Fetch.requestPaused" => {
+                if let Some(conn) = self.conn() {
+                    match page_of(&mut state, session) {
+                        Some(i) if state.pages[i].owns_frame(s("frameId")) => {
+                            state.pages[i].net.request_paused(&conn, session, p)
+                        }
+                        _ => conn.spawn_send(
+                            session,
+                            "Fetch.continueRequest",
+                            json!({ "requestId": p["requestId"] }),
+                        ),
+                    }
+                }
+                return;
+            }
+            "Fetch.authRequired" => {
                 if let Some(conn) = self.conn() {
                     conn.spawn_send(
                         session,
-                        "Page.handleJavaScriptDialog",
-                        json!({ "accept": accept }),
+                        "Fetch.continueWithAuth",
+                        json!({ "requestId": p["requestId"], "authChallengeResponse": { "response": "Default" } }),
                     );
+                }
+                return;
+            }
+            "Browser.downloadWillBegin" => {
+                if let Some(page) = state.download_owner(s("frameId")) {
+                    state.downloads.push(Download {
+                        guid: s("guid").to_owned(),
+                        page,
+                        url: s("url").to_owned(),
+                        name: s("suggestedFilename").to_owned(),
+                        state: None,
+                    });
+                }
+            }
+            "Browser.downloadProgress" => {
+                if matches!(s("state"), "completed" | "canceled")
+                    && let Some(d) = state.downloads.iter_mut().find(|d| d.guid == s("guid"))
+                {
+                    d.state = Some(s("state").to_owned());
+                }
+            }
+            "Page.javascriptDialogOpening" => {
+                // The first `dialog` listener decides; with none Playwright accepts
+                // `beforeunload` and dismisses the others.
+                let listener = page_of(&mut state, session)
+                    .and_then(|i| state.pages[i].net.dialogs.first().cloned());
+                let params = match listener {
+                    Some((_, true, Some(text))) => json!({ "accept": true, "promptText": text }),
+                    Some((_, accept, _)) => json!({ "accept": accept }),
+                    None => json!({ "accept": s("type") == "beforeunload" }),
+                };
+                if let Some(conn) = self.conn() {
+                    conn.spawn_send(session, "Page.handleJavaScriptDialog", params);
                 }
             }
             _ => return,
@@ -585,6 +720,37 @@ impl Shared {
                     "Emulation.setFocusEmulationEnabled",
                     json!({ "enabled": true }),
                 ));
+            } else {
+                // NetworkManager.addSession: the page's routes and extra headers reach the
+                // iframe before it runs.
+                let (intercepting, headers) = {
+                    let state = shared.state.lock().unwrap();
+                    let target = state.sessions.get(&session);
+                    let net = state
+                        .pages
+                        .iter()
+                        .find(|p| Some(&p.target_id) == target)
+                        .map(|p| &p.net);
+                    (
+                        net.is_some_and(|n| n.intercepting),
+                        net.map(|n| n.extra_headers.clone()).unwrap_or_default(),
+                    )
+                };
+                if intercepting {
+                    sends.push(conn.send(
+                        s,
+                        "Network.setCacheDisabled",
+                        json!({ "cacheDisabled": true }),
+                    ));
+                    sends.push(conn.send(s, "Fetch.enable", super::net::fetch_patterns()));
+                }
+                if !headers.is_empty() {
+                    sends.push(conn.send(
+                        s,
+                        "Network.setExtraHTTPHeaders",
+                        json!({ "headers": headers }),
+                    ));
+                }
             }
             if waiting {
                 sends.push(conn.send(s, "Runtime.runIfWaitingForDebugger", json!({})));
@@ -634,5 +800,46 @@ pub fn set_world(state: &mut State, page: &str, frame: &str, doc_seq: u64, world
         && f.doc_seq == doc_seq
     {
         f.world = Some(world);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(id: &str, url: &str, opener: Option<&str>) -> Page {
+        let mut p = Page {
+            target_id: id.into(),
+            session: format!("s-{id}"),
+            closed: false,
+            ready: true,
+            frames: Vec::new(),
+            input: Default::default(),
+            requested: 0,
+            drag_intercepted: None,
+            net: Net::default(),
+            viewport: None,
+            opener: opener.map(str::to_owned),
+        };
+        p.add_frame(id, None, &format!("s-{id}"));
+        p.frame_mut(id).unwrap().url = url.into();
+        p
+    }
+
+    #[test]
+    fn a_download_of_a_tab_that_never_committed_goes_to_its_opener() {
+        let mut state = State {
+            pages: vec![
+                page("opener", "http://a.test/", None),
+                page("popup", ":", Some("opener")),
+                page("tab", "http://b.test/", Some("opener")),
+            ],
+            ..State::default()
+        };
+        assert_eq!(state.download_owner("popup").as_deref(), Some("opener"));
+        assert_eq!(state.download_owner("tab").as_deref(), Some("tab"));
+        assert_eq!(state.download_owner("nope"), None);
+        state.pages[0].ready = false;
+        assert_eq!(state.download_owner("popup"), None);
     }
 }

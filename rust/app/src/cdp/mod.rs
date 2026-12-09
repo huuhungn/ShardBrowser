@@ -8,9 +8,12 @@
 pub mod action;
 pub mod browser;
 pub mod conn;
+pub mod cookies;
 pub mod eval;
 pub mod glob;
 pub mod input;
+pub mod media;
+pub mod net;
 pub mod selector;
 
 use crate::tools::Api;
@@ -501,6 +504,9 @@ mod tests {
                 input: Default::default(),
                 requested: 0,
                 drag_intercepted: None,
+                net: Default::default(),
+                viewport: None,
+                opener: None,
             })
         });
         let crashed = wait_for_load_state(&b, "crashed", "load")

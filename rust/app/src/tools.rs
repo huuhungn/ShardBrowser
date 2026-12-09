@@ -339,6 +339,68 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("selector", Str, REQ),
             ("paths", Strings, REQ),
         ],
+        "browser_list_tabs"
+        | "browser_get_cookies"
+        | "browser_clear_cookies"
+        | "browser_capture_start"
+        | "browser_capture_stop"
+        | "browser_pdf" => &[("profile_id", Str, REQ)],
+        "browser_open_tab" => &[("profile_id", Str, REQ), ("url", Str, OPT)],
+        "browser_switch_tab" => &[("profile_id", Str, REQ), ("index", Num, REQ)],
+        "browser_close_tab" => &[("profile_id", Str, REQ), ("index", Num, OPT)],
+        "browser_set_cookies" => &[("profile_id", Str, REQ), ("cookies", Array, REQ)],
+        "browser_local_storage" => &[
+            ("profile_id", Str, REQ),
+            ("action", OneOf(&["get", "set", "remove", "clear"]), REQ),
+            ("key", Str, OPT),
+            ("value", Str, OPT),
+        ],
+        "browser_set_extra_headers" => &[("profile_id", Str, REQ), ("headers", StrRecord, REQ)],
+        "browser_dialog" => &[
+            ("profile_id", Str, REQ),
+            ("action", OneOf(&["accept", "dismiss", "off"]), REQ),
+            ("prompt_text", Str, OPT),
+        ],
+        "browser_block_resources" => &[("profile_id", Str, REQ), ("types", Strings, REQ)],
+        "browser_wait_for_response" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_mock" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("status", Num, OPT),
+            ("body", Str, OPT),
+            ("content_type", Str, OPT),
+        ],
+        "browser_unmock" => &[("profile_id", Str, REQ), ("url_pattern", Str, OPT)],
+        "browser_wait_for_download" => &[
+            ("profile_id", Str, REQ),
+            ("dir", Str, REQ),
+            ("timeout_ms", Num, OPT),
+        ],
+        "browser_intercept" => &[
+            ("profile_id", Str, REQ),
+            ("url_pattern", Str, REQ),
+            ("headers", StrRecord, OPT),
+            ("post_data", Str, OPT),
+            ("abort", Bool, OPT),
+        ],
+        "browser_set_network_conditions" => &[
+            ("profile_id", Str, REQ),
+            ("offline", Bool, OPT),
+            ("latency_ms", Num, OPT),
+            ("download_kbps", Num, OPT),
+            ("upload_kbps", Num, OPT),
+        ],
+        "browser_screenshot" => &[("profile_id", Str, REQ), ("full_page", Bool, OPT)],
+        "browser_element_screenshot" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
+        "browser_set_viewport" => &[
+            ("profile_id", Str, REQ),
+            ("width", Num, REQ),
+            ("height", Num, REQ),
+        ],
         _ => &[],
     }
 }
@@ -374,13 +436,17 @@ pub fn validate(tool: &str, args: &Map<String, Value>) -> Result<Map<String, Val
         match args.get(key) {
             None if optional => {}
             None => {
-                let expected = match ty {
-                    Bool => "boolean",
-                    Strings => "array",
-                    Num => "number",
-                    _ => "string",
+                let message = match ty {
+                    Bool => invalid_type("boolean", None),
+                    Strings | Array => invalid_type("array", None),
+                    Record | StrRecord => invalid_type("record", None),
+                    Num | Limit | SettleMs | IntIn(..) => invalid_type("number", None),
+                    OneOf(values) => one_of(values),
+                    Platform => one_of(PLATFORMS),
+                    ProxyKind => one_of(PROXY_KINDS),
+                    _ => invalid_type("string", None),
                 };
-                issues.push(format!("{} at {key}", invalid_type(expected, None)));
+                issues.push(format!("{message} at {key}"));
             }
             Some(v) => {
                 out.insert(key.to_owned(), check(ty, v, key, &mut issues));
@@ -1431,6 +1497,19 @@ mod tests {
                 json!({"profile_id": "p", "selector": "s", "paths": "a.txt"})
             ),
             "Invalid input: expected array, received string at paths"
+        );
+        // Missing required keys, as zod v4 words them (recorded from the original).
+        assert_eq!(
+            issue("browser_set_cookies", json!({"profile_id": "p"})),
+            "Invalid input: expected array, received undefined at cookies"
+        );
+        assert_eq!(
+            issue("browser_set_extra_headers", json!({"profile_id": "p"})),
+            "Invalid input: expected record, received undefined at headers"
+        );
+        assert_eq!(
+            issue("browser_local_storage", json!({"profile_id": "p"})),
+            "Invalid option: expected one of \"get\"|\"set\"|\"remove\"|\"clear\" at action"
         );
     }
 

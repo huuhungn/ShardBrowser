@@ -333,7 +333,11 @@ impl Router {
                         };
                         let _ = ready.wait_for(|done| *done).await;
                         calls.lock().unwrap().remove(&key);
-                        let _ = out.send(response(&id, "result", tool_result(result)));
+                        let _ = out.send(response(
+                            &id,
+                            "result",
+                            browser_tools::content(&name, result),
+                        ));
                     }
                 });
                 in_flight.insert(key, task);

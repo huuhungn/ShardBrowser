@@ -357,6 +357,28 @@
           ]
         }
       }
+    },
+    {
+      "name": "browser_local_storage-missing-action",
+      "steps": [
+        {
+          "call": "browser_local_storage",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "MCP error -32602: Input validation error: Invalid arguments for tool browser_local_storage: Invalid option: expected one of \"get\"|\"set\"|\"remove\"|\"clear\" at action"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [],
+      "cdp": {}
     }
   ]
 }

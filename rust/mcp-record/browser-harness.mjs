@@ -13,7 +13,8 @@
 // only the tools in rust/app/ported-browser-tools.json (every tool once that file is gone): a case
 // that needs a tool not ported yet is listed as blocked, and every other browser tool must answer
 // "browser tool <name> is not ported to Rust yet". Accepted differences of a port are in
-// rust/app-cases-browser/known-diffs.jsonl: such a step passes only with exactly the result noted
+// rust/app-cases-browser/known-diffs.jsonl: such a step (or with `field`, such a fact of the case,
+// e.g. "downloads"; with `platform`, on that OS only) passes only with exactly the result noted
 // there, and an entry the port no longer needs fails the run.
 //
 // <cmd> may be `original`: mcp/index.js and friends as of ORIGINAL (or TOOL_SOURCE per tool), taken
@@ -223,7 +224,9 @@ const fixture = http.createServer((req, res) => {
         const seen = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("x-") || k === "authorization").sort());
         return send(200, TYPES[".html"], `<!doctype html><title>Echo</title><pre id="h">${JSON.stringify(seen)}</pre>`);
       }
-      if (url.pathname === "/echo-post") return send(200, "text/plain", `got:${Buffer.concat(body).toString("utf8")}`);
+      // Readable cross-origin, so a route's answer to a CORS preflight decides the fetch.
+      if (url.pathname === "/echo-post") return send(200, "text/plain", `got:${Buffer.concat(body).toString("utf8")}`, { "access-control-allow-origin": "*" });
+      if (url.pathname === "/redirect-to-echo") return send(302, "text/plain", "", { location: "/echo-headers" });
       if (url.pathname === "/api/data.json") return send(200, "application/json", '{"real":true}');
       if (url.pathname === "/pixel.png") return send(200, "image/png", pixel);
       if (url.pathname === "/style.css") return send(200, "text/css", ".styled{color:#c00}");
@@ -922,15 +925,17 @@ if (mode === "record") {
     let expected = want(kase);
     if (expected === undefined) return `MISSING ${kase.name}: no golden on ${osKey}`;
     if (expected === null) expected = await runCase(["original"], kase);
-    const diffs = rustMode ? knownDiffs.filter((d) => d.case === kase.name && d.step !== undefined) : [];
+    const applies = (d) => d.case === kase.name && (d.step !== undefined || d.field) && (!d.platform || d.platform === osKey);
+    const diffs = rustMode ? knownDiffs.filter(applies) : [];
     const check = async () => {
       const got = await runCase(command, kase);
       if (got.harness_error) return `harness error: ${got.harness_error.split(/\r?\n/).slice(0, 2).join(" | ")}`;
       const want = comparable(expected);
       for (const d of diffs) {
-        if (JSON.stringify(want.steps[d.step]) === JSON.stringify(got.steps[d.step]))
-          return `stale known-diff ${kase.name} step ${d.step}: the port now matches the original`;
-        want.steps[d.step] = d.rust;
+        const [w, g, k] = d.field ? [want, got, d.field] : [want.steps, got.steps, d.step];
+        if (JSON.stringify(w[k]) === JSON.stringify(g[k]))
+          return `stale known-diff ${kase.name} ${d.field ?? `step ${d.step}`}: the port now matches the original`;
+        w[k] = d.rust;
       }
       return firstDifference(want, comparable(got));
     };
