@@ -436,13 +436,17 @@ pub fn validate(tool: &str, args: &Map<String, Value>) -> Result<Map<String, Val
         match args.get(key) {
             None if optional => {}
             None => {
-                let expected = match ty {
-                    Bool => "boolean",
-                    Strings => "array",
-                    Num => "number",
-                    _ => "string",
+                let message = match ty {
+                    Bool => invalid_type("boolean", None),
+                    Strings | Array => invalid_type("array", None),
+                    Record | StrRecord => invalid_type("record", None),
+                    Num | Limit | SettleMs | IntIn(..) => invalid_type("number", None),
+                    OneOf(values) => one_of(values),
+                    Platform => one_of(PLATFORMS),
+                    ProxyKind => one_of(PROXY_KINDS),
+                    _ => invalid_type("string", None),
                 };
-                issues.push(format!("{} at {key}", invalid_type(expected, None)));
+                issues.push(format!("{message} at {key}"));
             }
             Some(v) => {
                 out.insert(key.to_owned(), check(ty, v, key, &mut issues));
@@ -1493,6 +1497,19 @@ mod tests {
                 json!({"profile_id": "p", "selector": "s", "paths": "a.txt"})
             ),
             "Invalid input: expected array, received string at paths"
+        );
+        // Missing required keys, as zod v4 words them (recorded from the original).
+        assert_eq!(
+            issue("browser_set_cookies", json!({"profile_id": "p"})),
+            "Invalid input: expected array, received undefined at cookies"
+        );
+        assert_eq!(
+            issue("browser_set_extra_headers", json!({"profile_id": "p"})),
+            "Invalid input: expected record, received undefined at headers"
+        );
+        assert_eq!(
+            issue("browser_local_storage", json!({"profile_id": "p"})),
+            "Invalid option: expected one of \"get\"|\"set\"|\"remove\"|\"clear\" at action"
         );
     }
 

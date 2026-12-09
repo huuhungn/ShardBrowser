@@ -1214,7 +1214,8 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 .get("timeout_ms")
                 .and_then(Value::as_f64)
                 .unwrap_or(30000.0);
-            net::wait_for_response(&c.browser, &c.page, &s("url_pattern"), timeout)
+            let (b, page, glob) = (c.browser.clone(), c.page.clone(), s("url_pattern"));
+            detached(async move { net::wait_for_response(&b, &page, &glob, timeout).await })
                 .await
                 .map_err(|e| format!("page.waitForResponse: {e}"))
         }
@@ -1289,7 +1290,8 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 .get("timeout_ms")
                 .and_then(Value::as_f64)
                 .unwrap_or(60000.0);
-            net::wait_for_download(&c.browser, &c.page, &s("dir"), timeout).await
+            let (b, page, dir) = (c.browser.clone(), c.page.clone(), s("dir"));
+            detached(async move { net::wait_for_download(&b, &page, &dir, timeout).await }).await
         }
         "browser_set_network_conditions" => {
             // Owner decision QO3: on the page's own session, so it lasts until reset.
@@ -1321,14 +1323,24 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 "upload_kbps": given("upload_kbps"),
             }))
         }
-        "browser_screenshot" => media::screenshot(&c.browser, &c.page, truthy(a.get("full_page")))
-            .await
-            .map(Value::String)
-            .map_err(|e| format!("page.screenshot: {e}")),
-        "browser_element_screenshot" => element_screenshot(&c, &first(&s("selector")))
-            .await
-            .map(Value::String)
-            .map_err(|e| format!("locator.screenshot: {e}")),
+        "browser_screenshot" => {
+            let (b, page, full) = (
+                c.browser.clone(),
+                c.page.clone(),
+                truthy(a.get("full_page")),
+            );
+            detached(async move { media::screenshot(&b, &page, full).await })
+                .await
+                .map(Value::String)
+                .map_err(|e| format!("page.screenshot: {e}"))
+        }
+        "browser_element_screenshot" => {
+            let selector = first(&s("selector"));
+            detached(async move { element_screenshot(&c, &selector).await })
+                .await
+                .map(Value::String)
+                .map_err(|e| format!("locator.screenshot: {e}"))
+        }
         "browser_set_viewport" => {
             let (w, h) = (a["width"].clone(), a["height"].clone());
             media::set_viewport(&c.browser, &c.page, &w, &h)
@@ -1517,8 +1529,18 @@ async fn context_tool(
     }
 }
 
+/// Runs a call's work on a task of its own, so a call the client cancels (which aborts the
+/// caller) still ends it and undoes what it set (download behaviour, waiters, screenshot
+/// styles), as Node's handler runs on after `notifications/cancelled`.
+async fn detached<T: Send + 'static>(
+    work: impl Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work).await.map_err(|e| e.to_string())?
+}
+
 /// `page.setExtraHTTPHeaders(headers)`: `mergeHeaders` (one entry per lower-cased name, the
-/// last spelling and value win), sent unless both the old and the new list are empty.
+/// last spelling and value win), sent to every session of the page unless both the old and
+/// the new list are empty.
 async fn set_extra_headers(c: &Ctx, headers: &Map<String, Value>) -> Result<(), String> {
     let mut merged: Vec<(String, String, Value)> = Vec::new();
     for (name, value) in headers {
@@ -1528,32 +1550,34 @@ async fn set_extra_headers(c: &Ctx, headers: &Map<String, Value>) -> Result<(), 
             None => merged.push((lower, name.clone(), value.clone())),
         }
     }
-    let empty = merged.is_empty();
+    let headers: Map<String, Value> = merged.into_iter().map(|(_, k, v)| (k, v)).collect();
     let was = net::with_net(&c.browser, &c.page, |n| {
-        std::mem::replace(&mut n.extra_headers, !empty)
+        std::mem::replace(&mut n.extra_headers, headers.clone())
     })
     .ok_or_else(|| CLOSED.to_owned())?;
-    if !was && empty {
+    if was.is_empty() && headers.is_empty() {
         return Ok(());
     }
-    let headers: Map<String, Value> = merged.into_iter().map(|(_, k, v)| (k, v)).collect();
-    let (_, session) = c.browser.main_frame(&c.page)?;
-    c.browser
-        .conn
-        .send(
-            Some(&session),
+    let sessions = c.browser.with(|s| s.sessions_of(&c.page));
+    if sessions.is_empty() {
+        return Err(CLOSED.to_owned());
+    }
+    let sends = sessions.iter().map(|session| {
+        c.browser.conn.send(
+            Some(session),
             "Network.setExtraHTTPHeaders",
             json!({ "headers": headers }),
         )
-        .await?;
-    Ok(())
+    });
+    net::on_every_session(futures_util::future::join_all(sends).await)
 }
 
 /// `page.route(pattern, handler)`: the newest handler is tried first.
 async fn route(c: &Ctx, pattern: &str, handler: Handler) -> Result<(), String> {
-    cdp::glob::url_matches("", pattern).map_err(|e| format!("page.route: {e}"))?;
+    let re = cdp::glob::compile(pattern).map_err(|e| format!("page.route: {e}"))?;
     let route = Route {
         pattern: pattern.to_owned(),
+        re,
         handler: Arc::new(handler),
     };
     net::update_routes(&c.browser, &c.page, |routes| routes.insert(0, route))
@@ -1753,6 +1777,20 @@ async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn detached_work_ends_after_its_call_is_cancelled() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let call = tokio::spawn(detached(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = tx.send("cleaned up");
+            Ok(())
+        }));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        call.abort();
+        let done = tokio::time::timeout(Duration::from_secs(5), rx).await;
+        assert_eq!(done.unwrap().unwrap(), "cleaned up");
+    }
 
     #[test]
     fn classify_matches_challenge_js() {

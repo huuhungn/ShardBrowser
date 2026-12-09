@@ -506,6 +506,7 @@ mod tests {
                 drag_intercepted: None,
                 net: Default::default(),
                 viewport: None,
+                opener: None,
             })
         });
         let crashed = wait_for_load_state(&b, "crashed", "load")

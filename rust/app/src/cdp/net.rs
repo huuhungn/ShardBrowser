@@ -43,6 +43,8 @@ pub enum Handler {
 
 pub struct Route {
     pub pattern: String,
+    /// The pattern compiled once (`None` matches every URL).
+    pub re: Option<regex_lite::Regex>,
     pub handler: Arc<Handler>,
 }
 
@@ -71,14 +73,19 @@ pub struct Net {
     /// `waitForResponse` waiters: (id, glob, the first response that matched).
     pub responses: Vec<(u64, String, Option<Value>)>,
     requests: HashMap<String, Request>,
-    /// The page's extra HTTP headers are not empty.
-    pub extra_headers: bool,
+    /// The headers a route continued a request with, by network id, for its redirects
+    /// (`_alreadyContinuedParams.headers`).
+    continued: HashMap<String, Vec<(String, String)>>,
+    /// `page.setExtraHTTPHeaders`, merged; every session of the page gets them.
+    pub extra_headers: Map<String, Value>,
 }
 
 /// A download Chromium announced while `browser_wait_for_download` waited.
 pub struct Download {
     pub guid: String,
-    pub frame: String,
+    /// The page it belongs to: the frame's page, or that page's opener while the page is not
+    /// initialized yet (`_onDownloadWillBegin`).
+    pub page: String,
     pub url: String,
     pub name: String,
     /// `completed` or `canceled` once it ended.
@@ -179,6 +186,7 @@ impl Net {
     /// `Network.loadingFinished` (`requestfinished`) or `Network.loadingFailed`.
     pub fn loading_done(&mut self, p: &Value, finished: bool) {
         let id = p["requestId"].as_str().unwrap_or("");
+        self.continued.remove(id);
         if let Some(r) = self.requests.remove(id)
             && finished
         {
@@ -186,59 +194,112 @@ impl Net {
         }
     }
 
-    /// `Fetch.requestPaused`: the newest matching route handles it, else it goes on.
-    pub fn request_paused(&self, conn: &Arc<Conn>, session: Option<&str>, p: &Value) {
+    /// The main frame committed a new document: requests of the old one that never ended go.
+    pub fn new_document(&mut self, loader: &str) {
+        self.requests.retain(|id, _| id == loader);
+        self.continued.retain(|id, _| id == loader);
+    }
+
+    /// `Fetch.requestPaused` as `_onRequest` handles it.
+    pub fn request_paused(&mut self, conn: &Arc<Conn>, session: Option<&str>, p: &Value) {
+        let (method, params) = self.paused_action(p);
+        conn.spawn_send(session, method, params);
+    }
+
+    /// What a paused request gets: a CORS preflight is answered at once, a redirect goes on
+    /// with the headers its route set, and otherwise the newest matching route handles it,
+    /// else it goes on.
+    fn paused_action(&mut self, p: &Value) -> (&'static str, Value) {
         let id = p["requestId"].clone();
         let request = &p["request"];
         let url = request["url"].as_str().unwrap_or("");
+        let original = request["headers"].as_object().cloned().unwrap_or_default();
+        let go_on = json!({ "requestId": id });
+        let fail = json!({ "requestId": id, "errorReason": "Failed" });
+        // Mirrors patchright `_onRequest` (coreBundle.js ~36969-36997): with any route on the
+        // page it answers every CORS preflight itself, credentials allowed; kept for parity, and
+        // it only happens while browser_mock/intercept/block_resources routes are set.
+        // Only a preflight carries Access-Control-Request-Method: scripts may not set it.
+        let raw = |name: &str| original.get(name).and_then(Value::as_str);
+        if request["method"] == "OPTIONS"
+            && let Some(method) = raw("Access-Control-Request-Method")
+        {
+            let method = if method.is_empty() {
+                "GET, POST, OPTIONS, DELETE"
+            } else {
+                method
+            };
+            let origin = raw("Origin").filter(|o| !o.is_empty()).unwrap_or("*");
+            let mut headers = vec![
+                json!({ "name": "Access-Control-Allow-Origin", "value": origin }),
+                json!({ "name": "Access-Control-Allow-Methods", "value": method }),
+                json!({ "name": "Access-Control-Allow-Credentials", "value": "true" }),
+            ];
+            if let Some(allow) = raw("Access-Control-Request-Headers").filter(|h| !h.is_empty()) {
+                headers.push(json!({ "name": "Access-Control-Allow-Headers", "value": allow }));
+            }
+            let params = json!({ "requestId": id, "responseCode": 204, "responsePhrase": status_text("204"), "responseHeaders": headers, "body": "" });
+            return ("Fetch.fulfillRequest", params);
+        }
+        let network = p["networkId"].as_str().unwrap_or("").to_owned();
+        // Mirrors patchright (coreBundle.js ~37006-37012): a redirect hop, cross-origin too, is
+        // not routed again but keeps the headers its route continued with; kept for parity, and
+        // only while a browser_intercept route is set.
+        if p["redirectedRequestId"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty())
+        {
+            let mut params = go_on;
+            if let Some(saved) = self.continued.get(&network) {
+                params["headers"] =
+                    Value::Array(header_values(&apply_overrides(&original, saved.clone())));
+            }
+            return ("Fetch.continueRequest", params);
+        }
+        if url.ends_with("/favicon.ico") {
+            return (
+                "Fetch.failRequest",
+                json!({ "requestId": id, "errorReason": "Aborted" }),
+            );
+        }
         let route = self
             .routes
             .iter()
-            .find(|r| url_matches(url, &r.pattern).unwrap_or(false));
-        let go_on = json!({ "requestId": id });
-        let fail = json!({ "requestId": id, "errorReason": "Failed" });
-        if url.ends_with("/favicon.ico") {
-            let aborted = json!({ "requestId": id, "errorReason": "Aborted" });
-            conn.spawn_send(session, "Fetch.failRequest", aborted);
-            return;
-        }
+            .find(|r| r.re.as_ref().is_none_or(|re| re.is_match(url)));
         let Some(route) = route else {
-            conn.spawn_send(session, "Fetch.continueRequest", go_on);
-            return;
+            return ("Fetch.continueRequest", go_on);
         };
         match &*route.handler {
             Handler::Block(types) => {
                 let kind = resource_type(p["resourceType"].as_str().unwrap_or("Other"));
                 if types.iter().any(|t| t == kind) {
-                    conn.spawn_send(session, "Fetch.failRequest", fail);
+                    ("Fetch.failRequest", fail)
                 } else {
-                    conn.spawn_send(session, "Fetch.continueRequest", go_on);
+                    ("Fetch.continueRequest", go_on)
                 }
             }
             Handler::Fulfill {
                 status,
                 content_type,
                 body,
-            } => conn.spawn_send(
-                session,
+            } => (
                 "Fetch.fulfillRequest",
                 fulfill_params(&id, request, status, content_type, body),
             ),
-            Handler::Intercept { abort: true, .. } => {
-                conn.spawn_send(session, "Fetch.failRequest", fail)
-            }
+            Handler::Intercept { abort: true, .. } => ("Fetch.failRequest", fail),
             Handler::Intercept {
                 headers, post_data, ..
             } => {
                 let mut params = go_on;
                 if let Some(headers) = headers {
-                    let original = request["headers"].as_object().cloned().unwrap_or_default();
-                    params["headers"] = Value::Array(continue_headers(&original, headers));
+                    let sent = continue_headers(&original, headers);
+                    params["headers"] = Value::Array(header_values(&sent));
+                    self.continued.insert(network, sent);
                 }
                 if let Some(post) = post_data {
                     params["postData"] = json!(b64(post.as_bytes()));
                 }
-                conn.spawn_send(session, "Fetch.continueRequest", params);
+                ("Fetch.continueRequest", params)
             }
         }
     }
@@ -334,7 +395,10 @@ fn forbidden(name: &str, value: &str) -> bool {
 /// The headers `route.continue({ headers: { ...request.headers(), ...headers } })` sends:
 /// the client's lower-cased request headers with the overrides on top, then the server's
 /// `applyHeadersOverrides` (forbidden ones stay as the browser had them) and `mergeHeaders`.
-fn continue_headers(original: &Map<String, Value>, overrides: &Map<String, Value>) -> Vec<Value> {
+fn continue_headers(
+    original: &Map<String, Value>,
+    overrides: &Map<String, Value>,
+) -> Vec<(String, String)> {
     let text = |v: &Value| crate::js::string(Some(v));
     let mut spread: Vec<(String, String)> = Vec::new();
     let mut set = |k: String, v: String| match spread.iter_mut().find(|(n, _)| *n == k) {
@@ -347,7 +411,24 @@ fn continue_headers(original: &Map<String, Value>, overrides: &Map<String, Value
     for (k, v) in overrides {
         set(k.clone(), text(v));
     }
-    let allowed = spread.into_iter().filter(|(n, v)| !forbidden(n, v));
+    apply_overrides(original, spread)
+}
+
+fn header_values(headers: &[(String, String)]) -> Vec<Value> {
+    headers
+        .iter()
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect()
+}
+
+/// `applyHeadersOverrides` + `mergeHeaders`: the overrides that are not forbidden, then the
+/// forbidden ones as the browser had them; one entry per lower-cased name, the last wins.
+fn apply_overrides(
+    original: &Map<String, Value>,
+    overrides: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let text = |v: &Value| crate::js::string(Some(v));
+    let allowed = overrides.into_iter().filter(|(n, v)| !forbidden(n, v));
     let kept = original
         .iter()
         .map(|(n, v)| (n.clone(), text(v)))
@@ -363,7 +444,7 @@ fn continue_headers(original: &Map<String, Value>, overrides: &Map<String, Value
     }
     merged
         .into_iter()
-        .map(|(_, name, value)| json!({ "name": name, "value": value }))
+        .map(|(_, name, value)| (name, value))
         .collect()
 }
 
@@ -451,48 +532,65 @@ pub async fn update_routes(
     page: &str,
     change: impl FnOnce(&mut Vec<Route>),
 ) -> Result<(), String> {
-    let (session, flip, needs) = b
+    let (sessions, flip, needs) = b
         .with(|s| {
-            let session = s
-                .pages
-                .iter()
-                .find(|p| p.target_id == page && !p.closed)
-                .map(|p| p.session.clone())?;
+            let sessions = s.sessions_of(page);
             let net = net_of(s, page)?;
             change(&mut net.routes);
             let needs = !net.routes.is_empty();
             let flip = net.intercepting != needs;
             net.intercepting = needs;
-            Some((session, flip, needs))
+            Some((sessions, flip, needs))
         })
+        .filter(|(sessions, ..)| !sessions.is_empty())
         .ok_or_else(|| CLOSED.to_owned())?;
-    let s = Some(session.as_str());
     let conn = &b.conn;
     if flip {
-        let cache = conn.send(
-            s,
+        let flips = sessions.iter().map(|session| async move {
+            let s = Some(session.as_str());
+            let cache = conn.send(
+                s,
+                "Network.setCacheDisabled",
+                json!({ "cacheDisabled": needs }),
+            );
+            let fetch = if needs {
+                conn.send(s, "Fetch.enable", fetch_patterns())
+            } else {
+                conn.send(s, "Fetch.disable", json!({}))
+            };
+            let (a, f) = tokio::join!(cache, fetch);
+            a.and(f)
+        });
+        on_every_session(futures_util::future::join_all(flips).await)?;
+    }
+    let caches = sessions.iter().map(|session| {
+        conn.send(
+            Some(session),
             "Network.setCacheDisabled",
             json!({ "cacheDisabled": needs }),
-        );
-        let fetch = if needs {
-            conn.send(
-                s,
-                "Fetch.enable",
-                json!({ "handleAuthRequests": true, "patterns": [{ "urlPattern": "*", "requestStage": "Request" }] }),
-            )
-        } else {
-            conn.send(s, "Fetch.disable", json!({}))
-        };
-        let (a, f) = tokio::join!(cache, fetch);
-        a?;
-        f?;
+        )
+    });
+    on_every_session(futures_util::future::join_all(caches).await)
+}
+
+pub fn fetch_patterns() -> Value {
+    json!({ "handleAuthRequests": true, "patterns": [{ "urlPattern": "*", "requestStage": "Request" }] })
+}
+
+/// `_forEachSession`: the page's own session (first) fails the call; an iframe's that went
+/// away does not.
+pub fn on_every_session<T>(results: Vec<Result<T, String>>) -> Result<(), String> {
+    let mut results = results.into_iter();
+    if let Some(main) = results.next() {
+        main?;
     }
-    conn.send(
-        s,
-        "Network.setCacheDisabled",
-        json!({ "cacheDisabled": needs }),
-    )
-    .await?;
+    for r in results {
+        if let Err(e) = r
+            && e != CLOSED
+        {
+            return Err(e);
+        }
+    }
     Ok(())
 }
 
@@ -575,24 +673,41 @@ pub async fn wait_for_download(
     timeout: f64,
 ) -> Result<Value, String> {
     let artifacts = artifacts_dir(b).map_err(|e| format!("page.waitForEvent: {e}"))?;
-    let since = b.with(|s| s.downloads.len());
-    b.conn
+    let since = b.with(|s| {
+        s.download_waits += 1;
+        s.downloads.len()
+    });
+    let named = b
+        .conn
         .send(
             None,
             "Browser.setDownloadBehavior",
             json!({ "behavior": "allowAndName", "downloadPath": artifacts.to_string_lossy(), "eventsEnabled": true }),
         )
         .await
-        .map_err(|e| format!("page.waitForEvent: {e}"))?;
-    let r = save_download(b, page, dir, timeout, since, &artifacts).await;
-    let _ = b
-        .conn
-        .send(
-            None,
-            "Browser.setDownloadBehavior",
-            json!({ "behavior": "default" }),
-        )
-        .await;
+        .map_err(|e| format!("page.waitForEvent: {e}"));
+    let r = match named {
+        Ok(_) => {
+            let r = save_download(b, page, dir, timeout, since, &artifacts).await;
+            let _ = b
+                .conn
+                .send(
+                    None,
+                    "Browser.setDownloadBehavior",
+                    json!({ "behavior": "default" }),
+                )
+                .await;
+            r
+        }
+        Err(e) => Err(e),
+    };
+    // The last wait to end drops what the waits saw.
+    b.with(|s| {
+        s.download_waits -= 1;
+        if s.download_waits == 0 {
+            s.downloads.clear();
+        }
+    });
     r
 }
 
@@ -614,7 +729,7 @@ async fn save_download(
             let p = s.pages.iter().find(|p| p.target_id == page)?;
             s.downloads[since..]
                 .iter()
-                .position(|d| p.frame(&d.frame).is_some())
+                .position(|d| d.page == p.target_id)
                 .map(|i| Ok(since + i))
         })
         .await;
@@ -671,7 +786,7 @@ mod tests {
             overrides.as_object().unwrap(),
         );
         assert_eq!(
-            Value::Array(got),
+            Value::Array(header_values(&got)),
             json!([
                 { "name": "accept", "value": "*/*" },
                 { "name": "x-old", "value": "n" },
@@ -679,6 +794,62 @@ mod tests {
                 { "name": "Cookie", "value": "a=1" },
             ])
         );
+    }
+
+    #[test]
+    fn a_redirect_keeps_the_headers_its_route_continued_with() {
+        let first = json!({ "Accept": "*/*", "Cookie": "a=1" });
+        let sent = continue_headers(
+            first.as_object().unwrap(),
+            json!({ "X-Intercepted": "1" }).as_object().unwrap(),
+        );
+        let hop = json!({ "Accept": "text/html", "Cookie": "b=2" });
+        assert_eq!(
+            Value::Array(header_values(&apply_overrides(
+                hop.as_object().unwrap(),
+                sent
+            ))),
+            json!([
+                { "name": "accept", "value": "*/*" },
+                { "name": "X-Intercepted", "value": "1" },
+                { "name": "Cookie", "value": "b=2" },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_preflight_is_answered_and_a_redirect_is_not_routed_again() {
+        let mut net = Net::default();
+        net.routes.push(Route {
+            pattern: "**/*".into(),
+            re: crate::cdp::glob::compile("**/*").unwrap(),
+            handler: Arc::new(Handler::Fulfill {
+                status: json!(200),
+                content_type: String::new(),
+                body: "mocked".into(),
+            }),
+        });
+        let preflight = json!({ "requestId": "i1", "networkId": "n1", "request": {
+            "url": "http://b.test/api", "method": "OPTIONS",
+            "headers": { "Origin": "http://a.test", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" } } });
+        assert_eq!(net.paused_action(&preflight).0, "Fetch.fulfillRequest");
+        let params = net.paused_action(&preflight).1;
+        assert_eq!(params["responseCode"], json!(204));
+        assert_eq!(
+            params["responseHeaders"][0]["value"],
+            json!("http://a.test")
+        );
+        assert_eq!(params["responseHeaders"][3]["value"], json!("content-type"));
+        let hop = json!({ "requestId": "i2", "networkId": "n2", "redirectedRequestId": "i0",
+            "request": { "url": "http://a.test/next", "method": "GET", "headers": {} } });
+        assert_eq!(
+            net.paused_action(&hop),
+            ("Fetch.continueRequest", json!({ "requestId": "i2" }))
+        );
+        let options = json!({ "requestId": "i3", "networkId": "n3",
+            "request": { "url": "http://a.test/api", "method": "OPTIONS", "headers": {} } });
+        assert_eq!(net.paused_action(&options).0, "Fetch.fulfillRequest");
+        assert_eq!(net.paused_action(&options).1["responseCode"], json!(200));
     }
 
     #[test]

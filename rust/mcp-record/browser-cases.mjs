@@ -399,6 +399,58 @@ export const cases = [
   }),
   // Owner decision QO3: offline lasts until reset, so this navigation fails in the port.
   t("browser_set_network_conditions", "offline-blocks-navigation", [c("browser_set_network_conditions", { offline: true }), go("form.html"), c("browser_set_network_conditions")]),
+  // A cross-origin fetch with a JSON body needs a CORS preflight, which patchright answers
+  // itself while the page has routes.
+  t("browser_mock", "cross-origin-eval", [go("net.html"), c("browser_mock", { url_pattern: "**/api/data.json", body: '{"mocked":true}' }), evaluate("fetch('{X}/api/data.json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(async (r) => r.status + ':' + (await r.text()), (e) => String(e))")]),
+  t("browser_intercept", "cross-origin-eval", [
+    go("net.html"),
+    c("browser_intercept", { url_pattern: "**/echo-post", post_data: "replaced" }),
+    evaluate("fetch('{X}/echo-post', { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'original' }).then((r) => r.text(), (e) => String(e))"),
+  ]),
+  t("browser_capture_start", "cross-origin-eval", [
+    go("net.html"),
+    c("browser_mock", { url_pattern: "**/api/data.json", body: '{"mocked":true}' }),
+    c("browser_capture_start"),
+    evaluate("fetch('{X}/api/data.json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(async (r) => r.status + ':' + (await r.text()), (e) => String(e))"),
+    c("browser_wait", { ms: 300 }),
+    c("browser_capture_stop"),
+  ]),
+  // A redirect is not routed again; it goes on with the headers its route continued with.
+  t("browser_intercept", "redirect-headers-eval", [
+    go("net.html"),
+    c("browser_intercept", { url_pattern: "**/redirect-to-echo", headers: { "X-Intercepted": "1" } }),
+    evaluate("fetch('/redirect-to-echo').then((r) => r.text())"),
+  ]),
+  // The cross-site frame of frames.html runs in its own process (session): routes and extra
+  // headers reach it whether they were set before it attached or after.
+  t("browser_mock", "oopif-after-eval", [
+    go("frames.html"),
+    c("browser_wait_for_load", { state: "load" }),
+    c("browser_mock", { url_pattern: "**/api/data.json", body: "mocked" }),
+    c("browser_frame_evaluate", { frame: "?cross", expression: "fetch('/api/data.json').then((r) => r.text())" }),
+  ]),
+  t("browser_mock", "oopif-before-eval", [
+    c("browser_mock", { url_pattern: "**/api/data.json", body: "mocked" }),
+    go("frames.html"),
+    c("browser_wait_for_load", { state: "load" }),
+    c("browser_frame_evaluate", { frame: "?cross", expression: "fetch('/api/data.json').then((r) => r.text())" }),
+  ]),
+  t("browser_set_extra_headers", "oopif-after-eval", [
+    go("frames.html"),
+    c("browser_wait_for_load", { state: "load" }),
+    c("browser_set_extra_headers", { headers: { "X-Extra": "1" } }),
+    c("browser_frame_evaluate", { frame: "?cross", expression: "fetch('/echo-headers').then((r) => r.text())" }),
+  ]),
+  t("browser_set_extra_headers", "oopif-before-eval", [
+    c("browser_set_extra_headers", { headers: { "X-Extra": "1" } }),
+    go("frames.html"),
+    c("browser_wait_for_load", { state: "load" }),
+    c("browser_frame_evaluate", { frame: "?cross", expression: "fetch('/echo-headers').then((r) => r.text())" }),
+  ]),
+  // Missing required arguments, worded by zod.
+  t("browser_set_cookies", "missing-cookies", [c("browser_set_cookies")]),
+  t("browser_set_extra_headers", "missing-headers", [c("browser_set_extra_headers")]),
+  t("browser_local_storage", "missing-action", [c("browser_local_storage")]),
 
   // ---- human_* (Motion; the proxy answers Motion.* like the engine does, see MOTION-MEASUREMENT.md) ----
   t("human_move", "point", [go("form.html"), c("human_move", { x: 100, y: 100 })]),

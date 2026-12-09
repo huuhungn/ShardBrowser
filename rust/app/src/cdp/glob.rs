@@ -11,12 +11,16 @@ const ESCAPED: &[char] = &[
 
 /// `urlMatches(undefined, url, glob)`; a glob that is not valid throws as in Playwright.
 pub fn url_matches(url: &str, glob: &str) -> Result<bool, String> {
+    Ok(compile(glob)?.is_none_or(|re| re.is_match(url)))
+}
+
+/// The glob's regex, compiled once for a route; `None` (the empty glob) matches every URL.
+pub fn compile(glob: &str) -> Result<Option<Regex>, String> {
     if glob.is_empty() {
-        return Ok(true);
+        return Ok(None);
     }
     let pattern = glob_to_regex(&resolve_glob_base(glob))?;
-    let re = Regex::new(&pattern).map_err(|e| e.to_string())?;
-    Ok(re.is_match(url))
+    Regex::new(&pattern).map(Some).map_err(|e| e.to_string())
 }
 
 fn glob_to_regex(glob: &str) -> Result<String, String> {

@@ -113,6 +113,11 @@ impl Conn {
         *self.closed.borrow()
     }
 
+    /// Resolves once the socket closed.
+    pub async fn wait_closed(&self) {
+        let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
+    }
+
     /// Closes the socket, as patchright's `browser.close()` does for a CDP connection: the
     /// browser keeps running.
     pub fn close(&self) {

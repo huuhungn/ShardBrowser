@@ -224,7 +224,9 @@ const fixture = http.createServer((req, res) => {
         const seen = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("x-") || k === "authorization").sort());
         return send(200, TYPES[".html"], `<!doctype html><title>Echo</title><pre id="h">${JSON.stringify(seen)}</pre>`);
       }
-      if (url.pathname === "/echo-post") return send(200, "text/plain", `got:${Buffer.concat(body).toString("utf8")}`);
+      // Readable cross-origin, so a route's answer to a CORS preflight decides the fetch.
+      if (url.pathname === "/echo-post") return send(200, "text/plain", `got:${Buffer.concat(body).toString("utf8")}`, { "access-control-allow-origin": "*" });
+      if (url.pathname === "/redirect-to-echo") return send(302, "text/plain", "", { location: "/echo-headers" });
       if (url.pathname === "/api/data.json") return send(200, "application/json", '{"real":true}');
       if (url.pathname === "/pixel.png") return send(200, "image/png", pixel);
       if (url.pathname === "/style.css") return send(200, "text/css", ".styled{color:#c00}");

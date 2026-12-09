@@ -319,6 +319,413 @@
           ]
         }
       }
+    },
+    {
+      "name": "browser_set_extra_headers-oopif-after-eval",
+      "steps": [
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/frames.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/frames.html",
+                  "title": "Harness Frames",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/frames.html",
+                    "title": "Harness Frames",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_wait_for_load",
+          "args": {
+            "profile_id": "p1",
+            "state": "load"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "load state: load"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_set_extra_headers",
+          "args": {
+            "profile_id": "p1",
+            "headers": {
+              "X-Extra": "1"
+            }
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "headers": [
+                    "X-Extra"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_frame_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "frame": "?cross",
+            "expression": "fetch('/echo-headers').then((r) => r.text())"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "<!doctype html><title>Echo</title><pre id=\"h\">{\"x-extra\":\"1\"}</pre>"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_frame_evaluate": {
+          "child": [
+            "DOM.getFrameOwner",
+            "Fetch.continueRequest",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate"
+          ]
+        },
+        "browser_navigate": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setUserAgentOverride",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.continueRequest",
+            "Fetch.enable",
+            "Fetch.failRequest",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.navigate",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_set_extra_headers": {
+          "child": [
+            "Network.setExtraHTTPHeaders",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Network.setExtraHTTPHeaders",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_set_extra_headers-oopif-before-eval",
+      "steps": [
+        {
+          "call": "browser_set_extra_headers",
+          "args": {
+            "profile_id": "p1",
+            "headers": {
+              "X-Extra": "1"
+            }
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "headers": [
+                    "X-Extra"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_navigate",
+          "args": {
+            "profile_id": "p1",
+            "url": "{F}/frames.html"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "json": {
+                  "url": "http://<fixture>/frames.html",
+                  "title": "Harness Frames",
+                  "challenge": {
+                    "detected": false,
+                    "provider": null,
+                    "kind": null,
+                    "confidence": null,
+                    "signal": null,
+                    "url": "http://<fixture>/frames.html",
+                    "title": "Harness Frames",
+                    "manual_action_required": false,
+                    "checkpoint": null,
+                    "windows_notification_dispatched": false,
+                    "launcher_status_reported": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_wait_for_load",
+          "args": {
+            "profile_id": "p1",
+            "state": "load"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "load state: load"
+              }
+            ]
+          }
+        },
+        {
+          "call": "browser_frame_evaluate",
+          "args": {
+            "profile_id": "p1",
+            "frame": "?cross",
+            "expression": "fetch('/echo-headers').then((r) => r.text())"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "<!doctype html><title>Echo</title><pre id=\"h\">{\"x-extra\":\"1\"}</pre>"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/running",
+          "body": null,
+          "auth": true
+        },
+        {
+          "method": "POST",
+          "path": "/profiles/p1/verification-status",
+          "body": {
+            "required": false,
+            "kind": null
+          },
+          "auth": true
+        }
+      ],
+      "cdp": {
+        "browser_frame_evaluate": {
+          "child": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Fetch.continueRequest",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.querySelectorAll",
+            "Fetch.failRequest"
+          ]
+        },
+        "browser_navigate": {
+          "child": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Network.setExtraHTTPHeaders",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ],
+          "page": [
+            "DOM.describeNode",
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Fetch.continueRequest",
+            "Fetch.failRequest",
+            "Page.createIsolatedWorld",
+            "Page.navigate",
+            "Runtime.callFunctionOn",
+            "Runtime.evaluate",
+            "Runtime.getProperties",
+            "Runtime.releaseObject",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
+        "browser_set_extra_headers": {
+          "browser": [
+            "Browser.getVersion",
+            "Browser.setDownloadBehavior",
+            "Target.detachFromTarget",
+            "Target.getTargetInfo",
+            "Target.setAutoAttach"
+          ],
+          "child": [
+            "Emulation.setUserAgentOverride",
+            "Network.enable",
+            "Runtime.evaluate",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "DOM.getDocument",
+            "DOM.getFrameOwner",
+            "DOM.querySelectorAll",
+            "Emulation.setEmulatedMedia",
+            "Emulation.setFocusEmulationEnabled",
+            "Fetch.enable",
+            "Log.enable",
+            "Network.enable",
+            "Network.setCacheDisabled",
+            "Network.setExtraHTTPHeaders",
+            "Page.addScriptToEvaluateOnNewDocument[source=\"\"]",
+            "Page.createIsolatedWorld",
+            "Page.enable",
+            "Page.getFrameTree",
+            "Page.setFontFamilies",
+            "Page.setLifecycleEventsEnabled",
+            "Runtime.runIfWaitingForDebugger",
+            "Target.setAutoAttach"
+          ]
+        },
+        "browser_wait_for_load": {
+          "child": [
+            "DOM.getFrameOwner",
+            "Page.createIsolatedWorld",
+            "Runtime.runIfWaitingForDebugger"
+          ],
+          "page": [
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        }
+      }
+    },
+    {
+      "name": "browser_set_extra_headers-missing-headers",
+      "steps": [
+        {
+          "call": "browser_set_extra_headers",
+          "args": {
+            "profile_id": "p1"
+          },
+          "result": {
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "MCP error -32602: Input validation error: Invalid arguments for tool browser_set_extra_headers: Invalid input: expected record, received undefined at headers"
+              }
+            ]
+          }
+        }
+      ],
+      "api": [],
+      "cdp": {}
     }
   ]
 }
