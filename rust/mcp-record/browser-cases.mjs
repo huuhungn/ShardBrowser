@@ -18,6 +18,10 @@ const evaluate = (expression) => c("browser_evaluate", { expression });
 const par = (...steps) => ({ parallel: steps });
 const out = c("browser_get_text", { selector: "#out" });
 
+// A #late button whose click writes #out: `before` runs on it at once, `after` 300 ms later.
+const late = (before, after) =>
+  `const b = document.createElement('button'); b.id = 'late'; b.textContent = 'Late'; b.onclick = () => out.textContent = 'late'; ` +
+  `const cover = document.createElement('div'); document.body.append(b); ${before}; setTimeout(() => { ${after}; }, 300); 1`;
 const t = (tool, name, steps, extra = {}) => ({ tool, name: `${tool}-${name}`, steps, ...extra });
 const timeoutCase = (tool, args, pre = go("form.html")) =>
   t(tool, "timeout", [pre, c(tool, { selector: "#missing", ...args })], { timeout: true });
@@ -215,6 +219,21 @@ export const cases = [
   t("browser_set_files", "missing-file", [go("form.html"), c("browser_set_files", { selector: "#file", paths: ["{TMP}/nope.txt"] })]),
   t("browser_set_files", "clear", [go("form.html"), c("browser_set_files", { selector: "#file", paths: [] }), c("browser_get_text", { selector: "#files" })]),
   timeoutCase("browser_set_files", { paths: [] }),
+  // Actionability: the element turns ready 300 ms after it is made, so every action first meets it
+  // not ready (only a failure prints the call log, whose retry count depends on timing).
+  t("browser_click", "hidden-then-visible", [go("form.html"), evaluate(late("b.hidden = true", "b.hidden = false")), c("browser_click", { selector: "#late" }), out]),
+  t("browser_click", "disabled-then-enabled", [go("form.html"), evaluate(late("b.disabled = true", "b.disabled = false")), c("browser_click", { selector: "#late" }), out]),
+  t("browser_click", "covered-then-uncovered", [go("form.html"), evaluate(late("cover.id = 'cover'; cover.style.cssText = 'position:fixed;inset:0;z-index:9'; document.body.append(cover)", "cover.remove()")), c("browser_click", { selector: "#late" }), out]),
+  t("browser_click", "detached-then-replaced", [go("form.html"), evaluate(late("b.hidden = true", "b.remove(); const n = b.cloneNode(true); n.hidden = false; n.onclick = b.onclick; document.body.append(n)")), c("browser_click", { selector: "#late" }), out]),
+  t("browser_click", "first-of-many", [go("form.html"), c("browser_click", { selector: "#dbl, #ctx, #fixed" }), c("browser_double_click", { selector: "#dbl, #ctx" }), out]),
+  t("browser_click", "bad-selector", [go("form.html"), c("browser_click", { selector: "nope=x" }), c("browser_fill", { selector: "#name >> nope=x", text: "x" })]),
+  t("browser_click", "invalid-args", [go("form.html"), c("browser_click", {}), c("browser_mouse_click", { x: "1", y: 2 })]),
+  t("browser_hover", "hidden-then-visible", [go("form.html"), evaluate(late("b.hidden = true; b.onmouseover = () => out.textContent = 'hovered'", "b.hidden = false")), c("browser_hover", { selector: "#late" }), out]),
+  t("browser_fill", "disabled-then-enabled", [go("form.html"), evaluate("const i = document.createElement('input'); i.id = 'late-in'; i.disabled = true; document.body.append(i); setTimeout(() => i.disabled = false, 300); 1"), c("browser_fill", { selector: "#late-in", text: "late" }), c("browser_input_value", { selector: "#late-in" })]),
+  t("browser_fill", "first-of-many-not-fillable", [go("form.html"), c("browser_fill", { selector: "#out, #keylog", text: "x" })]),
+  // The click asks for a navigation that turns into a download: the wait for it must still end.
+  t("browser_click", "starts-download", [go("download.html"), c("browser_click", { selector: "#dl" }), c("browser_current_url")]),
+  t("browser_set_checkbox", "invalid-args", [go("form.html"), c("browser_set_checkbox", { selector: "#agree" }), c("browser_select_option", { selector: "#color", value: "g", by: "index" }), c("browser_set_files", { selector: "#file", paths: "a.txt" })]),
 
   // ---- tabs / storage / network / media ----
   t("browser_list_tabs", "one", [c("browser_list_tabs")]),

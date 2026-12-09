@@ -5,10 +5,12 @@
 //! `wait_for_load_state`/`wait_for_url` its client `frame.ts` and `waiter.ts` (Apache-2.0,
 //! Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
 
+pub mod action;
 pub mod browser;
 pub mod conn;
 pub mod eval;
 pub mod glob;
+pub mod input;
 pub mod selector;
 
 use crate::tools::Api;
@@ -496,6 +498,9 @@ mod tests {
                 closed: true,
                 ready: true,
                 frames: Vec::new(),
+                input: Default::default(),
+                requested: 0,
+                drag_intercepted: None,
             })
         });
         let crashed = wait_for_load_state(&b, "crashed", "load")

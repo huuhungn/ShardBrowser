@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 /// patchright's search, run in the page with `this` = the InjectedScript.
-const FIND: &str = r#"
+pub(super) const FIND: &str = r#"
   const injected = this;
   const contains = (scope, node) => {
     for (let n = node; n; n = n.nodeType === 11 ? n.host : n.parentNode)
@@ -261,7 +261,7 @@ impl Target<'_> {
     }
 
     /// The first element patchright's search finds, as a remote object.
-    async fn first_in(&self, selector: &Value) -> Result<Option<String>, String> {
+    pub(super) async fn first_in(&self, selector: &Value) -> Result<Option<String>, String> {
         let roots = self.closed_roots().await?;
         let function = format!(
             "function (selector, custom, need, arg, ...closedRoots) {{{FIND}  return elements.length ? elements[0] : null;\n}}"
@@ -319,7 +319,7 @@ impl Target<'_> {
             .await
     }
 
-    async fn search(
+    pub(super) async fn search(
         &self,
         selector: &Value,
         custom: bool,
@@ -573,7 +573,7 @@ impl Target<'_> {
     }
 
     /// The selector as Playwright prints it in a call log.
-    async fn locator(&self, selector: &str) -> String {
+    pub(super) async fn locator(&self, selector: &str) -> String {
         let locator = self
             .call_injected(
                 "function (selector) { try { return this.utils.asLocator('javascript', selector); } catch { return selector; } }",
@@ -600,7 +600,7 @@ impl Target<'_> {
 
 /// Errors `retryWithProgressAndBackoff` polls through: not a script's own exception, a closed
 /// page or connection, or a bad selector (those come back as values).
-fn retriable(e: &str) -> bool {
+pub(super) fn retriable(e: &str) -> bool {
     context_lost(e) || e.starts_with("Protocol error") || e == "Frame was detached"
 }
 

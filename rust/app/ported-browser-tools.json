@@ -30,5 +30,21 @@
   "challenge_status",
   "wait_for_human_verification",
   "safe_open_url",
-  "stop_profile"
+  "stop_profile",
+  "browser_click",
+  "browser_double_click",
+  "browser_right_click",
+  "browser_hover",
+  "browser_fill",
+  "browser_type",
+  "browser_press",
+  "browser_press_on",
+  "browser_insert_text",
+  "browser_focus",
+  "browser_select_option",
+  "browser_set_checkbox",
+  "browser_scroll",
+  "browser_mouse_click",
+  "browser_drag",
+  "browser_set_files"
 ]

@@ -288,6 +288,57 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("timeout_ms", Num, OPT),
         ],
         "browser_aria_snapshot" => &[("profile_id", Str, REQ), ("selector", Str, OPT)],
+        "browser_click"
+        | "browser_double_click"
+        | "browser_right_click"
+        | "browser_hover"
+        | "browser_focus" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
+        "browser_fill" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("text", Str, REQ),
+        ],
+        "browser_type" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("text", Str, REQ),
+            ("delay_ms", Num, OPT),
+        ],
+        "browser_press" => &[("profile_id", Str, REQ), ("key", Str, REQ)],
+        "browser_press_on" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("key", Str, REQ),
+        ],
+        "browser_insert_text" => &[("profile_id", Str, REQ), ("text", Str, REQ)],
+        "browser_select_option" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("value", Str, REQ),
+            ("by", OneOf(&["value", "label"]), OPT),
+        ],
+        "browser_set_checkbox" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("checked", Bool, REQ),
+        ],
+        "browser_scroll" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, OPT),
+            ("dy", Num, OPT),
+            ("dx", Num, OPT),
+        ],
+        "browser_mouse_click" => &[("profile_id", Str, REQ), ("x", Num, REQ), ("y", Num, REQ)],
+        "browser_drag" => &[
+            ("profile_id", Str, REQ),
+            ("from", Str, REQ),
+            ("to", Str, REQ),
+        ],
+        "browser_set_files" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("paths", Strings, REQ),
+        ],
         _ => &[],
     }
 }
@@ -1359,6 +1410,27 @@ mod tests {
                 json!({"url": "x", "verification_timeout_ms": 600001})
             ),
             "Too big: expected number to be <=600000 at verification_timeout_ms"
+        );
+        assert_eq!(
+            issue(
+                "browser_select_option",
+                json!({"profile_id": "p", "selector": "s", "value": "v", "by": "index"})
+            ),
+            "Invalid option: expected one of \"value\"|\"label\" at by"
+        );
+        assert_eq!(
+            issue(
+                "browser_set_checkbox",
+                json!({"profile_id": "p", "selector": "s"})
+            ),
+            "Invalid input: expected boolean, received undefined at checked"
+        );
+        assert_eq!(
+            issue(
+                "browser_set_files",
+                json!({"profile_id": "p", "selector": "s", "paths": "a.txt"})
+            ),
+            "Invalid input: expected array, received string at paths"
         );
     }
 
