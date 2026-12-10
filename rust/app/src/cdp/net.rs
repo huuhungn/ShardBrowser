@@ -57,8 +57,8 @@ struct Request {
     favicon: bool,
 }
 
-/// A `requestfinished` listener's log.
-pub type Log = Arc<Mutex<Vec<Value>>>;
+/// A `requestfinished` listener's log: (when the request finished, the entry), in finish order.
+pub type Log = Arc<Mutex<Vec<(f64, Value)>>>;
 
 #[derive(Default)]
 pub struct Net {
@@ -122,7 +122,11 @@ impl Net {
         }
     }
 
-    fn finish(&mut self, r: &Request) {
+    /// `requestfinished` at Chromium's `timestamp` of the finish. A navigation's
+    /// `Network.loadingFinished` comes from the browser process and can reach us after the events
+    /// of the subresources it started (a busy machine), so each log is kept in timestamp order:
+    /// the order the requests finished in, which the original's listener logs them in.
+    fn finish(&mut self, r: &Request, at: Option<f64>) {
         if r.favicon {
             return;
         }
@@ -133,7 +137,9 @@ impl Net {
             "type": r.kind,
         });
         for (_, log) in &self.captures {
-            log.lock().unwrap().push(entry.clone());
+            let mut log = log.lock().unwrap();
+            let i = at.map_or(log.len(), |t| log.partition_point(|(u, _)| *u <= t));
+            log.insert(i, (at.unwrap_or(f64::NEG_INFINITY), entry.clone()));
         }
     }
 
@@ -155,7 +161,7 @@ impl Net {
             if !old.favicon {
                 self.respond(&old.url.clone(), &redirect["status"]);
             }
-            self.finish(&old);
+            self.finish(&old, p["timestamp"].as_f64());
         }
         self.requests.insert(
             id,
@@ -190,7 +196,7 @@ impl Net {
         if let Some(r) = self.requests.remove(id)
             && finished
         {
-            self.finish(&r);
+            self.finish(&r, p["timestamp"].as_f64());
         }
     }
 
@@ -772,6 +778,32 @@ async fn save_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capture_lists_requests_in_finish_order_when_events_arrive_late() {
+        let mut net = Net::default();
+        let log = Log::default();
+        net.captures.push((1, log.clone()));
+        let sent = |id: &str, url: &str, kind: &str| json!({ "requestId": id, "type": kind, "request": { "method": "GET", "url": url } });
+        let finished = |id: &str, at: f64| json!({ "requestId": id, "timestamp": at });
+        net.request_will_be_sent(&sent("doc", "http://f/img.html", "Document"));
+        net.request_will_be_sent(&sent("css", "http://f/style.css", "Stylesheet"));
+        net.request_will_be_sent(&sent("png", "http://f/pixel.png", "Image"));
+        // Delivered as a loaded CI runner did: the document's finish after the stylesheet's.
+        net.loading_done(&finished("css", 2.0), true);
+        net.loading_done(&finished("doc", 1.0), true);
+        net.loading_done(&finished("png", 3.0), true);
+        let got: Vec<_> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, e)| e["type"].clone())
+            .collect();
+        assert_eq!(
+            got,
+            [json!("document"), json!("stylesheet"), json!("image")]
+        );
+    }
 
     #[test]
     fn continue_headers_follow_apply_headers_overrides() {

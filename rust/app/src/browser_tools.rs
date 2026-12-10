@@ -1235,7 +1235,8 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             net::with_net(&c.browser, &c.page, |n| {
                 n.captures.retain(|(i, _)| *i != id)
             });
-            Ok(Value::Array(log.lock().unwrap().clone()))
+            let log = log.lock().unwrap();
+            Ok(Value::Array(log.iter().map(|(_, e)| e.clone()).collect()))
         }
         "browser_mock" => {
             let pattern = s("url_pattern");
