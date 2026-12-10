@@ -1,24 +1,12 @@
-import { chmod, copyFile, lstat, mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MCP_RELEASE_FILES = [
-  "index.js",
-  "challenge.js",
-  "challenge.test.js",
-  "contract.test.js",
-  "fixtures/v0.1.28-tools.json",
-  "safe-open-lifecycle.js",
-  "safe-open-lifecycle.test.js",
-  "verification-checkpoint.js",
-  "verification-checkpoint.test.js",
-  "package.json",
-  "package-lock.json",
-  "README.md",
-];
+// package.json carries the version the Launcher checks; THIRD_PARTY_NOTICES is
+// generated below, the rest is copied from mcp/.
+export const MCP_RELEASE_FILES = ["package.json", "README.md", "THIRD_PARTY_NOTICES"];
 
-// The Rust front door clients run, one per release platform. It starts index.js
-// next to it, which serves the browser tools only with SHARDX_MCP_BROWSER=node.
+// The MCP server clients run, one per release platform. It needs no Node.js.
 export const MCP_RELEASE_BINARIES = ["shardx-mcp", "shardx-mcp.exe"];
 
 const MCP_RELEASE_ENTRIES = [...MCP_RELEASE_FILES, ...MCP_RELEASE_BINARIES];
@@ -26,6 +14,22 @@ const MCP_RELEASE_ENTRIES = [...MCP_RELEASE_FILES, ...MCP_RELEASE_BINARIES];
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDir, "..");
 const sourceRoot = path.join(repositoryRoot, "mcp");
+const vendorRoot = path.join(repositoryRoot, "rust", "app", "vendor", "playwright");
+
+// The binary embeds Playwright and patchright scripts (Apache-2.0): their NOTICE and
+// licenses ship beside it, as rust/app/vendor/playwright/SOURCE.md describes.
+export async function thirdPartyNotices() {
+  const part = async (title, file) =>
+    `${"=".repeat(78)}\n${title}\n${"=".repeat(78)}\n\n${(await readFile(path.join(vendorRoot, file), "utf8")).replace(/\r\n/g, "\n").trim()}\n`;
+  return [
+    "shardx-mcp embeds the injected and utility scripts of patchright-core, a fork of\n" +
+      "Microsoft Playwright, in rust/app/vendor/playwright, and ports parts of Playwright's\n" +
+      "server code to Rust. Their notices and licenses follow.\n",
+    await part("Playwright NOTICE", "NOTICE"),
+    await part("Playwright LICENSE (Apache-2.0)", "LICENSE"),
+    await part("patchright LICENSE (Apache-2.0)", "LICENSE.patchright"),
+  ].join("\n");
+}
 
 function manifestTreeEntries() {
   const directories = new Set();
@@ -129,10 +133,11 @@ export async function stageRelease(targetRoot, binariesRoot) {
     throw new Error(`MCP release destination must be empty: ${targetRoot}`);
   }
   for (const file of MCP_RELEASE_FILES) {
-    const source = path.join(sourceRoot, file);
-    await stat(source);
-    await mkdir(path.dirname(path.join(targetRoot, file)), { recursive: true });
-    await copyFile(source, path.join(targetRoot, file));
+    if (file === "THIRD_PARTY_NOTICES") {
+      await writeFile(path.join(targetRoot, file), await thirdPartyNotices());
+    } else {
+      await copyFile(path.join(sourceRoot, file), path.join(targetRoot, file));
+    }
   }
   for (const binary of MCP_RELEASE_BINARIES) {
     // Artifact downloads drop the execute bit: set it here.

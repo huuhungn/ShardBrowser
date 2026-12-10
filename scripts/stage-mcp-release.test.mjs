@@ -56,6 +56,24 @@ test("verifyReleaseDirectory accepts only the exact regular-file manifest", asyn
   });
 });
 
+test("the package is the binaries, package.json, README.md and the third-party notices only", async () => {
+  assert.deepEqual(
+    [...MCP_RELEASE_FILES, ...MCP_RELEASE_BINARIES].sort(),
+    ["README.md", "THIRD_PARTY_NOTICES", "package.json", "shardx-mcp", "shardx-mcp.exe"],
+  );
+  await withTempDirectory(async (root) => {
+    const target = path.join(root, "ShardX-MCP");
+    await stageRelease(target, await fakeBinaries(root));
+    const pkg = JSON.parse(await readFile(path.join(target, "package.json"), "utf8"));
+    // No Node.js at runtime: nothing to install.
+    assert.equal(pkg.name, "shardx-mcp");
+    assert.equal(pkg.dependencies, undefined);
+    const notices = await readFile(path.join(target, "THIRD_PARTY_NOTICES"), "utf8");
+    assert.match(notices, /Playwright NOTICE[\s\S]*Copyright \(c\) Microsoft Corporation/);
+    assert.equal(notices.match(/Apache License\s+Version 2\.0/g)?.length, 2);
+  });
+});
+
 test("stageRelease needs the binaries and leaves the Linux one executable", async () => {
   await withTempDirectory(async (root) => {
     await assert.rejects(stageRelease(path.join(root, "no-binaries")), /shardx-mcp binaries/);

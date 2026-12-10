@@ -3,7 +3,7 @@
   "name": "index",
   "run": [
     "node",
-    "mcp/index.js"
+    "rust/mcp-record/.original/index.js"
   ],
   "normalizers": {
     "api": "http://127\\.0\\.0\\.1:\\d+",
@@ -11,6 +11,21 @@
   },
   "timeout_secs": 30,
   "unordered": {
+    "arguments-array": [
+      "stdout"
+    ],
+    "arguments-null": [
+      "stdout"
+    ],
+    "arguments-string": [
+      "stdout"
+    ],
+    "envelope-task-object": [
+      "stdout"
+    ],
+    "envelope-task-string": [
+      "stdout"
+    ],
     "health-check-token": [
       "effects"
     ]

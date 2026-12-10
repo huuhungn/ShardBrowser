@@ -3,7 +3,7 @@
 // server against that recording. rust-anything's app cases are one stdio run each; HTTP needs
 // a session (mcp-session-id) across requests, so this drives whole sessions instead.
 //
-//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js -> rust/app-cases-http/
+//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js (from git) -> rust/app-cases-http/
 //   node rust/mcp-record/http-harness.mjs replay <cmd> [args] # compare <cmd> with the recording
 //
 // Each scenario starts the server once with a fake token against a mock launcher API that
@@ -13,6 +13,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -392,27 +393,31 @@ function firstDifference(a, b, at = "") {
 const [mode, ...command] = process.argv.slice(2);
 if (mode === "record") {
   fs.mkdirSync(casesDir, { recursive: true });
-  // The recording is the original's: index.js as of the last commit with the API tools in JS
-  // (as in record.sh), beside the current one so its relative imports resolve and nothing tracked is overwritten.
-  const original = path.join("mcp", ".index-original.js");
-  fs.writeFileSync(
-    path.join(repo, original),
-    execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/index.js`], { cwd: repo }),
-  );
+  // The recording is the original's: mcp/ as of the last commit with the API tools in JS (as in
+  // record.sh), taken from git into a temp dir and installed from its own lockfile, since the Node
+  // server is gone from the tree.
+  const original = path.join(os.tmpdir(), "shardx-http-harness", `src-${ORIGINAL_COMMIT}`);
+  fs.rmSync(original, { recursive: true, force: true });
+  fs.mkdirSync(original, { recursive: true });
+  for (const f of ["index.js", "challenge.js", "safe-open-lifecycle.js", "verification-checkpoint.js", "package.json", "package-lock.json"]) {
+    fs.writeFileSync(path.join(original, f), execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/${f}`], { cwd: repo }));
+  }
+  execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--loglevel=error"], {
+    cwd: original,
+    stdio: ["ignore", "ignore", "inherit"],
+    shell: process.platform === "win32",
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1" },
+  });
   let bad = 0;
-  try {
-    for (const scenario of scenarios) {
-      const result = await runScenario(["node", original], scenario);
-      const problems = checkAgainstStdio(result);
-      if (problems.length) {
-        bad += problems.length;
-        console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
-      }
-      fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
-      console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
+  for (const scenario of scenarios) {
+    const result = await runScenario(["node", path.join(original, "index.js")], scenario);
+    const problems = checkAgainstStdio(result);
+    if (problems.length) {
+      bad += problems.length;
+      console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
     }
-  } finally {
-    fs.rmSync(path.join(repo, original), { force: true });
+    fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
+    console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
   }
   process.exit(bad ? 1 : 0);
 } else if (mode === "replay" && command.length) {

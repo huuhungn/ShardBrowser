@@ -3,7 +3,7 @@ name = "shardx-mcp"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Rust front door for the ShardX MCP server (stdio and Streamable HTTP): serves the API-only tools and the ported browser tools, and forwards the rest to mcp/index.js."
+description = "The ShardX MCP server (stdio and Streamable HTTP): the Launcher API tools and the browser tools over CDP."
 
 [dependencies]
 base64 = "0.22"
@@ -20,10 +20,8 @@ ryu-js = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2"
-tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 # Plain ws:// only: CDP endpoints are on loopback.
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect"] }
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(windows)'.dependencies]
-win32job = "2"

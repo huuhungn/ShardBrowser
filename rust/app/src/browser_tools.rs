@@ -1,4 +1,4 @@
-//! The browser tools ported from mcp/index.js (the list is rust/app/ported-browser-tools.json),
+//! The 76 browser tools, ported from the Node server's mcp/index.js (removed in v2.14.0),
 //! with `pageFor`, `challengeStatusForPage` and `updateChallengeStatus`. Each tool returns what
 //! index.js passes to `text()`; errors carry Playwright's `<api>: ` prefix as the client adds it. The page functions
 //! for `content`, `innerText` and `inputValue` are Playwright's `frames.ts` (Apache-2.0,
@@ -19,23 +19,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
-
-/// The browser tools this binary serves unless `SHARDX_MCP_BROWSER=node`.
-pub static PORTED: LazyLock<Vec<String>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../ported-browser-tools.json"))
-        .expect("ported-browser-tools.json is a JSON array of tool names")
-});
-
-/// By default the ported browser tools run here and the others are refused;
-/// `SHARDX_MCP_BROWSER=node`, the kill switch, leaves every browser tool to mcp/index.js.
-pub fn rust_mode() -> bool {
-    rust_mode_for(std::env::var("SHARDX_MCP_BROWSER").ok().as_deref())
-}
-
-/// `node` matches however it is cased or padded, so a typo-ish value never leaves the kill switch off.
-fn rust_mode_for(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| v.trim().eq_ignore_ascii_case("node"))
-}
 
 /// The MCP result of a tool call: the screenshot tools' PNG as an image block, as index.js
 /// returns it, anything else as `text()`.
@@ -1390,7 +1373,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             let r = enter_text(&c, &m, &s("text"), &a).await?;
             Ok(json!({ "filled": sel, "at": t.at(), "move_ms": moved, "type_ms": duration(&r) }))
         }
-        _ => Err(format!("browser tool {tool} is not ported to Rust yet")),
+        _ => Err(format!("MCP error -32602: Tool {tool} not found")),
     }
 }
 
@@ -1945,16 +1928,6 @@ async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64
 mod tests {
     use super::*;
 
-    #[test]
-    fn browser_tools_run_in_rust_unless_the_node_kill_switch_is_set() {
-        assert!(rust_mode_for(None));
-        assert!(rust_mode_for(Some("rust")));
-        assert!(rust_mode_for(Some("")));
-        assert!(!rust_mode_for(Some("node")));
-        assert!(!rust_mode_for(Some(" Node\r")));
-        assert!(!rust_mode_for(Some("NODE")));
-    }
-
     #[tokio::test]
     async fn detached_work_ends_after_its_call_is_cancelled() {
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -2133,13 +2106,5 @@ mod tests {
             "profile so did not start with CDP; startup cleanup failed: \
              POST /profiles/so/stop-if-launch-instance → launch instance changed"
         );
-    }
-
-    #[test]
-    fn ported_tools_are_browser_tools() {
-        assert_eq!(PORTED.len(), 76);
-        for tool in PORTED.iter() {
-            assert!(!crate::tools::RUST_TOOLS.contains(&tool.as_str()), "{tool}");
-        }
     }
 }

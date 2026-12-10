@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// PR-C5 scripted dogfood (plan QO7 phase 1): drives a real shardx-mcp binary with
-// SHARDX_MCP_BROWSER=rust (or =node, the kill switch) against ONE dedicated Launcher profile, `shardx-dogfood`, created on
+// PR-C5 scripted dogfood (plan QO7 phase 1): drives a real shardx-mcp binary
+// against ONE dedicated Launcher profile, `shardx-dogfood`, created on
 // first run. Read-only or harmless actions on public sites; inputs and network tools only on a
 // fixture page this script serves on 127.0.0.1. It never touches another profile: every call
 // carrying a profile id or query is checked against the dogfood profile before it is sent.
@@ -8,11 +8,12 @@
 // Documents/ops/reports/shardbrowser-dogfood-<date>.md (appended per run). It logs no page
 // contents, cookie values, tokens or fingerprints; the binary reads SHARDX_TOKEN itself.
 //
+//   npm ci --prefix rust/mcp-record/contract   # its MCP client, once
 //   node rust/mcp-record/dogfood.mjs [--bin path/to/shardx-mcp] [--group B1,C1,C2,C3,C4]
-//                                    [--browser rust|node] [--out report.md] [--dry-run]
+//                                    [--out report.md] [--dry-run]
 //
 // --dry-run starts nothing: it builds every group's planned calls and asserts the minimum
-// counts, full tool coverage, the group lists against tools.json / ported-browser-tools.json,
+// counts, full tool coverage, the group lists against tools.json,
 // and the safety rules (dogfood profile only, shardx_dogfood_* cookies, fixture-only mocks).
 
 import assert from "node:assert/strict";
@@ -28,7 +29,7 @@ const repo = path.resolve(here, "../..");
 const PROFILE_NAME = "shardx-dogfood";
 const COOKIE_PREFIX = "shardx_dogfood_";
 
-// Tool lists per group, as in the plan (PR-B1, PR-C1 ... PR-C4) and ported-browser-tools.json.
+// Tool lists per group, as in the plan (PR-B1, PR-C1 ... PR-C4).
 const GROUPS = {
   B1: {
     min: 40,
@@ -90,9 +91,6 @@ const opt = (name) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const dryRun = argv.includes("--dry-run");
-// --browser node runs the same checklist on the Node kill switch, to tell a Rust bug from engine behaviour.
-const browserMode = opt("--browser") ?? "rust";
-if (!["rust", "node"].includes(browserMode)) throw new Error("--browser must be rust or node");
 const groupNames = (opt("--group") ?? "B1,C1,C2,C3,C4").split(",").map((g) => g.trim().toUpperCase());
 for (const g of groupNames) if (!GROUPS[g]) throw new Error(`unknown group ${g}`);
 const exe = process.platform === "win32" ? "shardx-mcp.exe" : "shardx-mcp";
@@ -428,12 +426,10 @@ function plans(ctx) {
 // ---- self-check (dry run and before every real run) ----
 function selfCheck(ctx) {
   const frozen = JSON.parse(fs.readFileSync(path.join(repo, "rust/app/tools.json"), "utf8")).map((t) => t.tool.name);
-  const ported = new Set(JSON.parse(fs.readFileSync(path.join(repo, "rust/app/ported-browser-tools.json"), "utf8")));
   const all = Object.values(GROUPS).flatMap((g) => g.tools);
   assert.equal(new Set(all).size, all.length, "a tool is in two groups");
   assert.equal(all.length, 76, "76 browser tools across B1..C4");
   for (const t of all) assert.ok(frozen.includes(t), `${t} not in tools.json`);
-  for (const t of ported) assert.ok(all.includes(t), `ported ${t} is in no group`);
   const built = plans(ctx);
   const rows = [];
   for (const [g, { min, tools }] of Object.entries(GROUPS)) {
@@ -447,7 +443,7 @@ function selfCheck(ctx) {
       const a = typeof s.args === "function" ? s.args({ btnBox: { x: 0, y: 0, width: 0, height: 0 } }) : s.args;
       guard(ctx, s.tool, a);
     }
-    rows.push({ g, counted: counted.length, min, helpers: steps.filter((s) => s.tool && !tools.includes(s.tool)).length, ported: tools.every((t) => ported.has(t)) });
+    rows.push({ g, counted: counted.length, min, helpers: steps.filter((s) => s.tool && !tools.includes(s.tool)).length });
   }
   for (const [input, want] of [
     ["GET https://a.example/x?token=abc#f failed", "GET https://a.example/x?<redacted> failed"],
@@ -492,7 +488,7 @@ if (dryRun) {
     if (!groupNames.includes(r.g)) continue;
     const per = {};
     for (const s of built[r.g]) if (GROUPS[r.g].tools.includes(s.tool)) per[s.tool] = (per[s.tool] ?? 0) + 1;
-    console.log(`${r.g}: ${r.counted} calls (min ${r.min}), ${r.helpers} helper calls, ${Object.keys(per).length}/${GROUPS[r.g].tools.length} tools, ported on this branch: ${r.ported ? "yes" : "no"}`);
+    console.log(`${r.g}: ${r.counted} calls (min ${r.min}), ${r.helpers} helper calls, ${Object.keys(per).length}/${GROUPS[r.g].tools.length} tools`);
     console.log(`  ${Object.entries(per).map(([t, n]) => `${t}=${n}`).join(" ")}`);
   }
   console.log("dry run: self-check passed");
@@ -500,7 +496,7 @@ if (dryRun) {
 }
 
 if (!fs.existsSync(bin)) throw new Error(`missing binary ${bin} (use --bin)`);
-const sdk = (p) => import(new URL(`../../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/${p}`, import.meta.url));
+const sdk = (p) => import(new URL(`./contract/node_modules/@modelcontextprotocol/sdk/dist/esm/${p}`, import.meta.url));
 const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
 
@@ -512,9 +508,8 @@ const downloadDir = path.join(scratch, "downloads");
 fs.mkdirSync(downloadDir);
 const ctx = { profileId: null, fixture: `http://127.0.0.1:${fixtureServer.address().port}`, uploadFile, downloadDir };
 
-const env = { ...process.env, SHARDX_MCP_BROWSER: browserMode };
 const client = new Client({ name: "shardx-dogfood", version: "1.0.0" });
-await client.connect(new StdioClientTransport({ command: bin, args: [], env, cwd: repo, stderr: "ignore" }));
+await client.connect(new StdioClientTransport({ command: bin, args: [], env: process.env, cwd: repo, stderr: "ignore" }));
 
 async function call(tool, args) {
   guard(ctx, tool, args);
@@ -626,7 +621,7 @@ function writeReport() {
   const lines = [
     `## Run ${started.toLocaleString("sv-SE")} local (groups ${groupNames.join(",")})`,
     "",
-    `- Binary: \`${path.basename(bin)}\` from \`${path.dirname(bin).replace(os.homedir(), "~")}\`, repo HEAD ${head || "?"}, SHARDX_MCP_BROWSER=${browserMode}`,
+    `- Binary: \`${path.basename(bin)}\` from \`${path.dirname(bin).replace(os.homedir(), "~")}\`, repo HEAD ${head || "?"}`,
     `- Profile: \`${PROFILE_NAME}\` (id ${String(ctx.profileId).slice(0, 8)}...), fixture on 127.0.0.1, sites: ${SITES.map((s) => new URL(s).host).join(", ")}`,
     `- Duration: ${Math.round((Date.now() - started) / 1000)} s`,
     "",
