@@ -253,8 +253,9 @@ npm ci
 not contain a lockfile. Launcher Settings detects that distinction and copies
 one appropriate command.
 
-Hermes Desktop launches the selected folder's `shardx-mcp.exe`, which starts
-`index.js` with Node for the browser tools. Settings can inspect the `shardbrowser`
+Hermes Desktop launches the selected folder's `shardx-mcp.exe`, which serves
+the browser tools itself and starts `index.js` with Node beside it
+(`SHARDX_MCP_BROWSER=node` sends the browser tools back to `index.js`). Settings can inspect the `shardbrowser`
 registration, expected `shardx-mcp.exe`, and `SHARDX_API`; it reports
 only whether a token is configured, never the token itself.
 

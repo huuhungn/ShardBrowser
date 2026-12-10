@@ -18,7 +18,7 @@ export const MCP_RELEASE_FILES = [
 ];
 
 // The Rust front door clients run, one per release platform. It starts index.js
-// next to it for the tools it does not answer itself.
+// next to it, which serves the browser tools only with SHARDX_MCP_BROWSER=node.
 export const MCP_RELEASE_BINARIES = ["shardx-mcp", "shardx-mcp.exe"];
 
 const MCP_RELEASE_ENTRIES = [...MCP_RELEASE_FILES, ...MCP_RELEASE_BINARIES];

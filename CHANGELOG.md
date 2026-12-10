@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- MCP: `shardx-mcp` now serves the 76 browser tools itself in Rust, so every
+  tool call runs in the native binary. `tools/list` keeps the same 118 tools
+  in the same order. Set `SHARDX_MCP_BROWSER=node` in the MCP client's `env`
+  to send the browser tools back to `index.js`, which stays in the package as
+  the kill switch until the Node server is removed.
+
 ## v2.13.1
 
 The v2.13.0 code, published again as this fork's first immutable release:

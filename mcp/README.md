@@ -5,13 +5,17 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI client
 
 - the local automation **HTTP API** — create/edit/launch/close profiles,
   manage proxies, fingerprints, folders and cookies;
-- a launched profile's **browser over CDP**, driven with
-  [`patchright`](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs)
-  (a stealth-patched Playwright) so the automation stays undetected.
+- a launched profile's **browser over CDP**, driven by the Rust server (or,
+  with `SHARDX_MCP_BROWSER=node`, by
+  [`patchright`](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs),
+  a stealth-patched Playwright) so the automation stays undetected.
 
 Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a Rust server
-that answers the API-only tools itself and starts `node index.js` beside it
-for the browser tools, so **Node ≥ 18** must still be on `PATH`. The app
+that answers the API-only tools and the browser tools itself. It still starts
+`node index.js` beside it: set `SHARDX_MCP_BROWSER=node` in the client's `env`
+to send the browser tools back to `index.js` (the kill switch while the Rust
+browser tools are new). Without Node every tool still answers from Rust, but
+the kill switch needs **Node ≥ 18** on `PATH`. The app
 itself does **not** run this server — it only downloads it for you
 (**Settings → MCP server → Download MCP server**, pick a folder). You then
 install deps and register it with your MCP client. Close MCP clients before
@@ -199,7 +203,7 @@ start in this mode without `SHARDX_TOKEN`.
   `cookies.txt`, Cookie-Editor / EditThisCookie, Playwright / Puppeteer and
   ShardX cookies; entries that cannot be converted come back in `skipped`
 
-**Browser (CDP via patchright)** — auto-starts the profile (CDP, optional
+**Browser (CDP)** — auto-starts the profile (CDP, optional
 headless) if it isn't running; actions target the profile's *active* tab:
 
 - Navigation: `browser_navigate(url, headless?)`, `browser_back`,
