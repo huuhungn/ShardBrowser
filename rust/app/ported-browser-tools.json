@@ -69,5 +69,10 @@
   "browser_screenshot",
   "browser_element_screenshot",
   "browser_set_viewport",
-  "browser_pdf"
+  "browser_pdf",
+  "human_move",
+  "human_click",
+  "human_type",
+  "human_fill",
+  "human_release_pointer"
 ]

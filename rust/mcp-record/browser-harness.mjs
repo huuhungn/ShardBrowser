@@ -943,7 +943,10 @@ if (mode === "record") {
           return `stale known-diff ${kase.name} ${d.field ?? `step ${d.step}`}: the port now matches the original`;
         w[k] = d.rust;
       }
-      return firstDifference(want, comparable(got));
+      const d = firstDifference(want, comparable(got));
+      // The whole result of the differing step: a leaf path alone hides an error text.
+      const step = d && /^\.steps\.(\d+)\./.exec(d)?.[1];
+      return step ? `${d} (got step ${step}: ${JSON.stringify(got.steps?.[step]?.result).slice(0, 600)})` : d;
     };
     const d1 = await check();
     if (!d1) return null;

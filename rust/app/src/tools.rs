@@ -401,6 +401,37 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("width", Num, REQ),
             ("height", Num, REQ),
         ],
+        "human_move" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, OPT),
+            ("x", Num, OPT),
+            ("y", Num, OPT),
+            ("offset_x", Num, OPT),
+            ("offset_y", Num, OPT),
+        ],
+        "human_click" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, OPT),
+            ("x", Num, OPT),
+            ("y", Num, OPT),
+            ("offset_x", Num, OPT),
+            ("offset_y", Num, OPT),
+            ("button", OneOf(&["left", "middle", "right"]), OPT),
+            ("click_count", IntIn(1, 3), OPT),
+        ],
+        "human_type" => &[
+            ("profile_id", Str, REQ),
+            ("text", Str, REQ),
+            ("allow_typos", Bool, OPT),
+        ],
+        "human_fill" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("text", Str, REQ),
+            ("clear", Bool, OPT),
+            ("allow_typos", Bool, OPT),
+        ],
+        "human_release_pointer" => &[("profile_id", Str, REQ)],
         _ => &[],
     }
 }
@@ -1510,6 +1541,18 @@ mod tests {
         assert_eq!(
             issue("browser_local_storage", json!({"profile_id": "p"})),
             "Invalid option: expected one of \"get\"|\"set\"|\"remove\"|\"clear\" at action"
+        );
+        assert_eq!(
+            issue("human_click", json!({"profile_id": "p", "click_count": 4})),
+            "Too big: expected number to be <=3 at click_count"
+        );
+        assert_eq!(
+            issue("human_click", json!({"profile_id": "p", "button": "back"})),
+            "Invalid option: expected one of \"left\"|\"middle\"|\"right\" at button"
+        );
+        assert_eq!(
+            issue("human_fill", json!({"profile_id": "p", "text": "t"})),
+            "Invalid input: expected string, received undefined at selector"
         );
     }
 

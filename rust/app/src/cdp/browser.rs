@@ -126,6 +126,9 @@ struct Shared {
 pub struct Browser {
     pub conn: Arc<Conn>,
     shared: Arc<Shared>,
+    /// The browser target session `human_*` attach their page sessions from (motion.rs),
+    /// made once per connection as patchright's `_clientRootSession`.
+    pub motion_root: tokio::sync::OnceCell<String>,
 }
 
 /// The `load`/`domcontentloaded` events a frame and all of its descendants fired
@@ -292,7 +295,11 @@ impl Browser {
                 let _ = std::fs::remove_dir_all(dir);
             }
         });
-        let browser = Arc::new(Browser { conn, shared });
+        let browser = Arc::new(Browser {
+            conn,
+            shared,
+            motion_root: Default::default(),
+        });
         // Existing targets attach before this returns.
         browser
             .conn
@@ -471,6 +478,8 @@ impl Shared {
                             self.spawn_init(child, Some(target), waiting);
                         }
                     }
+                    // A browser target session of our own (motion.rs), as CRBrowser skips it.
+                    (None, "browser") => {}
                     (None, _) => {
                         // Not a page: let it run, and drop it as patchright does.
                         if let Some(conn) = self.conn() {

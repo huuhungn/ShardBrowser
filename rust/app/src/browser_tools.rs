@@ -6,6 +6,7 @@
 
 use crate::cdp::action::{Pointer, Progress};
 use crate::cdp::input::Pad;
+use crate::cdp::motion::{self, Motion};
 use crate::cdp::net::{self, Handler, Log, Route};
 use crate::cdp::selector::Resolved;
 use crate::cdp::{self, browser::Browser, conn::CLOSED, eval::Target, media, selector::Search};
@@ -452,6 +453,7 @@ async fn run_profile_tool(api: &Api, tool: &str, a: Map<String, Value>) -> Resul
             // stop_profile
             let id = js::string(a.get("id"));
             cdp::close(&id).await;
+            motion::forget(&id);
             api.call(reqwest::Method::POST, &format!("/profiles/{id}/stop"), None)
                 .await
         }
@@ -721,6 +723,11 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
         let b = cdp::browser_for(api, &profile, true, false).await?;
         return context_tool(&b, &profile, tool, &a).await;
     }
+    if tool == "human_release_pointer" {
+        // No pageFor: only a pointer this process made is dropped.
+        motion::release(&profile).await;
+        return Ok(json!("pointer released"));
+    }
     let headless = tool == "browser_navigate" && truthy(a.get("headless"));
     let c = page_for(api, &profile, headless).await?;
     let first = |selector: &str| format!("{selector} >> nth=0");
@@ -872,7 +879,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                 json!({ "count": count, "visible": visible, "enabled": enabled, "checked": checked }),
             )
         }
-        "browser_bounding_box" => bounding_box(&c, &first(&s("selector")))
+        "browser_bounding_box" => bounding_box(&c, &first(&s("selector")), DEFAULT_TIMEOUT)
             .await
             .map_err(|e| format!("locator.boundingBox: {e}")),
         "browser_frames" => Ok(c.browser.with(|st| {
@@ -1089,17 +1096,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
         "browser_scroll" => {
             if let Some(sel) = a.get("selector").filter(|v| truthy(Some(v))) {
                 let sel = js::string(Some(sel));
-                let api = "locator.scrollIntoViewIfNeeded";
-                let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
-                let t = c.target(&frame);
-                let p = Progress::new(TIMEOUT);
-                let el = p
-                    .run(t.attached(&p, &first(&sel)))
-                    .await
-                    .map_err(|e| format!("{api}: {e}"))?;
-                let r = t.scroll_to(&el, p.deadline()).await;
-                t.release(&el.session, &el.object).await;
-                r.map_err(|e| format!("{api}: {e}"))?;
+                scroll_into_view(&c, &first(&sel)).await?;
                 return Ok(json!(format!("scrolled to {sel}")));
             }
             let num = |k: &str, d: f64| a.get(k).and_then(Value::as_f64).unwrap_or(d);
@@ -1352,6 +1349,41 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             .await
             .map(Value::String)
             .map_err(|e| format!("page.pdf: {e}")),
+        "human_move" | "human_click" => {
+            let m = motion::motion_for(&profile, &c.browser, &c.page).await?;
+            let t = point_of(&c, &a).await?;
+            let ms = glide(&c, &m, &t).await?;
+            if tool == "human_move" {
+                return Ok(json!({ "x": t.x, "y": t.y, "duration_ms": ms }));
+            }
+            let button = a.get("button").and_then(Value::as_str).unwrap_or("left");
+            let count = a.get("click_count").and_then(Value::as_f64).unwrap_or(1.0);
+            let tap = json!({ "button": button, "clickCount": js::num(count) });
+            m.send(&c.browser, "Motion.tap", tap).await?;
+            let clicked = match a.get("selector") {
+                Some(sel) => js::string(Some(sel)),
+                None => t.at(),
+            };
+            Ok(json!({ "clicked": clicked, "duration_ms": ms }))
+        }
+        "human_type" => {
+            let m = motion::motion_for(&profile, &c.browser, &c.page).await?;
+            ensure_pointer(&c, &m).await?;
+            let value = s("text");
+            let r = enter_text(&c, &m, &value, &a).await?;
+            Ok(json!({ "typed": js::utf16_len(&value), "duration_ms": duration(&r) }))
+        }
+        "human_fill" => {
+            let m = motion::motion_for(&profile, &c.browser, &c.page).await?;
+            let sel = s("selector");
+            let t = target_of(&c, &sel, None, None).await?;
+            let moved = glide(&c, &m, &t).await?;
+            let clicks = if truthy(a.get("clear")) { 3 } else { 1 };
+            let tap = json!({ "button": "left", "clickCount": clicks });
+            m.send(&c.browser, "Motion.tap", tap).await?;
+            let r = enter_text(&c, &m, &s("text"), &a).await?;
+            Ok(json!({ "filled": sel, "at": t.at(), "move_ms": moved, "type_ms": duration(&r) }))
+        }
         _ => Err(format!("browser tool {tool} is not ported to Rust yet")),
     }
 }
@@ -1367,6 +1399,135 @@ async fn act<T>(
     let t = c.target(&frame);
     let p = Progress::new(TIMEOUT);
     p.run(body(&t, &p)).await.map_err(|e| format!("{api}: {e}"))
+}
+
+/// `locator.scrollIntoViewIfNeeded({ timeout: 15000 })`.
+async fn scroll_into_view(c: &Ctx, locator: &str) -> Result<(), String> {
+    let api = "locator.scrollIntoViewIfNeeded";
+    let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
+    let t = c.target(&frame);
+    let p = Progress::new(TIMEOUT);
+    let el = p
+        .run(t.attached(&p, locator))
+        .await
+        .map_err(|e| format!("{api}: {e}"))?;
+    let r = t.scroll_to(&el, p.deadline()).await;
+    t.release(&el.session, &el.object).await;
+    r.map_err(|e| format!("{api}: {e}"))
+}
+
+/// Where a `human_*` tool aims (`targetOf`/`pointOf` in index.js), rounded as `Math.round`;
+/// `width` feeds Fitts's law in the engine.
+struct Point {
+    x: Value,
+    y: Value,
+    width: Value,
+}
+
+impl Point {
+    /// `${x},${y}`.
+    fn at(&self) -> String {
+        format!(
+            "{},{}",
+            js::string(Some(&self.x)),
+            js::string(Some(&self.y))
+        )
+    }
+}
+
+/// `pointOf`: a selector, else both x and y.
+async fn point_of(c: &Ctx, a: &Map<String, Value>) -> Result<Point, String> {
+    let n = |k: &str| a.get(k).and_then(Value::as_f64);
+    if truthy(a.get("selector")) {
+        let sel = js::string(a.get("selector"));
+        return target_of(c, &sel, n("offset_x"), n("offset_y")).await;
+    }
+    let (Some(x), Some(y)) = (n("x"), n("y")) else {
+        return Err("give either a selector or both x and y".to_owned());
+    };
+    Ok(Point {
+        x: js::num(js::round(x)),
+        y: js::num(js::round(y)),
+        width: js::num(32.0),
+    })
+}
+
+/// `targetOf`: the first match once visible and scrolled into view (each step its own 15 s),
+/// at `dx`/`dy` from its top left corner or else at its centre.
+async fn target_of(
+    c: &Ctx,
+    selector: &str,
+    dx: Option<f64>,
+    dy: Option<f64>,
+) -> Result<Point, String> {
+    let locator = format!("{selector} >> nth=0");
+    let api = "locator.waitFor";
+    let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
+    c.target(&frame)
+        .wait_for_state(&locator, "visible", Some(TIMEOUT as f64))
+        .await
+        .map_err(|e| format!("{api}: {e}"))?;
+    scroll_into_view(c, &locator).await?;
+    let found = bounding_box(c, &locator, TIMEOUT)
+        .await
+        .map_err(|e| format!("locator.boundingBox: {e}"))?;
+    if found.is_null() {
+        return Err(format!(
+            "element is not rendered, so it has no coordinates: {selector}"
+        ));
+    }
+    let f = |k: &str| found[k].as_f64().unwrap_or(0.0);
+    Ok(Point {
+        x: js::num(js::round(f("x") + dx.unwrap_or(f("width") / 2.0))),
+        y: js::num(js::round(f("y") + dy.unwrap_or(f("height") / 2.0))),
+        width: js::num(js::round(f("width"))),
+    })
+}
+
+const VIEWPORT: &str = "() => [window.innerWidth, window.innerHeight]";
+
+/// `ensurePointer`: a pointer resting away from any target (a glide that starts on what it
+/// aims at has no trajectory), placed from the viewport size or 1280x800 when unreadable.
+async fn ensure_pointer(c: &Ctx, m: &Motion) -> Result<(), String> {
+    if m.has_pointer() {
+        return Ok(());
+    }
+    let size = match c.main() {
+        Ok(frame) => c.evaluate(&frame, VIEWPORT, true).await.ok().flatten(),
+        Err(_) => None,
+    };
+    let wh = |v: &Value| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?));
+    let (w, h) = size.as_ref().and_then(wh).unwrap_or((1280.0, 800.0));
+    let rest = json!({ "x": js::num(js::round(w * 0.15)), "y": js::num(js::round(h * 0.8)) });
+    m.send(&c.browser, "Motion.createPointer", rest).await?;
+    m.set_pointer(true);
+    Ok(())
+}
+
+/// `glide`: the pointer moves onto `t`; the engine's `durationMs`.
+async fn glide(c: &Ctx, m: &Motion, t: &Point) -> Result<Value, String> {
+    ensure_pointer(c, m).await?;
+    let to = json!({ "x": t.x, "y": t.y, "targetWidth": t.width });
+    let r = m.send(&c.browser, "Motion.glideTo", to).await?;
+    Ok(duration(&r))
+}
+
+async fn enter_text(
+    c: &Ctx,
+    m: &Motion,
+    text: &str,
+    a: &Map<String, Value>,
+) -> Result<Value, String> {
+    let params = json!({ "text": text, "allowTypos": truthy(a.get("allow_typos")) });
+    m.send(&c.browser, "Motion.enterText", params).await
+}
+
+/// `r?.durationMs ?? 0`.
+fn duration(r: &Value) -> Value {
+    r.get("durationMs")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or(json!(0))
 }
 
 /// The client's `resolvePathsAndDirectoryForInputFiles`: absolute file paths, or one directory.
@@ -1704,14 +1865,14 @@ async fn shoot_element(
 
 /// `locator.boundingBox()`: CRPage `getBoundingBox` on the first match, moved by the border box
 /// of every iframe on the way (`_framePosition`).
-async fn bounding_box(c: &Ctx, selector: &str) -> Result<Value, String> {
+async fn bounding_box(c: &Ctx, selector: &str, timeout: u64) -> Result<Value, String> {
     let frame = c.main()?;
     let target = Target {
         browser: &c.browser,
         page: &c.page,
         frame: &frame,
     };
-    let (element, to) = target.first_handle(selector, DEFAULT_TIMEOUT).await?;
+    let (element, to) = target.first_handle(selector, timeout).await?;
     let Some([x, y, width, height]) = element_box(c, &element, &to).await? else {
         return Ok(Value::Null);
     };
@@ -1960,7 +2121,7 @@ mod tests {
 
     #[test]
     fn ported_tools_are_browser_tools() {
-        assert_eq!(PORTED.len(), 71);
+        assert_eq!(PORTED.len(), 76);
         for tool in PORTED.iter() {
             assert!(!crate::tools::RUST_TOOLS.contains(&tool.as_str()), "{tool}");
         }
