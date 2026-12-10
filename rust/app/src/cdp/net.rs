@@ -218,10 +218,12 @@ impl Net {
         let fail = json!({ "requestId": id, "errorReason": "Failed" });
         // Mirrors patchright `_onRequest` (coreBundle.js ~36969-36997): with any route on the
         // page it answers every CORS preflight itself, credentials allowed; kept for parity, and
-        // it only happens while browser_mock/intercept/block_resources routes are set.
+        // it only happens while browser_mock/intercept/block_resources routes are set (a late
+        // out-of-process iframe can still pause requests after the last route went away).
         // Only a preflight carries Access-Control-Request-Method: scripts may not set it.
         let raw = |name: &str| original.get(name).and_then(Value::as_str);
-        if request["method"] == "OPTIONS"
+        if !self.routes.is_empty()
+            && request["method"] == "OPTIONS"
             && let Some(method) = raw("Access-Control-Request-Method")
         {
             let method = if method.is_empty() {
@@ -687,27 +689,21 @@ pub async fn wait_for_download(
         .await
         .map_err(|e| format!("page.waitForEvent: {e}"));
     let r = match named {
-        Ok(_) => {
-            let r = save_download(b, page, dir, timeout, since, &artifacts).await;
-            let _ = b
-                .conn
-                .send(
-                    None,
-                    "Browser.setDownloadBehavior",
-                    json!({ "behavior": "default" }),
-                )
-                .await;
-            r
-        }
+        Ok(_) => save_download(b, page, dir, timeout, since, &artifacts).await,
         Err(e) => Err(e),
     };
-    // The last wait to end drops what the waits saw.
-    b.with(|s| {
-        s.download_waits -= 1;
-        if s.download_waits == 0 {
-            s.downloads.clear();
-        }
-    });
+    // Only the last wait to end gives the browser its own behaviour back: another one still
+    // waiting would miss its download.
+    if b.with(State::download_wait_ended) {
+        let _ = b
+            .conn
+            .send(
+                None,
+                "Browser.setDownloadBehavior",
+                json!({ "behavior": "default" }),
+            )
+            .await;
+    }
     r
 }
 
@@ -818,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preflight_is_answered_and_a_redirect_is_not_routed_again() {
+    fn a_preflight_is_answered_only_under_routes_and_a_redirect_is_not_routed_again() {
         let mut net = Net::default();
         net.routes.push(Route {
             pattern: "**/*".into(),
@@ -850,6 +846,11 @@ mod tests {
             "request": { "url": "http://a.test/api", "method": "OPTIONS", "headers": {} } });
         assert_eq!(net.paused_action(&options).0, "Fetch.fulfillRequest");
         assert_eq!(net.paused_action(&options).1["responseCode"], json!(200));
+        net.routes.clear();
+        assert_eq!(
+            net.paused_action(&preflight),
+            ("Fetch.continueRequest", json!({ "requestId": "i1" }))
+        );
     }
 
     #[test]

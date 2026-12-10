@@ -90,6 +90,16 @@ impl State {
         initialized(opener).then(|| opener.target_id.clone())
     }
 
+    /// A `browser_wait_for_download` call ended. The last one drops what the waits saw and
+    /// returns true.
+    pub fn download_wait_ended(&mut self) -> bool {
+        self.download_waits -= 1;
+        if self.download_waits == 0 {
+            self.downloads.clear();
+        }
+        self.download_waits == 0
+    }
+
     /// Every session of the page: its own first, then its out-of-process iframes'.
     pub fn sessions_of(&self, page: &str) -> Vec<String> {
         let Some(p) = self.pages.iter().find(|p| p.target_id == page && !p.closed) else {
@@ -841,5 +851,24 @@ mod tests {
         assert_eq!(state.download_owner("nope"), None);
         state.pages[0].ready = false;
         assert_eq!(state.download_owner("popup"), None);
+    }
+
+    #[test]
+    fn only_the_last_of_two_download_waits_restores_the_behaviour() {
+        let mut state = State {
+            download_waits: 2,
+            downloads: vec![Download {
+                guid: "g1".into(),
+                page: "p1".into(),
+                url: "http://a.test/f".into(),
+                name: "f".into(),
+                state: None,
+            }],
+            ..State::default()
+        };
+        assert!(!state.download_wait_ended());
+        assert_eq!(state.downloads.len(), 1, "the other wait still needs it");
+        assert!(state.download_wait_ended());
+        assert!(state.downloads.is_empty());
     }
 }
