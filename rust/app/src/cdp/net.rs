@@ -124,8 +124,9 @@ impl Net {
 
     /// `requestfinished` at Chromium's `timestamp` of the finish. A navigation's
     /// `Network.loadingFinished` comes from the browser process and can reach us after the events
-    /// of the subresources it started (a busy machine), so each log is kept in timestamp order:
-    /// the order the requests finished in, which the original's listener logs them in.
+    /// of the subresources it started (a busy machine). The original logs in delivery order, which
+    /// is finish order except then; each log is kept in timestamp order so it stays the order the
+    /// requests finished in (an entry without a timestamp goes last).
     fn finish(&mut self, r: &Request, at: Option<f64>) {
         if r.favicon {
             return;
@@ -138,8 +139,9 @@ impl Net {
         });
         for (_, log) in &self.captures {
             let mut log = log.lock().unwrap();
-            let i = at.map_or(log.len(), |t| log.partition_point(|(u, _)| *u <= t));
-            log.insert(i, (at.unwrap_or(f64::NEG_INFINITY), entry.clone()));
+            let t = at.unwrap_or_else(|| log.last().map_or(f64::NEG_INFINITY, |(u, _)| *u));
+            let i = log.partition_point(|(u, _)| *u <= t);
+            log.insert(i, (t, entry.clone()));
         }
     }
 
@@ -786,7 +788,11 @@ mod tests {
         net.captures.push((1, log.clone()));
         let sent = |id: &str, url: &str, kind: &str| json!({ "requestId": id, "type": kind, "request": { "method": "GET", "url": url } });
         let finished = |id: &str, at: f64| json!({ "requestId": id, "timestamp": at });
-        net.request_will_be_sent(&sent("doc", "http://f/img.html", "Document"));
+        net.request_will_be_sent(&sent("doc", "http://f/go", "Document"));
+        let mut hop = sent("doc", "http://f/img.html", "Document");
+        hop["redirectResponse"] = json!({ "status": 302 });
+        hop["timestamp"] = json!(0.5);
+        net.request_will_be_sent(&hop);
         net.request_will_be_sent(&sent("css", "http://f/style.css", "Stylesheet"));
         net.request_will_be_sent(&sent("png", "http://f/pixel.png", "Image"));
         // Delivered as a loaded CI runner did: the document's finish after the stylesheet's.
@@ -797,12 +803,15 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .map(|(_, e)| e["type"].clone())
+            .map(|(_, e)| e["url"].clone())
             .collect();
-        assert_eq!(
-            got,
-            [json!("document"), json!("stylesheet"), json!("image")]
-        );
+        let want = [
+            "http://f/go",
+            "http://f/img.html",
+            "http://f/style.css",
+            "http://f/pixel.png",
+        ];
+        assert_eq!(got, want.map(|u| json!(u)));
     }
 
     #[test]
