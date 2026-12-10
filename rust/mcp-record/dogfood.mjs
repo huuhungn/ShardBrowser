@@ -363,7 +363,10 @@ function plans(ctx) {
     ev("fetch('/api/data').then(() => 'loaded', () => 'aborted')", { check: has("aborted") }),
     { tool: "browser_unmock", args: p() },
     { tool: "browser_capture_start", args: p() },
-    ev("fetch('/api/data').then((r) => r.status)"),
+    // The log takes a request once its body has loaded (Network.loadingFinished, Playwright's
+    // requestfinished), which can land after fetch() resolves on the headers: read the body, then
+    // give the event time to reach the server before stopping.
+    ev("fetch('/api/data').then((r) => r.text()).then(() => new Promise((ok) => setTimeout(ok, 500, 'read')))"),
     { tool: "browser_capture_stop", args: p(), check: has("/api/data") },
     ev("setTimeout(() => fetch('/api/data'), 300); 'scheduled'"),
     { tool: "browser_wait_for_response", args: p({ url_pattern: "**/api/data", timeout_ms: 10000 }) },

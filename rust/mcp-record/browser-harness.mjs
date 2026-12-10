@@ -9,7 +9,7 @@
 //   node rust/mcp-record/browser-harness.mjs gate    <cmd> [--engine]    # stealth gate (plan section 6)
 //   node rust/mcp-record/browser-harness.mjs gate original --write-baseline   # stealth-baseline.json + cdp-allowlist.json
 //
-// With SHARDX_MCP_BROWSER=rust and a <cmd> other than `original`, replay, compare and gate cover
+// For a <cmd> other than `original` (unless SHARDX_MCP_BROWSER=node, as the binary), replay, compare and gate cover
 // only the tools in rust/app/ported-browser-tools.json (every tool once that file is gone): a case
 // that needs a tool not ported yet is listed as blocked, and every other browser tool must answer
 // "browser tool <name> is not ported to Rust yet". Accepted differences of a port are in
@@ -873,7 +873,8 @@ const sortedJson = (v) => `${JSON.stringify(v, null, 2)}\n`;
 const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
 // After the cut-over the file is gone and every tool counts as ported.
 const ported = fs.existsSync(portedFile) ? new Set(JSON.parse(fs.readFileSync(portedFile, "utf8"))) : null;
-const rustMode = mode !== "record" && process.env.SHARDX_MCP_BROWSER === "rust" && !isOriginal(command);
+// The binary serves the browser tools itself unless SHARDX_MCP_BROWSER=node.
+const rustMode = mode !== "record" && process.env.SHARDX_MCP_BROWSER !== "node" && !isOriginal(command);
 const browserTools = Object.keys(stealth);
 const isPorted = (tool) => !ported || ported.has(tool);
 // The tools a case is about: its own, or the matrix's three.

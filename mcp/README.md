@@ -10,8 +10,10 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI client
   (a stealth-patched Playwright) so the automation stays undetected.
 
 Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a Rust server
-that answers the API-only tools itself and starts `node index.js` beside it
-for the browser tools, so **Node ≥ 18** must still be on `PATH`. The app
+that answers the API-only tools and the browser tools itself. It still starts
+`node index.js` beside it: set `SHARDX_MCP_BROWSER=node` in the client's `env`
+to send the browser tools back to `index.js` (the kill switch while the Rust
+browser tools are new), so **Node ≥ 18** must still be on `PATH`. The app
 itself does **not** run this server — it only downloads it for you
 (**Settings → MCP server → Download MCP server**, pick a folder). You then
 install deps and register it with your MCP client. Close MCP clients before

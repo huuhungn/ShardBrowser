@@ -20,16 +20,20 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// The browser tools this binary serves when `SHARDX_MCP_BROWSER=rust`.
+/// The browser tools this binary serves unless `SHARDX_MCP_BROWSER=node`.
 pub static PORTED: LazyLock<Vec<String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../ported-browser-tools.json"))
         .expect("ported-browser-tools.json is a JSON array of tool names")
 });
 
-/// `SHARDX_MCP_BROWSER=rust`: the ported browser tools run here and the others are refused;
-/// anything else (default `node`) leaves every browser tool to mcp/index.js.
+/// By default the ported browser tools run here and the others are refused;
+/// `SHARDX_MCP_BROWSER=node`, the kill switch, leaves every browser tool to mcp/index.js.
 pub fn rust_mode() -> bool {
-    std::env::var("SHARDX_MCP_BROWSER").is_ok_and(|v| v == "rust")
+    rust_mode_for(std::env::var("SHARDX_MCP_BROWSER").ok().as_deref())
+}
+
+fn rust_mode_for(value: Option<&str>) -> bool {
+    value != Some("node")
 }
 
 /// The MCP result of a tool call: the screenshot tools' PNG as an image block, as index.js
@@ -1939,6 +1943,14 @@ async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_tools_run_in_rust_unless_the_node_kill_switch_is_set() {
+        assert!(rust_mode_for(None));
+        assert!(rust_mode_for(Some("rust")));
+        assert!(rust_mode_for(Some("")));
+        assert!(!rust_mode_for(Some("node")));
+    }
 
     #[tokio::test]
     async fn detached_work_ends_after_its_call_is_cancelled() {

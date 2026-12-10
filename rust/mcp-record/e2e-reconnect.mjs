@@ -128,7 +128,8 @@ const api = http.createServer((req, res) => {
 await new Promise((r) => api.listen(0, "127.0.0.1", r));
 const apiUrl = `http://127.0.0.1:${api.address().port}`;
 
-const env = { ...process.env, SHARDX_API: apiUrl, SHARDX_TOKEN: TOKEN };
+// The Node browser path is what this checks: the binary serves browser tools in Rust by default.
+const env = { ...process.env, SHARDX_API: apiUrl, SHARDX_TOKEN: TOKEN, SHARDX_MCP_BROWSER: "node" };
 delete env.MCP_HTTP_PORT;
 const client = new Client({ name: "shardx-e2e", version: "1.0.0" });
 await client.connect(new StdioClientTransport({ command: server, args: [], env, cwd: repo, stderr: "inherit" }));

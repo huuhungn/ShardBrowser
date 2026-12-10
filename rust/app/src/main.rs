@@ -1,8 +1,8 @@
 //! `shardx-mcp`: the MCP server for the ShardX Launcher, on stdio or, with `MCP_HTTP_PORT`,
 //! Streamable HTTP.
 //!
-//! The tools that need no browser connection (`tools::RUST_TOOLS`) run here, and with
-//! `SHARDX_MCP_BROWSER=rust` the browser tools too (those not ported yet are refused); every
+//! The tools that need no browser connection (`tools::RUST_TOOLS`) run here, and unless
+//! `SHARDX_MCP_BROWSER=node` the browser tools too (those not ported yet are refused); every
 //! other message goes to `node mcp/index.js` running underneath on stdio, whose replies pass
 //! through unchanged. Without Node the Rust tools still work.
 
@@ -542,7 +542,7 @@ fn tool_result(result: Result<Value, String>) -> Value {
     }
 }
 
-/// `SHARDX_MCP_BROWSER=rust`, read once.
+/// Browser tools in Rust (`SHARDX_MCP_BROWSER` is not `node`), read once.
 static RUST_BROWSER: LazyLock<bool> = LazyLock::new(browser_tools::rust_mode);
 
 #[derive(Debug, PartialEq)]
@@ -635,7 +635,9 @@ mod tests {
         let call = |params: Value| fallback("tools/call", &id, Some(&params));
         assert!(call(json!({"name": "browser_click"})).contains("Tool browser_click not found"));
         let list = fallback("tools/list", &id, None);
-        assert!(list.contains("\"get_profile\"") && !list.contains("\"browser_click\""));
+        assert!(list.contains("\"get_profile\""));
+        // The browser tools are listed when this process serves them (the default).
+        assert_eq!(list.contains("\"browser_click\""), *RUST_BROWSER);
         let bad = call(json!({"name": "get_profile", "arguments": [1]}));
         assert!(bad.contains("-32603") && bad.contains("expected record, received array"));
         let init = fallback(
