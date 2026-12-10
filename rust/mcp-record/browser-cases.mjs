@@ -17,6 +17,11 @@ const go = (path) => c("browser_navigate", { url: `{F}/${path}` });
 const evaluate = (expression) => c("browser_evaluate", { expression });
 const par = (...steps) => ({ parallel: steps });
 const out = c("browser_get_text", { selector: "#out" });
+// Sends the page to form.html 1000 ms after this step, so the commit lands while the wait beside it
+// polls: never during browser_navigate's reads or the wait's first attempt (patchright caches a
+// world whose creation reply arrives after a commit, and every later attempt then fails). The
+// wait's 10000 ms leaves a loaded machine room for the navigation itself.
+const jump = evaluate('fetch("/delay?ms=1000").then(() => { location.href = "/form.html"; }), "jump scheduled"');
 
 // A #late button whose click writes #out: `before` runs on it at once, `after` 300 ms later.
 const late = (before, after) =>
@@ -153,13 +158,13 @@ export const cases = [
     c("browser_wait_for_function", { expression: "window.neverSet === 1", timeout_ms: 1e23 }),
   ]),
   // The page navigates to form.html while the wait runs.
-  t("browser_wait_for_selector", "across-navigation", [go("wait.html?go"), c("browser_wait_for_selector", { selector: "#submit", timeout_ms: 5000 })]),
+  t("browser_wait_for_selector", "across-navigation", [go("wait.html"), par(c("browser_wait_for_selector", { selector: "#submit", timeout_ms: 10000 }), jump)]),
   // Polls 0, 20, 50, 100, 100, then 500 ms apart: 9 fit in 2750 ms with room for 50 ms
   // attempts, the 10th falls after it, and the call log folds their lines.
   t("browser_wait_for_selector", "hidden-element", [go("index.html"), c("browser_wait_for_selector", { selector: "#hidden", timeout_ms: 2750 })]),
   t("browser_wait_for_load", "states", [go("index.html"), c("browser_wait_for_load"), c("browser_wait_for_load", { state: "domcontentloaded" })]),
   t("browser_wait_for_load", "networkidle", [go("wait.html"), c("browser_wait_for_load", { state: "networkidle" }), evaluate("window.readyFlag === true")]),
-  t("browser_wait_for_url", "redirect", [go("wait.html?go"), c("browser_wait_for_url", { url: "**/form.html", timeout_ms: 5000 })]),
+  t("browser_wait_for_url", "redirect", [go("wait.html"), par(c("browser_wait_for_url", { url: "**/form.html", timeout_ms: 10000 }), jump)]),
   t("browser_wait_for_url", "already", [go("index.html"), c("browser_wait_for_url", { url: "{F}/index.html", timeout_ms: 500 })]),
   t("browser_wait_for_url", "timeout", [go("index.html"), c("browser_wait_for_url", { url: "**/never.html", timeout_ms: 500 })]),
   t("browser_wait_for_function", "becomes-true", [go("wait.html"), c("browser_wait_for_function", { expression: "window.readyFlag === true", timeout_ms: 5000 })]),
