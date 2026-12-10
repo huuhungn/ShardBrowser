@@ -32,8 +32,9 @@ pub fn rust_mode() -> bool {
     rust_mode_for(std::env::var("SHARDX_MCP_BROWSER").ok().as_deref())
 }
 
+/// `node` matches however it is cased or padded, so a typo-ish value never leaves the kill switch off.
 fn rust_mode_for(value: Option<&str>) -> bool {
-    value != Some("node")
+    !value.is_some_and(|v| v.trim().eq_ignore_ascii_case("node"))
 }
 
 /// The MCP result of a tool call: the screenshot tools' PNG as an image block, as index.js
@@ -1950,6 +1951,8 @@ mod tests {
         assert!(rust_mode_for(Some("rust")));
         assert!(rust_mode_for(Some("")));
         assert!(!rust_mode_for(Some("node")));
+        assert!(!rust_mode_for(Some(" Node\r")));
+        assert!(!rust_mode_for(Some("NODE")));
     }
 
     #[tokio::test]

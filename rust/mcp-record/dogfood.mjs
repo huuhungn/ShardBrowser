@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PR-C5 scripted dogfood (plan QO7 phase 1): drives a real shardx-mcp binary with
-// SHARDX_MCP_BROWSER=rust against ONE dedicated Launcher profile, `shardx-dogfood`, created on
+// SHARDX_MCP_BROWSER=rust (or =node, the kill switch) against ONE dedicated Launcher profile, `shardx-dogfood`, created on
 // first run. Read-only or harmless actions on public sites; inputs and network tools only on a
 // fixture page this script serves on 127.0.0.1. It never touches another profile: every call
 // carrying a profile id or query is checked against the dogfood profile before it is sent.
@@ -479,10 +479,8 @@ function guard(ctx, tool, a = {}) {
   if (!usesProfile && !["find_profile_by_name", "create_profile", "list_running", "health_check"].includes(tool))
     throw new Error(`${tool}: call carries no dogfood profile`);
   for (const c of a.cookies ?? []) if (!c.name?.startsWith(COOKIE_PREFIX)) throw new Error(`${tool}: cookie ${c.name} not ${COOKIE_PREFIX}*`);
-  for (const k of ["url_pattern"]) {
-    if (a[k] && ["browser_mock", "browser_intercept"].includes(tool) && !a[k].startsWith(ctx.fixture))
-      throw new Error(`${tool}: ${k} outside the fixture`);
-  }
+  if (["browser_mock", "browser_intercept"].includes(tool) && !a.url_pattern?.startsWith(`${ctx.fixture}/`))
+    throw new Error(`${tool}: url_pattern outside the fixture`);
 }
 
 // ---- run ----

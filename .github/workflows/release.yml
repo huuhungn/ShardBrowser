@@ -497,7 +497,7 @@ jobs:
 
           * **Windows** — the installer and portable executable are not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
           * **Linux** — .AppImage or .deb.
-          * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux, the Node MCP source it falls back to for the browser tools with SHARDX_MCP_BROWSER=node, and host helpers. Launcher Settings downloads this asset from this exact fork release.
+          * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux, the Node MCP source that SHARDX_MCP_BROWSER=node switches the browser tools back to, and host helpers. Launcher Settings downloads this asset from this exact fork release.
 
           Verify downloaded assets with SHA256SUMS.txt, latest.json signatures, or the GitHub build-provenance attestation.
           EOF

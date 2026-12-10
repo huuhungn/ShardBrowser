@@ -463,20 +463,29 @@ jobs:
           workspaces: rust/app -> target
           key: mcp-browser
 
-      # The tools in rust/app/ported-browser-tools.json, served by Rust: the rest must refuse.
+      # The tools in rust/app/ported-browser-tools.json, served by Rust (the binary's default, so
+      # SHARDX_MCP_BROWSER stays unset here): the rest must refuse.
       - name: Replay the Rust browser tools against the goldens
         shell: bash
-        env:
-          SHARDX_MCP_BROWSER: rust
         run: |
           cargo build --release --locked --manifest-path rust/app/Cargo.toml
           node rust/mcp-record/browser-harness.mjs replay rust/app/target/release/shardx-mcp --shard ${{ matrix.shard }}/3 2>&1 | tee -a mcp-browser-replay.txt
 
       - name: Stealth gate on the Rust browser tools
         shell: bash
-        env:
-          SHARDX_MCP_BROWSER: rust
         run: node rust/mcp-record/browser-harness.mjs gate rust/app/target/release/shardx-mcp --shard ${{ matrix.shard }}/3 2>&1 | tee -a mcp-browser-replay.txt
+
+      # The kill switch: the same binary hands the browser tools back to index.js.
+      - name: Replay a few browser cases through the Node kill switch
+        if: matrix.shard == 1
+        shell: bash
+        env:
+          SHARDX_MCP_BROWSER: node
+        run: node rust/mcp-record/browser-harness.mjs replay rust/app/target/release/shardx-mcp --only '^browser_(current_url|click|navigate)' 2>&1 | tee -a mcp-browser-replay.txt
+
+      - name: Dogfood checklist self-check
+        if: matrix.shard == 1
+        run: node rust/mcp-record/dogfood.mjs --dry-run
 
       - name: Upload replay report
         if: failure()
