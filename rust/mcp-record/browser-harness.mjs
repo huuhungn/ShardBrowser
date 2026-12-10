@@ -824,7 +824,11 @@ function firstDifference(a, b, at = "") {
   return `${at || "."}: expected ${show(a)}, got ${show(b)}`;
 }
 
-const comparable = ({ cdp, ...rest }) => rest;
+// A timeout's call log folds repeated attempts into "N × ...". Playwright polls 0, 20, 50, 100,
+// 100, then 500 ms apart until the deadline, so N is a function of wall time and drops by one when
+// a loaded machine delays the last attempt past it. QO4's call-log family: N is not compared; the
+// message's first line and every call-log line's text still are.
+const comparable = ({ cdp, ...rest }) => JSON.parse(JSON.stringify(rest).replace(/(\\u001b\[2m {2,})\d+ × /g, "$1N × "));
 
 function unionSets(a, b) {
   const out = structuredClone(a);
