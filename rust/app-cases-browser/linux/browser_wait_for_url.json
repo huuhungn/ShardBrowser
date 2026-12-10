@@ -11,14 +11,14 @@
           "call": "browser_navigate",
           "args": {
             "profile_id": "p1",
-            "url": "{F}/wait.html?go"
+            "url": "{F}/wait.html"
           },
           "result": {
             "content": [
               {
                 "type": "text",
                 "json": {
-                  "url": "http://<fixture>/wait.html?go",
+                  "url": "http://<fixture>/wait.html",
                   "title": "Harness Wait",
                   "challenge": {
                     "detected": false,
@@ -26,7 +26,7 @@
                     "kind": null,
                     "confidence": null,
                     "signal": null,
-                    "url": "http://<fixture>/wait.html?go",
+                    "url": "http://<fixture>/wait.html",
                     "title": "Harness Wait",
                     "manual_action_required": false,
                     "checkpoint": null,
@@ -39,22 +39,41 @@
           }
         },
         {
-          "call": "browser_wait_for_url",
-          "args": {
-            "profile_id": "p1",
-            "url": "**/form.html",
-            "timeout_ms": 5000
-          },
-          "result": {
-            "content": [
-              {
-                "type": "text",
-                "json": {
-                  "url": "http://<fixture>/form.html"
-                }
+          "parallel": [
+            {
+              "call": "browser_wait_for_url",
+              "args": {
+                "profile_id": "p1",
+                "url": "**/form.html",
+                "timeout_ms": 10000
+              },
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "json": {
+                      "url": "http://<fixture>/form.html"
+                    }
+                  }
+                ]
               }
-            ]
-          }
+            },
+            {
+              "call": "browser_evaluate",
+              "args": {
+                "profile_id": "p1",
+                "expression": "fetch(\"/delay?ms=1000\").then(() => { location.href = \"/form.html\"; }), \"jump scheduled\""
+              },
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "jump scheduled"
+                  }
+                ]
+              }
+            }
+          ]
         }
       ],
       "api": [
@@ -75,6 +94,14 @@
         }
       ],
       "cdp": {
+        "browser_evaluate": {
+          "page": [
+            "DOM.getFrameOwner",
+            "Fetch.continueRequest",
+            "Runtime.callFunctionOn",
+            "Runtime.runIfWaitingForDebugger"
+          ]
+        },
         "browser_navigate": {
           "browser": [
             "Browser.getVersion",
@@ -125,6 +152,7 @@
             "Fetch.continueRequest",
             "Fetch.failRequest",
             "Page.createIsolatedWorld",
+            "Runtime.callFunctionOn",
             "Runtime.runIfWaitingForDebugger"
           ]
         }
