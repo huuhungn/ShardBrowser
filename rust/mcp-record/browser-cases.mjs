@@ -18,8 +18,9 @@ const evaluate = (expression) => c("browser_evaluate", { expression });
 const par = (...steps) => ({ parallel: steps });
 const out = c("browser_get_text", { selector: "#out" });
 // Sends the page to form.html 1000 ms after this step, so the commit lands while the wait beside it
-// polls: never during browser_navigate's reads or the wait's first attempt (patchright caches a
-// world whose creation reply arrives after a commit, and every later attempt then fails). The
+// polls: never during browser_navigate's reads, and at least ~1.1 s after the wait is sent (100 ms
+// stagger plus the delay), so its first attempt normally runs first (patchright caches a world
+// whose creation reply arrives after a commit, and every later attempt then fails). The
 // wait's 10000 ms leaves a loaded machine room for the navigation itself.
 const jump = evaluate('fetch("/delay?ms=1000").then(() => { location.href = "/form.html"; }), "jump scheduled"');
 
