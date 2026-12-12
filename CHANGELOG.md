@@ -1,12 +1,26 @@
 # Changelog
 
-## Unreleased
+## v2.14.0
 
-- MCP: `shardx-mcp` now serves the 76 browser tools itself in Rust, so every
-  tool call runs in the native binary. `tools/list` keeps the same 118 tools
-  in the same order. Set `SHARDX_MCP_BROWSER=node` in the MCP client's `env`
-  to send the browser tools back to `index.js`, which stays in the package as
-  the kill switch until the Node server is removed.
+The MCP server is Rust only: `shardx-mcp` serves all 118 tools itself, and the
+Node.js server it used to start beside it is gone from the package.
+
+- MCP: `shardx-mcp` serves the 76 browser tools in Rust as well as the API
+  tools, so no tool call needs Node.js. `tools/list` keeps the same 118 tools
+  in the same order. The `SHARDX_MCP_BROWSER=node` kill switch is removed, and
+  a tool name the server does not know returns "Tool X not found".
+- Package: `ShardX-MCP.tar.gz` now holds only `package.json`, `README.md`,
+  `THIRD_PARTY_NOTICES` and the `shardx-mcp` / `shardx-mcp.exe` binaries. No
+  `index.js`, no `package-lock.json`, nothing to `npm ci`.
+  `THIRD_PARTY_NOTICES` now also lists the Rust crates compiled into
+  `shardx-mcp` with their license texts.
+- Launcher: Settings no longer asks for `npm ci` or `npm install`. An MCP
+  folder is the `shardx-mcp` package.json beside the server binary; a folder
+  repaired from v2.13 keeps its old `index.js`, `node_modules` and
+  `package-lock.json`, which nothing reads any more and which can be deleted.
+- Action needed: none for clients already registered with `shardx-mcp` as the
+  command. An entry that still runs `node index.js` no longer starts; register
+  `shardx-mcp` instead.
 
 ## v2.13.1
 
