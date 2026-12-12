@@ -141,6 +141,17 @@ pub(crate) fn randomize_platform_version(payload: &mut Map<String, Value>) {
     drop_windows11_webgpu_features(payload);
 }
 
+/// A copy of a saved profile gets a fresh platform_version, except that a Windows 10 source stays
+/// on 10: its Windows 11 only WebGPU features may already be gone, and a roll to 11 could not
+/// bring them back.
+pub(crate) fn reroll_platform_version(payload: &mut Map<String, Value>) {
+    if claims_windows10(payload) {
+        drop_windows11_webgpu_features(payload);
+    } else {
+        randomize_platform_version(payload);
+    }
+}
+
 fn settled_windows(version: &str) -> &str {
     if matches!(version, "10.0.0" | "14.0.0" | "15.0.0" | "19.0.0") {
         return version;
@@ -311,6 +322,28 @@ mod tests {
             let n = p["webgpu"]["features"].as_array().unwrap().len();
             assert_eq!(n, if claims_windows10(&p) { 2 } else { 5 }, "{:?}", pv(&p));
         }
+    }
+
+    #[test]
+    fn a_copy_of_a_windows_10_profile_stays_on_10() {
+        for _ in 0..50 {
+            let mut copy = with_features("10.0.0");
+            reroll_platform_version(&mut copy);
+            assert_eq!(pv(&copy), ("10.0.0".into(), "10.0.0".into()));
+            assert_eq!(
+                copy["webgpu"]["features"],
+                json!(["subgroups", "shader-f16"])
+            );
+        }
+        let mut seen_ten = false;
+        for _ in 0..200 {
+            let mut copy = with_features("19.0.0");
+            reroll_platform_version(&mut copy);
+            let n = copy["webgpu"]["features"].as_array().unwrap().len();
+            seen_ten |= claims_windows10(&copy);
+            assert_eq!(n, if claims_windows10(&copy) { 2 } else { 5 });
+        }
+        assert!(seen_ten, "a Windows 11 source can still roll 10");
     }
 
     #[test]
