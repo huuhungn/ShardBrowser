@@ -117,6 +117,8 @@ fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
 
 /// Checks (and with `create`, makes) the checkpoint folder. On Unix it must be a real directory
 /// of this user, kept at mode 0700: TMPDIR may name a folder other users can write to.
+/// shortcut: checked by path, then used by path, so a parent writable by others without the
+/// sticky bit could swap it in between; use openat with O_NOFOLLOW if such a TMPDIR matters.
 #[cfg(unix)]
 fn private_dir(dir: &Path, create: bool) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -150,7 +152,12 @@ fn private_dir(dir: &Path, create: bool) -> std::io::Result<()> {
 
 /// `clearVerificationCheckpoint(profileId)`.
 pub fn clear(profile_id: &str) -> Result<(), String> {
-    let file = path(&dir(), Some(&json!(profile_id)))?;
+    let dir = dir();
+    let file = path(&dir, Some(&json!(profile_id)))?;
+    match private_dir(&dir, false) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        checked => checked.map_err(|e| e.to_string())?,
+    }
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -225,7 +232,7 @@ fn iso(ms: f64) -> String {
 }
 
 /// Node's `os.tmpdir()` (`std::env::temp_dir` reads TMP before TEMP on Windows), except that
-/// Unix without TMPDIR, TMP or TEMP uses the user's ~/.cache rather than the shared /tmp.
+/// Unix without TMPDIR, TMP or TEMP uses XDG_CACHE_HOME or ~/.cache rather than the shared /tmp.
 fn node_tmpdir(var: impl Fn(&str) -> Option<String>, windows: bool) -> String {
     let get = |k: &str| var(k).filter(|v| !v.is_empty());
     let (mut dir, sep) = if windows {
@@ -239,6 +246,7 @@ fn node_tmpdir(var: impl Fn(&str) -> Option<String>, windows: bool) -> String {
     } else {
         let dir = get("TMPDIR").or_else(|| get("TMP")).or_else(|| get("TEMP"));
         let home = || get("HOME").map(|h| format!("{}/.cache", h.trim_end_matches('/')));
+        let home = || get("XDG_CACHE_HOME").or_else(home);
         (dir.or_else(home).unwrap_or_else(|| "/tmp".to_owned()), '/')
     };
     if dir.len() > 1 && dir.ends_with(sep) && !(windows && dir.ends_with(":\\")) {
@@ -265,6 +273,7 @@ fn path(dir: &Path, profile_id: Option<&Value>) -> Result<PathBuf, String> {
 /// `None`.
 fn read_in(dir: &Path, profile_id: Option<&Value>, now: f64) -> Result<Option<Value>, String> {
     let file = path(dir, profile_id)?;
+    // Fail closed: a folder that is not this user's is an error, not "no checkpoint".
     match private_dir(dir, false) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         checked => checked.map_err(|e| e.to_string())?,
@@ -500,6 +509,7 @@ mod tests {
         assert_eq!(unix(&[("TMP", r"C:\x\")]), r"C:\x\");
         assert_eq!(unix(&[]), "/tmp");
         assert_eq!(unix(&[("HOME", "/home/u/")]), "/home/u/.cache");
+        assert_eq!(unix(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "/c")]), "/c");
         assert_eq!(unix(&[("HOME", "/home/u"), ("TMPDIR", "/t")]), "/t");
         assert_eq!(win(&[("HOME", r"C:\h"), ("TEMP", r"C:\t")]), r"C:\t");
     }

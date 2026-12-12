@@ -49,8 +49,10 @@ async function startChromium() {
     { stdio: "ignore", windowsHide: true },
   );
   const portFile = path.join(dir, "DevToolsActivePort");
-  for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 50));
-  const [port, wsPath] = fs.readFileSync(portFile, "utf8").split("\n");
+  // Chromium may create the file before it writes both lines.
+  const lines = () => (fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").split("\n") : []);
+  for (let i = 0; i < 200 && !lines()[1]?.trim(); i++) await new Promise((r) => setTimeout(r, 50));
+  const [port, wsPath] = lines();
   starts++;
   return {
     child,

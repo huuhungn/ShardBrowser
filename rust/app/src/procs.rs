@@ -172,6 +172,8 @@ fn descendant_pids(procs: &[Proc], roots: &[f64]) -> HashSet<u64> {
 
 /// `cmd` holds `arg` as a whole argument: after the start, whitespace or a quote, and before the
 /// end, whitespace or a quote (so profile dir `a` is not `a-old`).
+/// shortcut: `ps` prints argv unquoted, so dir `a` still matches `a b`; read /proc/<pid>/cmdline
+/// if profile dirs with spaces must be told apart on Unix.
 fn has_arg(cmd: &str, arg: &str) -> bool {
     let edge = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || c == '"');
     cmd.match_indices(arg).any(|(i, _)| {
