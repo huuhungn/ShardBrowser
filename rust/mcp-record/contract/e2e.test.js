@@ -38,6 +38,26 @@ const LAUNCH_TOKEN = "e2e-launch-instance-token";
 const TEXT = "hello e2e";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Every process and client a test starts, also ended in test.after: a test that times out skips
+// its own finally blocks, and a live Chromium, server or client would keep `node --test` running.
+const cleanups = new Set();
+function track(child) {
+  const exited = new Promise((r) => child.once("exit", r));
+  child.once("exit", () => cleanups.delete(kill));
+  async function kill() {
+    cleanups.delete(kill);
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform === "win32") {
+      try {
+        execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      } catch {}
+    } else child.kill("SIGKILL");
+    await Promise.race([exited, sleep(5000)]);
+  }
+  cleanups.add(kill);
+  return { exited, kill };
+}
+
 // ---------- fixture site: a form whose submit navigates to /done ----------
 
 const site = http.createServer((req, res) => {
@@ -60,8 +80,7 @@ const F = `http://127.0.0.1:${site.address().port}`;
 async function launchChromium(scratch) {
   const udd = path.join(scratch, "user-data");
   const args = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${udd}`, "--no-first-run", "--no-default-browser-check", "--window-size=1280,800", "about:blank"];
-  const child = spawn(chrome, args, { stdio: "ignore", windowsHide: true });
-  const exited = new Promise((r) => child.once("exit", r));
+  const { exited, kill } = track(spawn(chrome, args, { stdio: "ignore", windowsHide: true }));
   let port = 0;
   for (let i = 0; i < 400 && !port; i++) {
     try {
@@ -81,16 +100,7 @@ async function launchChromium(scratch) {
   return {
     cdp: { http_url: base, web_socket_debugger_url: webSocketDebuggerUrl },
     exited,
-    async stop() {
-      if (child.exitCode === null && child.signalCode === null) {
-        if (process.platform === "win32") {
-          try {
-            execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-          } catch {}
-        } else child.kill("SIGKILL");
-        await Promise.race([exited, sleep(5000)]);
-      }
-    },
+    stop: kill,
   };
 }
 
@@ -105,7 +115,6 @@ async function startLauncher(scratch) {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", async () => {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
       state.calls.push(`${req.method} ${req.url}`);
       const json = (status, v) => {
         res.writeHead(status, { "content-type": "application/json" });
@@ -114,6 +123,7 @@ async function startLauncher(scratch) {
       if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { error: "unauthorized" });
       const p = `/profiles/${PROFILE.id}`;
       try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
         if (req.method === "GET" && req.url === "/health") return json(200, { ok: true, version: "0.0.0-e2e", capabilities: ["launch-instance-ownership-v1"] });
         if (req.method === "GET" && req.url === "/profiles") return json(200, [{ ...PROFILE, running: !!state.instance, cdp: state.instance?.cdp ?? null }]);
         if (req.method === "GET" && req.url === "/running")
@@ -223,12 +233,14 @@ async function submitStopHalf(client, launcher) {
   const browser = launcher.state.instance;
   assert.deepEqual(json(await call(client, "stop_profile", {})), { id: PROFILE.id, stopped: true });
   assert.equal(launcher.state.instance, null);
-  await browser.exited; // the Chromium process is gone, not just forgotten
+  // The Chromium process is gone, not just forgotten.
+  await Promise.race([browser.exited, sleep(10000).then(() => assert.fail("Chromium still running after stop_profile"))]);
 }
 
 test("stdio: open, snapshot, fill, click, wait for URL, screenshot, stop", { timeout: 180000 }, async () => {
   await withLauncher(async (launcher, env) => {
     const client = new Client({ name: "shardx-e2e", version: "1.0.0" });
+    cleanups.add(() => client.close());
     const transport = new StdioClientTransport({ command: server, env, cwd: path.dirname(server), stderr: "pipe" });
     let stderr = "";
     transport.stderr?.on("data", (d) => (stderr += d));
@@ -255,6 +267,7 @@ test("HTTP: a second client takes over the one session mid-scenario", { timeout:
       });
     });
     const proc = spawn(server, [], { env: { ...env, MCP_HTTP_PORT: String(port) }, cwd: path.dirname(server), stdio: ["ignore", "ignore", "pipe"] });
+    const { kill } = track(proc);
     let stderr = "";
     const listening = new Promise((resolve, reject) => {
       proc.stderr.on("data", (d) => {
@@ -277,6 +290,7 @@ test("HTTP: a second client takes over the one session mid-scenario", { timeout:
       });
     const one = new Client({ name: "shardx-e2e-one", version: "1.0.0" });
     const two = new Client({ name: "shardx-e2e-two", version: "1.0.0" });
+    cleanups.add(() => one.close()).add(() => two.close());
     try {
       await listening;
       const t1 = transport(sent.one);
@@ -288,7 +302,12 @@ test("HTTP: a second client takes over the one session mid-scenario", { timeout:
       await one.close();
       assert(!sent.one.some((s) => s.startsWith("DELETE")), `client one ended the session: ${sent.one}`);
 
-      // A second initialize would be refused ("Server already initialized"): attach by id instead.
+      // The server checks the id (so client two below is on client one's session), and a second
+      // initialize would be refused ("Server already initialized"): attach by id instead.
+      const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", accept: "application/json, text/event-stream" };
+      const ping = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+      const other = await fetch(url, { method: "POST", headers: { ...headers, "mcp-session-id": "not-the-session" }, body: ping });
+      assert.equal(other.status, 404);
       await two.connect(transport(sent.two, sessionId));
       assert.deepEqual(json(await call(two, "browser_current_url", {})), { url: `${F}/form`, title: "E2E Form" });
       await submitStopHalf(two, launcher);
@@ -298,13 +317,12 @@ test("HTTP: a second client takes over the one session mid-scenario", { timeout:
       throw e;
     } finally {
       await two.close();
-      if (proc.exitCode === null) {
-        const gone = new Promise((r) => proc.once("exit", r));
-        proc.kill();
-        await gone;
-      }
+      await kill();
     }
   });
 });
 
-test.after(() => site.close());
+test.after(async () => {
+  await Promise.all([...cleanups].map((end) => end().catch(() => {})));
+  site.close();
+});
