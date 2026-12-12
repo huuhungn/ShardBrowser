@@ -639,23 +639,27 @@ async fn stun_via_relay(
     // they associated, and the random txid is what tells our answer apart.
     udp.send_to(&pkt, relay).await?;
     let mut stray = false;
-    let mut buf = vec![0u8; 1500];
+    // The largest datagram: a smaller buffer is an error on Windows, not a cut.
+    let mut buf = vec![0u8; 65536];
     loop {
+        // Checked every time round, so a socket that never stops delivering
+        // cannot keep the probe past its deadline.
+        if Instant::now() >= end {
+            let code = if stray {
+                "proxy.udpReplyNotStun"
+            } else {
+                "proxy.udpTimeout"
+            };
+            anyhow::bail!("{}", errcode::code(code));
+        }
         let wake = resend_at.map_or(end, |r| r.min(end));
         let Ok(got) = timeout_at(wake, udp.recv_from(&mut buf)).await else {
-            if Instant::now() >= end {
-                let code = if stray {
-                    "proxy.udpReplyNotStun"
-                } else {
-                    "proxy.udpTimeout"
-                };
-                anyhow::bail!("{}", errcode::code(code));
+            if resend_at.take().is_some() {
+                udp.send_to(&pkt, relay).await?;
             }
-            resend_at = None;
-            udp.send_to(&pkt, relay).await?;
             continue;
         };
-        let n = match got {
+        let (n, from) = match got {
             // Windows reports an ICMP "port unreachable" on the next read;
             // the answer may still come before the deadline.
             Err(e)
@@ -666,12 +670,14 @@ async fn stun_via_relay(
             {
                 continue
             }
-            got => got?.0,
+            got => got?,
         };
         if stun_success(&buf[..n], &txid) {
             return Ok(());
         }
-        stray = true;
+        // Only the relay's own noise says "UDP came back, but wrong"; a stray
+        // packet from elsewhere on the network says nothing about the proxy.
+        stray |= from.ip() == relay.ip();
     }
 }
 
@@ -1325,7 +1331,8 @@ mod tests {
         stun_via_relay(relay, STUN.parse().unwrap(), RESEND, WAIT)
             .await
             .unwrap();
-        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // One, unless a slow CI runner let the 100 ms resend fire first.
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst) >= 1);
     }
 
     #[tokio::test]
