@@ -27,7 +27,7 @@ if (!engine || !fs.existsSync(engine)) {
 // the tree's mcp/ has no Node dependencies any more.
 const ORIGINAL = "5c991411";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const deps = path.join(os.tmpdir(), "shardx-motion-measure", `deps-${ORIGINAL}`);
+const deps = path.join(repo, "rust", "mcp-record", ".cache", `motion-${ORIGINAL}`); // ignored, user-owned: not a shared temp dir
 if (!fs.existsSync(path.join(deps, "node_modules", "patchright", "package.json"))) {
   fs.mkdirSync(deps, { recursive: true });
   for (const f of ["package.json", "package-lock.json"]) {

@@ -13,7 +13,6 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -396,7 +395,7 @@ if (mode === "record") {
   // The recording is the original's: mcp/ as of the last commit with the API tools in JS (as in
   // record.sh), taken from git into a temp dir and installed from its own lockfile, since the Node
   // server is gone from the tree.
-  const original = path.join(os.tmpdir(), "shardx-http-harness", `src-${ORIGINAL_COMMIT}`);
+  const original = path.join(repo, "rust", "mcp-record", ".cache", `http-${ORIGINAL_COMMIT}`); // ignored, user-owned: not a shared temp dir
   fs.rmSync(original, { recursive: true, force: true });
   fs.mkdirSync(original, { recursive: true });
   for (const f of ["index.js", "challenge.js", "safe-open-lifecycle.js", "verification-checkpoint.js", "package.json", "package-lock.json"]) {
