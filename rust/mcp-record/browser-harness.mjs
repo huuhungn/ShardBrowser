@@ -41,6 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cases as allCases, stealth } from "./browser-cases.mjs";
+import { chromiumPath, revision } from "./chromium.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -60,7 +61,6 @@ const CDP_ARGS = ["--remote-debugging-port=0", "--remote-allow-origins=*", "--sh
 const casesRoot = path.join(repo, "rust", "app-cases-browser");
 const osKey = { win32: "windows", darwin: "macos" }[process.platform] ?? "linux";
 const goldenDir = path.join(casesRoot, osKey);
-const revision = fs.readFileSync(path.join(here, "chromium-revision.txt"), "utf8").trim();
 const FORBIDDEN = [
   "Runtime.enable",
   "Console.enable",
@@ -163,21 +163,7 @@ function findBrowser() {
     }
     return engine;
   }
-  const base =
-    process.env.PLAYWRIGHT_BROWSERS_PATH ||
-    (process.platform === "win32"
-      ? fs.existsSync("D:\\dev-cache\\ms-playwright")
-        ? "D:\\dev-cache\\ms-playwright"
-        : path.join(process.env.LOCALAPPDATA ?? "", "ms-playwright")
-      : process.platform === "darwin"
-        ? path.join(os.homedir(), "Library", "Caches", "ms-playwright")
-        : path.join(os.homedir(), ".cache", "ms-playwright"));
-  const dir = path.join(base, `chromium-${revision}`);
-  const exe = {
-    win32: ["chrome-win64", "chrome.exe"],
-    darwin: ["chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
-  }[process.platform] ?? ["chrome-linux64", "chrome"];
-  const bin = path.join(dir, ...exe);
+  const bin = chromiumPath();
   if (!fs.existsSync(bin)) {
     console.error(`Chromium ${revision} (chromium-revision.txt) not found at ${bin}`);
     process.exit(2);
