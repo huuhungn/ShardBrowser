@@ -1,5 +1,5 @@
 # Build native Tauri bundles, sign updater artifacts with the Tauri updater
-# key, and publish the custom fork release with its matching MCP source.
+# key, and publish the custom fork release with its matching MCP server.
 #
 # Windows bundles are intentionally not Authenticode-signed. Manual installs
 # can therefore show Windows SmartScreen / Unknown Publisher. A tag push
@@ -63,11 +63,10 @@ jobs:
         run: |
           npm run test:audit-gate
           node scripts/npm-audit-gate.mjs --prefix .
-          npm ci --prefix mcp
-          node scripts/npm-audit-gate.mjs --prefix mcp
-          # mcp/contract.test.js runs the Rust front door that clients start.
+          # The MCP package ships no npm dependency; its contract tests run the Rust server.
           cargo +stable build --release --locked --manifest-path rust/app/Cargo.toml
-          npm test --prefix mcp
+          npm ci --prefix rust/mcp-record/contract
+          npm test --prefix rust/mcp-record/contract
           npm ci --prefix sdks/node
           node scripts/npm-audit-gate.mjs --prefix sdks/node
           npm test --prefix sdks/node
@@ -396,16 +395,6 @@ jobs:
           pattern: shardx-mcp-*
           merge-multiple: true
 
-      - name: Test ShardX MCP
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-          SHARDX_MCP_BIN: ${{ github.workspace }}/mcp-bin/shardx-mcp
-        run: |
-          chmod +x mcp-bin/shardx-mcp
-          npm ci --prefix mcp
-          npm test --prefix mcp
-
       - name: Normalize GitHub release asset names
         shell: bash
         run: |
@@ -425,15 +414,12 @@ jobs:
             exit 1
           fi
 
+      # The contract tests (118 tools) run against the Linux binary inside the extracted
+      # package, which holds no Node module; their own dependencies stay in the checkout.
       - name: Validate and package ShardX MCP
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
-          test -f mcp/package-lock.json
-          node --check mcp/index.js
           for helper in health_check startup_status configure_startup find_profile_by_name ensure_profile_started safe_open_url devtools_context cleanup_stale_profile_processes challenge_status verification_checkpoint wait_for_human_verification; do
-            grep -q "\"$helper\"" mcp/index.js rust/app/tools.json
+            grep -q "\"$helper\"" rust/app/tools.json
           done
           npm run test:release-package
           npm run test:updater-signatures
@@ -448,8 +434,8 @@ jobs:
           mkdir -p "$verify_root"
           tar -xzf dist/ShardX-MCP.tar.gz -C "$verify_root"
           node scripts/stage-mcp-release.mjs --verify-directory "$verify_root/ShardX-MCP"
-          npm ci --prefix "$verify_root/ShardX-MCP"
-          npm test --prefix "$verify_root/ShardX-MCP"
+          npm ci --prefix rust/mcp-record/contract
+          SHARDX_MCP_BIN="$verify_root/ShardX-MCP/shardx-mcp" npm test --prefix rust/mcp-record/contract
 
       - name: Generate static updater manifest
         run: node scripts/generate-updater-manifest.mjs --dist dist --tag "${{ needs.validate.outputs.tag }}" --repo "${{ github.repository }}"
@@ -497,7 +483,7 @@ jobs:
 
           * **Windows** — the installer and portable executable are not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
           * **Linux** — .AppImage or .deb.
-          * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux, the Node MCP source that SHARDX_MCP_BROWSER=node switches the browser tools back to, and host helpers. Launcher Settings downloads this asset from this exact fork release.
+          * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux (no Node.js needed), its README and third-party notices. Launcher Settings downloads this asset from this exact fork release.
 
           Verify downloaded assets with SHA256SUMS.txt, latest.json signatures, or the GitHub build-provenance attestation.
           EOF
