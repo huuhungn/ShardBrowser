@@ -46,31 +46,35 @@ export function IncompatibleExplainer({ compat }: { compat: GpuCompat }) {
           <span className="text-text-strong-950">{caps?.renderer || t("incompatibleNotice.unknownRenderer")}</span>
         </div>
       </div>
-      <p className="m-0">
-        {t("incompatibleNotice.reportsListNote")}
-      </p>
-      <pre className="m-0 overflow-x-auto rounded-lg bg-bg-weak-50 p-3 text-paragraph-xs">
+      {unique.length > 0 && (
+        <>
+          <p className="m-0">
+            {t("incompatibleNotice.reportsListNote")}
+          </p>
+          <pre className="m-0 overflow-x-auto rounded-lg bg-bg-weak-50 p-3 text-paragraph-xs">
 {`gl.getSupportedExtensions()
-  -> [ ..., "${unique[0] ?? "WEBGL_compressed_texture_astc"}", ... ]
+  -> [ ..., "${unique[0]}", ... ]
 
-gl.getExtension("${unique[0] ?? "WEBGL_compressed_texture_astc"}")
+gl.getExtension("${unique[0]}")
   -> null`}
-      </pre>
-      <p className="m-0">
-        {t("incompatibleNotice.contradictionNote")}
-      </p>
-      <div>
-        <div className="mb-1 text-paragraph-xs text-text-soft-400">
-          {unique.length === 1
-            ? t("incompatibleNotice.extensionsUnbackedOne", { n: unique.length })
-            : t("incompatibleNotice.extensionsUnbackedMany", { n: unique.length })}
-        </div>
-        <div className="max-h-32 overflow-y-auto rounded-lg bg-bg-weak-50 p-3 font-mono text-paragraph-xs text-text-strong-950">
-          {unique.map((e) => (
-            <div key={e}>{e}</div>
-          ))}
-        </div>
-      </div>
+          </pre>
+          <p className="m-0">
+            {t("incompatibleNotice.contradictionNote")}
+          </p>
+          <div>
+            <div className="mb-1 text-paragraph-xs text-text-soft-400">
+              {unique.length === 1
+                ? t("incompatibleNotice.extensionsUnbackedOne", { n: unique.length })
+                : t("incompatibleNotice.extensionsUnbackedMany", { n: unique.length })}
+            </div>
+            <div className="max-h-32 overflow-y-auto rounded-lg bg-bg-weak-50 p-3 font-mono text-paragraph-xs text-text-strong-950">
+              {unique.map((e) => (
+                <div key={e}>{e}</div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
       {gpuMissing.length > 0 && (
         <div>
           <div className="mb-1 text-paragraph-xs text-text-soft-400">
