@@ -1834,15 +1834,32 @@ mod automation_endpoint_tests {
             status_of("PUT", &path, project.clone()).await,
             StatusCode::OK
         );
+        // An empty project needs no browser, so it runs to the end.
         let unsaved = json!({ "profile_id": "no-such-profile", "project": project.clone() });
-        assert_ne!(
+        assert_eq!(
             status_of("POST", "/automation/run", unsaved).await,
-            StatusCode::PAYLOAD_TOO_LARGE
+            StatusCode::OK
+        );
+        // Auth still answers first: no token, no 16 MiB read.
+        let anonymous = Request::builder()
+            .method("PUT")
+            .uri(&path)
+            .header("content-type", "application/json")
+            .body(Body::from(project.to_string()))
+            .unwrap();
+        assert_eq!(
+            router().oneshot(anonymous).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
         );
         // Past the ceiling the body is refused before it is parsed.
         project["notes"] = json!("x".repeat(super::AUTOMATION_BODY_LIMIT + 1));
+        let unsaved = json!({ "profile_id": "no-such-profile", "project": project.clone() });
         assert_eq!(
-            status_of("PUT", &path, project.clone()).await,
+            status_of("POST", "/automation/run", unsaved).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            status_of("PUT", &path, project).await,
             StatusCode::PAYLOAD_TOO_LARGE
         );
         // Only the routes that carry a project take the larger limit.
