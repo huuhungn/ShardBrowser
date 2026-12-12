@@ -28,7 +28,11 @@ use std::time::{Duration, Instant};
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Pause between attempts when a block's branch says to retry.
-const RETRY_DELAY: Duration = Duration::from_millis(500);
+const RETRY_DELAY: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    Duration::from_millis(500)
+};
 
 /// A run that branches can, in principle, loop forever. The budget bounds a
 /// pass so a bad `Goto` ends as a reported failure instead of a hung launcher.
@@ -385,6 +389,12 @@ pub async fn run(
         return Err(anyhow!(crate::errcode::code("runner.projectLoopsForever")));
     }
 
+    let within_deadline = |pause: Duration| {
+        deadline.map_or(pause, |end| {
+            pause.min(end.saturating_duration_since(Instant::now()))
+        })
+    };
+
     'passes: while passes < max_passes {
         if let Some(end) = deadline {
             if Instant::now() >= end {
@@ -437,8 +447,11 @@ pub async fn run(
                 };
                 // Paced even when quick steps work in between: only a slow
                 // step means the project is doing something.
-                if let Some(pause) = pace(&mut idle_fails, failed, took) {
-                    tokio::time::sleep(pause).await;
+                // No pause before a stop, and none past the time limit.
+                if let Some(pause) =
+                    pace(&mut idle_fails, failed, took).filter(|_| instant_fails < FAIL_STREAK_STOP)
+                {
+                    tokio::time::sleep(within_deadline(pause)).await;
                 }
 
                 match result {
@@ -475,6 +488,11 @@ pub async fn run(
                         match &block.on_fail {
                             // Retry(n) means n more tries after the first.
                             Branch::Retry(n) if attempt <= *n => {
+                                // A retry waits before it tries again, so it
+                                // is not a spin: polling until an endpoint
+                                // answers must not stop or pace the run.
+                                instant_fails = 0;
+                                idle_fails = 0;
                                 tokio::time::sleep(RETRY_DELAY).await;
                                 continue;
                             }
@@ -529,7 +547,7 @@ pub async fn run(
             0
         };
         if let Some(pause) = instant_pass_pause(instant_passes) {
-            tokio::time::sleep(pause).await;
+            tokio::time::sleep(within_deadline(pause)).await;
         }
     }
 
@@ -1860,6 +1878,20 @@ mod tests {
             why.contains("100 steps in a row failed at once") && why.contains("step broken"),
             "{why}"
         );
+    }
+
+    /// Polling with retries waits between tries, so it is neither paced nor
+    /// stopped, however many tries it takes.
+    #[tokio::test]
+    async fn retries_of_a_fast_failing_step_do_not_stop_the_run() {
+        let mut b = block("poll", "wait", json!({ "ms": "soon" }));
+        b.on_fail = Branch::Retry(150);
+        let report = run(&project(vec![b]), "no-such-profile", HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(report.steps.len(), 151);
+        assert_eq!(report.stopped_because, None);
+        assert!(!report.ok, "the step never worked");
     }
 
     /// Quick steps that work are paced, never stopped, and the report keeps
