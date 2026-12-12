@@ -660,7 +660,7 @@ const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'(')
     .remove(b')');
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     utf8_percent_encode(s, URI_COMPONENT).to_string()
 }
 
@@ -733,6 +733,11 @@ impl Api {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, (u16, String)> {
+        // `encode` cannot hide an id of "." or "..": URL parsing resolves it (and %2E) as a dot segment.
+        let route = path.split('?').next().unwrap_or_default();
+        if route.split('/').any(|seg| seg == "." || seg == "..") {
+            return Err((0, format!("{method} {path} → refused: dot path segment")));
+        }
         let url = format!("{}{path}", self.base);
         let parsed = reqwest::Url::parse(&url)
             .map_err(|_| (0, format!("Failed to parse URL from {url}")))?;
@@ -798,7 +803,7 @@ impl Api {
         if cdp.is_none() && autostart {
             let started = self
                 .post(
-                    &format!("/profiles/{profile}/start"),
+                    &format!("/profiles/{}/start", encode(profile)),
                     json!({ "headless": headless }),
                 )
                 .await?;
@@ -843,7 +848,7 @@ impl Api {
                     .map(Value::Array)
             }
             "ensure_profile_started" => self.ensure_started(&a).await,
-            "get_profile" => self.get(&format!("/profiles/{}", s("id"))).await,
+            "get_profile" => self.get(&format!("/profiles/{}", encode(&s("id")))).await,
             "new_fingerprint" => self.get(&fingerprint_path(a.get("platform"))).await,
             "create_profile" => self.create_profile(&a).await,
             "create_temporary_profile" => {
@@ -857,21 +862,25 @@ impl Api {
                     .collect();
                 self.call(
                     Method::PATCH,
-                    &format!("/profiles/{}", s("id")),
+                    &format!("/profiles/{}", encode(&s("id"))),
                     Some(Value::Object(fields)),
                 )
                 .await
             }
             "delete_profile" => {
-                self.call(Method::DELETE, &format!("/profiles/{}", s("id")), None)
-                    .await
+                self.call(
+                    Method::DELETE,
+                    &format!("/profiles/{}", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "start_profile" => {
                 let body = json!({ "headless": truthy(a.get("headless")) });
                 let started = self
                     .call(
                         Method::POST,
-                        &format!("/profiles/{}/start", s("id")),
+                        &format!("/profiles/{}/start", encode(&s("id"))),
                         Some(body),
                     )
                     .await?;
@@ -930,7 +939,10 @@ impl Api {
                 self.call(Method::DELETE, &format!("/trash/{}", s("id")), None)
                     .await
             }
-            "export_cookies" => self.get(&format!("/profiles/{}/cookies", s("id"))).await,
+            "export_cookies" => {
+                self.get(&format!("/profiles/{}/cookies", encode(&s("id"))))
+                    .await
+            }
             "list_automation_projects" => self.get("/automation/projects").await,
             "get_automation_project" => {
                 self.get(&format!(
@@ -955,7 +967,7 @@ impl Api {
             }
             "cleanup_stale_profile_processes" => self.stale_processes(&a).await,
             "import_cookies" => {
-                let path = format!("/profiles/{}/cookies", s("id"));
+                let path = format!("/profiles/{}/cookies", encode(&s("id")));
                 self.call(Method::POST, &path, Some(pick(&["cookies", "text"])))
                     .await
             }
@@ -1084,7 +1096,7 @@ impl Api {
             )
         } else {
             let body = json!({ "headless": truthy(a.get("headless")) });
-            let path = format!("/profiles/{}/start", js::string(id));
+            let path = format!("/profiles/{}/start", encode(&js::string(id)));
             let started = self.call(Method::POST, &path, Some(body)).await?;
             (prop(&started, "cdp")?.cloned(), true)
         };
@@ -1265,7 +1277,7 @@ impl Launcher for Owned {
     }
 
     async fn start(&self, headless: bool) -> Result<Value, String> {
-        let path = format!("/profiles/{}/start", js::string(self.id.as_ref()));
+        let path = format!("/profiles/{}/start", encode(&js::string(self.id.as_ref())));
         let body = json!({ "headless": headless });
         self.api.call(Method::POST, &path, Some(body)).await
     }
@@ -1273,7 +1285,7 @@ impl Launcher for Owned {
     async fn stop_if_launch_instance(&self, pid: f64, token: &str) -> Result<(), (u16, String)> {
         let path = format!(
             "/profiles/{}/stop-if-launch-instance",
-            js::string(self.id.as_ref())
+            encode(&js::string(self.id.as_ref()))
         );
         let body = json!({ "expected_pid": pid, "launch_instance_token": token });
         let stopped = self.api.request(Method::POST, &path, Some(body)).await;
@@ -1731,6 +1743,45 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(has("POST /profiles/p/stop-if-launch-instance"));
+    }
+
+    #[tokio::test]
+    async fn profile_ids_stay_one_path_segment() {
+        let (base, seen) = held_run_launcher(std::sync::Arc::default()).await;
+        let api = Api {
+            base,
+            token: String::new(),
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            lifecycles: std::sync::Arc::default(),
+        };
+        let id = "a/b?c#d%e f";
+        for tool in [
+            "get_profile",
+            "delete_profile",
+            "start_profile",
+            "export_cookies",
+        ] {
+            let a = validate(tool, &args(json!({ "id": id }))).unwrap();
+            api.run(tool, a).await.unwrap();
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "GET /profiles/a%2Fb%3Fc%23d%25e%20f",
+                "DELETE /profiles/a%2Fb%3Fc%23d%25e%20f",
+                "POST /profiles/a%2Fb%3Fc%23d%25e%20f/start",
+                "GET /profiles/a%2Fb%3Fc%23d%25e%20f/cookies",
+            ]
+        );
+        for id in [".", ".."] {
+            let a = validate("delete_profile", &args(json!({ "id": id }))).unwrap();
+            let err = api.run("delete_profile", a).await.unwrap_err();
+            assert_eq!(
+                err,
+                format!("DELETE /profiles/{id} → refused: dot path segment")
+            );
+        }
+        assert_eq!(seen.lock().unwrap().len(), 4, "a dot id sends nothing");
     }
 
     #[tokio::test]

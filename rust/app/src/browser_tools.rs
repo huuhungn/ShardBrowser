@@ -13,7 +13,7 @@ use crate::cdp::{self, browser::Browser, conn::CLOSED, eval::Target, media, sele
 use crate::checkpoint;
 use crate::js::{self, prop, truthy};
 use crate::lifecycle::{find_running, opt};
-use crate::tools::{Api, profile_summary};
+use crate::tools::{Api, encode, profile_summary};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -306,7 +306,7 @@ async fn update_challenge_status(
     let body = json!({ "required": detected, "kind": status["kind"] });
     let reported = api
         .post(
-            &format!("/profiles/{}/verification-status", c.profile),
+            &format!("/profiles/{}/verification-status", encode(&c.profile)),
             body,
         )
         .await
@@ -442,8 +442,12 @@ async fn run_profile_tool(api: &Api, tool: &str, a: Map<String, Value>) -> Resul
             let id = js::string(a.get("id"));
             cdp::close(&id).await;
             motion::forget(&id);
-            api.call(reqwest::Method::POST, &format!("/profiles/{id}/stop"), None)
-                .await
+            api.call(
+                reqwest::Method::POST,
+                &format!("/profiles/{}/stop", encode(&id)),
+                None,
+            )
+            .await
         }
     }
 }

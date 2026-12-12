@@ -412,10 +412,6 @@
       "digest": "50cb013c1168b41455477db6ad9d06751dfafcb91912a319d17eada8120f4cb6",
       "wild": []
     },
-    "get-profile-path-normalize": {
-      "digest": "2b0e790a3b6368404ca48b44d7aa92ff889d7774f54de23121719bc05539b60e",
-      "wild": []
-    },
     "get-profile-text-body": {
       "digest": "2d1f5ba43745a1aad139bf724bbfa767efab1c1a6366962494e41177805ee82a",
       "wild": []
@@ -442,10 +438,6 @@
     },
     "import-cookies-bad": {
       "digest": "24ae3f9c637a90ca6d09590f13015a8a2e98db369d168a92c2bd040984eeca08",
-      "wild": []
-    },
-    "import-cookies-both": {
-      "digest": "f47c5e3c926abf490dbc2a3ad8629698901203ee03609c1dc634670f33edc031",
       "wild": []
     },
     "import-cookies-cookies": {
