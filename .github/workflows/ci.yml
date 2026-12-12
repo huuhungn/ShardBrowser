@@ -462,6 +462,11 @@ jobs:
           npm ci --prefix rust/mcp-record/contract
           npm run e2e --prefix rust/mcp-record/contract
 
+      # Uses the SDK the step above installed.
+      - name: Browser tools reconnect after a run stops its profile
+        if: matrix.shard == 1
+        run: node rust/mcp-record/e2e-reconnect.mjs rust/app/target/release/shardx-mcp
+
       - name: Dogfood checklist self-check
         if: matrix.shard == 1
         run: node rust/mcp-record/dogfood.mjs --dry-run
