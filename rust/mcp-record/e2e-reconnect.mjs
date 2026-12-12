@@ -77,7 +77,15 @@ async function stopChromium() {
     it.child.kill("SIGKILL");
   }
   await exited;
-  fs.rmSync(it.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // On Linux, Chromium's helper processes outlive a SIGKILL of the browser for a moment and keep
+  // writing to the profile: retry as browser-harness.mjs and e2e.test.js do.
+  for (let i = 0; i < 40 && fs.existsSync(it.dir); i++) {
+    try {
+      fs.rmSync(it.dir, { recursive: true, force: true });
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
 }
 
 const running = () =>
