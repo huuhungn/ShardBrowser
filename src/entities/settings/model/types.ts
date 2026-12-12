@@ -87,14 +87,12 @@ export type McpStatus = {
   path: string | null;
   installed: boolean;
   files_downloaded: boolean;
-  lockfile_present: boolean;
   version: string | null;
   version_current: boolean;
   required_version: string | null;
-  dependencies_installed: boolean;
   api_reachable: boolean;
   ready: boolean;
-  state: "not_downloaded" | "update_available" | "dependencies_missing" | "api_unavailable" | "ready" | "missing";
+  state: "not_downloaded" | "update_available" | "api_unavailable" | "ready" | "missing";
   message: string | null;
 };
 

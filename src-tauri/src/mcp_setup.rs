@@ -1,11 +1,11 @@
-// Download the MCP server source from the matching custom fork release into a user-chosen
-// folder.  The app does NOT run or manage it — the user installs deps
-// + registers it with their MCP client themselves (see
-// rust/shardx-launcher/mcp/README.md).
+// Download the MCP server from the matching custom fork release into a user-chosen
+// folder. The app does NOT run or manage it: the user registers it with their
+// MCP client themselves (see mcp/README.md).
 //
-// The bundle ships pre-packed: the shardx-mcp front door for Windows and
-// Linux, the index.js it runs for the browser tools, package.json and
-// README.md, with no node_modules / .gitignore noise.
+// The bundle ships pre-packed: the shardx-mcp server for Windows and Linux,
+// package.json (its version), README.md and THIRD_PARTY_NOTICES. It needs no
+// Node.js; a folder upgraded from v2.13 keeps its old index.js, node_modules and
+// package-lock.json, which nothing reads any more.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ const MCP_SUMS_URL: &str = concat!(
 );
 const MCP_ARCHIVE_NAME: &str = "ShardX-MCP.tar.gz";
 
-/// The MCP server clients run. It starts index.js beside it for the tools it forwards.
+/// The MCP server clients run.
 pub const SERVER_BINARY: &str = if cfg!(windows) {
     "shardx-mcp.exe"
 } else {
@@ -125,13 +125,13 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
     Ok(dest)
 }
 
+/// A downloaded MCP folder: the `shardx-mcp` package.json beside this platform's server binary.
 pub fn is_mcp_dir(dir: &Path) -> bool {
-    if !dir.join("index.js").is_file() || !dir.join("package.json").is_file() {
-        return false;
-    }
-    std::fs::read_to_string(dir.join("package.json"))
-        .map(|s| s.contains("\"shardx-mcp\""))
-        .unwrap_or(false)
+    dir.join(SERVER_BINARY).is_file()
+        && std::fs::read_to_string(dir.join("package.json"))
+            .ok()
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+            .is_some_and(|package| package["name"] == "shardx-mcp")
 }
 
 pub fn package_version(dir: &Path) -> Option<String> {
@@ -140,49 +140,9 @@ pub fn package_version(dir: &Path) -> Option<String> {
     package.get("version")?.as_str().map(str::to_owned)
 }
 
-/// The folder matches this Launcher only with its front door: a git checkout or an
-/// older download has index.js and package.json but no shardx-mcp, and needs repair.
+/// The folder matches this Launcher's version.
 pub fn is_current(dir: &Path) -> bool {
     package_version(dir).as_deref() == Some(env!("CARGO_PKG_VERSION"))
-        && dir.join(SERVER_BINARY).is_file()
-}
-
-/// True when every runtime dependency declared by the downloaded MCP package
-/// has a package manifest under node_modules. This intentionally checks the
-/// package's own dependency list so future archive updates do not require a
-/// matching Launcher code change. When the folder has a package-lock.json, the
-/// installed version must also match the locked one: a repair overwrites the
-/// files but keeps node_modules, and the new index.js may not run on the old
-/// dependencies.
-pub fn dependencies_installed(dir: &Path) -> bool {
-    if !is_mcp_dir(dir) {
-        return false;
-    }
-    let Ok(body) = std::fs::read_to_string(dir.join("package.json")) else {
-        return false;
-    };
-    let Ok(package) = serde_json::from_str::<serde_json::Value>(&body) else {
-        return false;
-    };
-    let Some(dependencies) = package.get("dependencies").and_then(|v| v.as_object()) else {
-        return false;
-    };
-    let lock = std::fs::read_to_string(dir.join("package-lock.json"))
-        .ok()
-        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok());
-    !dependencies.is_empty()
-        && dependencies.keys().all(|name| {
-            let package_dir = dir.join("node_modules").join(Path::new(name));
-            let Some(locked) = lock.as_ref().and_then(|lock| {
-                lock.get("packages")?
-                    .get(format!("node_modules/{name}"))?
-                    .get("version")?
-                    .as_str()
-            }) else {
-                return package_dir.join("package.json").is_file();
-            };
-            package_version(&package_dir).as_deref() == Some(locked)
-        })
 }
 
 pub fn resolve_mcp_dir(dir: &Path) -> Option<PathBuf> {
@@ -233,13 +193,41 @@ fn verify_archive_checksum(bytes: &[u8], sums: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        dependencies_installed, download_destination, is_current, is_mcp_dir, package_version,
-        verify_archive_checksum, SERVER_BINARY,
+        download_destination, is_current, is_mcp_dir, package_version, verify_archive_checksum,
+        SERVER_BINARY,
     };
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     // sha256("abc")
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    /// A fresh temp dir per test, removed when dropped.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("shardx-mcp-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_package(dir: &Path, version: &str) {
+        std::fs::write(
+            dir.join("package.json"),
+            format!(r#"{{ "name": "shardx-mcp", "version": "{version}", "private": true }}"#),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SERVER_BINARY), "").unwrap();
+    }
 
     #[test]
     fn archive_checksum_matches_text_and_binary_mode_lines() {
@@ -263,147 +251,67 @@ mod tests {
     }
 
     #[test]
-    fn detects_downloaded_mcp_folder() {
-        let dir = std::env::temp_dir().join(format!("shardx-mcp-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.js"), "").unwrap();
+    fn an_mcp_folder_is_the_package_json_and_the_server_binary() {
+        let tmp = TempDir::new("detect");
+        let dir = tmp.0.as_path();
         std::fs::write(dir.join("package.json"), r#"{ "name": "shardx-mcp" }"#).unwrap();
-
-        assert!(is_mcp_dir(&dir));
-        assert_eq!(package_version(&dir), None);
-        assert_eq!(super::resolve_mcp_dir(&dir).as_deref(), Some(dir.as_path()));
-
-        let _ = std::fs::remove_dir_all(&dir);
+        // A git checkout's mcp/ (or a download from before the server binary) is not one.
+        assert!(!is_mcp_dir(dir));
+        std::fs::write(dir.join(SERVER_BINARY), "").unwrap();
+        assert!(is_mcp_dir(dir));
+        assert_eq!(package_version(dir), None);
+        assert_eq!(super::resolve_mcp_dir(dir).as_deref(), Some(dir));
+        // Another package beside a binary of that name is not ours.
+        std::fs::write(dir.join("package.json"), r#"{ "name": "not-shardx-mcp" }"#).unwrap();
+        assert!(!is_mcp_dir(dir));
     }
 
     #[test]
     fn download_destination_avoids_nested_mcp_when_repairing() {
-        let base = std::env::temp_dir().join(format!(
-            "shardx-mcp-destination-test-{}",
-            std::process::id()
-        ));
-        let normal_parent = base.join("ShardBrowser");
+        let tmp = TempDir::new("destination");
+        let normal_parent = tmp.0.join("ShardBrowser");
         let existing_mcp = normal_parent.join("mcp");
-        let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&existing_mcp).unwrap();
-        std::fs::write(existing_mcp.join("index.js"), "").unwrap();
-        std::fs::write(
-            existing_mcp.join("package.json"),
-            r#"{ "name": "shardx-mcp" }"#,
-        )
-        .unwrap();
+        write_package(&existing_mcp, "2.13.1");
 
         assert_eq!(download_destination(&normal_parent), existing_mcp);
         assert_eq!(download_destination(&existing_mcp), existing_mcp);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn detects_installed_runtime_dependencies() {
-        let dir = std::env::temp_dir().join(format!(
-            "shardx-mcp-dependencies-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.js"), "").unwrap();
-        std::fs::write(
-            dir.join("package.json"),
-            r#"{
-                "name": "shardx-mcp",
-                "dependencies": {
-                    "@modelcontextprotocol/sdk": "^1",
-                    "patchright": "^1",
-                    "zod": "^4"
-                }
-            }"#,
-        )
-        .unwrap();
-
-        assert!(!dependencies_installed(&dir));
-        for dependency in ["@modelcontextprotocol/sdk", "patchright", "zod"] {
-            let package_dir = dir.join("node_modules").join(Path::new(dependency));
-            std::fs::create_dir_all(&package_dir).unwrap();
-            std::fs::write(package_dir.join("package.json"), "{}").unwrap();
-        }
-        assert!(dependencies_installed(&dir));
-
-        // A repair keeps node_modules: a version the new lockfile does not pin is missing.
-        std::fs::write(
-            dir.join("package-lock.json"),
-            r#"{ "packages": {
-                "node_modules/@modelcontextprotocol/sdk": { "version": "1.32.1" },
-                "node_modules/patchright": { "version": "1.61.1" },
-                "node_modules/zod": { "version": "4.6.7" }
-            } }"#,
-        )
-        .unwrap();
-        let manifest = |name: &str| {
-            dir.join("node_modules")
-                .join(Path::new(name))
-                .join("package.json")
-        };
-        std::fs::write(
-            manifest("@modelcontextprotocol/sdk"),
-            r#"{ "version": "1.32.1" }"#,
-        )
-        .unwrap();
-        std::fs::write(manifest("patchright"), r#"{ "version": "1.61.1" }"#).unwrap();
-        std::fs::write(manifest("zod"), r#"{ "version": "3.25.76" }"#).unwrap();
-        assert!(!dependencies_installed(&dir));
-        std::fs::write(manifest("zod"), r#"{ "version": "4.6.7" }"#).unwrap();
-        assert!(dependencies_installed(&dir));
-        std::fs::write(
-            manifest("@modelcontextprotocol/sdk"),
-            r#"{ "version": "1.29.0" }"#,
-        )
-        .unwrap();
-        assert!(!dependencies_installed(&dir));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn reads_downloaded_mcp_version() {
-        let dir =
-            std::env::temp_dir().join(format!("shardx-mcp-version-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.js"), "").unwrap();
-        std::fs::write(
-            dir.join("package.json"),
-            r#"{ "name": "shardx-mcp", "version": "0.1.11" }"#,
-        )
-        .unwrap();
-
-        assert_eq!(package_version(&dir).as_deref(), Some("0.1.11"));
-
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = TempDir::new("version");
+        write_package(&tmp.0, "0.1.11");
+        assert_eq!(package_version(&tmp.0).as_deref(), Some("0.1.11"));
+        assert!(!is_current(&tmp.0));
     }
 
+    /// A v2.13 folder after this version's download: the Node files it had stay behind, and the
+    /// folder is current and needs nothing installed.
     #[test]
-    fn current_version_without_front_door_is_not_current() {
-        let dir =
-            std::env::temp_dir().join(format!("shardx-mcp-current-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("index.js"), "").unwrap();
+    fn folder_upgraded_from_v2_13_is_current_whatever_node_left_behind() {
+        let tmp = TempDir::new("upgrade");
+        let dir = tmp.0.as_path();
         std::fs::write(
             dir.join("package.json"),
-            format!(
-                r#"{{ "name": "shardx-mcp", "version": "{}" }}"#,
-                env!("CARGO_PKG_VERSION")
-            ),
+            r#"{ "name": "shardx-mcp", "version": "2.13.1",
+                 "dependencies": { "@modelcontextprotocol/sdk": "^1", "zod": "^4" } }"#,
         )
         .unwrap();
-
-        assert!(is_mcp_dir(&dir));
-        assert!(!is_current(&dir));
         std::fs::write(dir.join(SERVER_BINARY), "").unwrap();
-        assert!(is_current(&dir));
+        std::fs::write(dir.join("index.js"), "").unwrap();
+        std::fs::write(
+            dir.join("package-lock.json"),
+            r#"{ "packages": { "node_modules/zod": { "version": "4.6.7" } } }"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("node_modules").join("zod")).unwrap();
+        assert!(is_mcp_dir(dir));
+        assert!(!is_current(dir));
 
-        let _ = std::fs::remove_dir_all(&dir);
+        write_package(dir, env!("CARGO_PKG_VERSION"));
+        assert!(is_mcp_dir(dir));
+        assert!(is_current(dir));
+        assert_eq!(super::resolve_mcp_dir(dir).as_deref(), Some(dir));
     }
 }

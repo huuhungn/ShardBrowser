@@ -85,15 +85,6 @@ export function McpCard({
       status?.version_current ? versionLabel : filesDownloaded ? t("mcp.repairTo", { version: versionLabel, required: requiredLabel }) : t("mcp.noFilesYet"),
     ],
     [
-      !!status?.dependencies_installed,
-      t("mcp.dependenciesInstalled"),
-      status?.dependencies_installed
-        ? t("mcp.nodeModulesReady")
-        : status?.lockfile_present
-          ? t("mcp.npmCiRequired")
-          : t("mcp.legacySetupNpmInstallRequired"),
-    ],
-    [
       !!status?.api_reachable,
       t("mcp.apiReachable"),
       status?.api_reachable ? runtimeApiUrl : api?.error ? t("mcp.bindFailed") : t("mcp.unavailable"),
