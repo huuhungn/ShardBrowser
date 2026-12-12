@@ -20,7 +20,7 @@ use crate::traffic;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// How long one step may take before it is called failed. Projects do not
@@ -33,6 +33,24 @@ const RETRY_DELAY: Duration = Duration::from_millis(500);
 /// A run that branches can, in principle, loop forever. The budget bounds a
 /// pass so a bad `Goto` ends as a reported failure instead of a hung launcher.
 const MAX_STEPS_PER_PASS: usize = 10_000;
+
+/// A step that fails faster than this tried nothing (no profile, a missing value).
+const INSTANT_FAIL: Duration = Duration::from_millis(250);
+/// Fast failures before each pause; failures in a row with nothing working
+/// between them before the run gives up.
+const FAIL_STREAK_PAUSE: u32 = 20;
+const FAIL_STREAK_STOP: u32 = 100;
+/// Passes in a row that ended at once (quick steps in a long loop) before a pause.
+const INSTANT_PASS_STREAK: u32 = 1000;
+/// The first pause; a test waits milliseconds, not seconds.
+const PAUSE_UNIT: Duration = if cfg!(test) {
+    Duration::from_millis(1)
+} else {
+    Duration::from_secs(1)
+};
+/// Step results kept in a report. An hours-long run of quick steps would
+/// otherwise hold every one of them in memory; the most recent are kept.
+const MAX_STEP_REPORTS: usize = 1000;
 
 /// What happened to one attempt at one block.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -64,7 +82,11 @@ pub struct RunReport {
     pub ok: bool,
     /// How many passes actually ran.
     pub passes: u32,
+    /// The most recent [`MAX_STEP_REPORTS`] steps.
     pub steps: Vec<StepReport>,
+    /// Older steps left out of `steps` to bound its size.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub steps_dropped: u64,
     pub ms: u64,
     /// Variables as they stood at the end — what an operator reading the
     /// report needs to understand what the run actually saw.
@@ -337,10 +359,16 @@ pub async fn run(
     let started = Instant::now();
     let mut vars = Variables::new(seed);
     let mut state = RunState::default();
-    let mut steps: Vec<StepReport> = Vec::new();
+    let mut steps: VecDeque<StepReport> = VecDeque::new();
+    let mut steps_dropped = 0u64;
     let mut stopped_because: Option<String> = None;
     let mut failed_any = false;
     let mut passes = 0u32;
+    // Fast failures in a row with nothing working between them.
+    let mut instant_fails = 0u32;
+    // Fast failures since the last slow step; quick steps that work do not reset it.
+    let mut idle_fails = 0u32;
+    let mut instant_passes = 0u32;
 
     // loops == 0 means "until the hours are up"; anything else is a count.
     let deadline = if project.run.loops == 0 && project.run.hours > 0.0 {
@@ -364,6 +392,7 @@ pub async fn run(
             }
         }
         passes += 1;
+        let pass_began = Instant::now();
 
         let mut cursor = start_index(project);
         let mut budget = MAX_STEPS_PER_PASS;
@@ -398,31 +427,51 @@ pub async fn run(
                 attempt += 1;
                 let step_started = Instant::now();
                 let result = perform(block, profile_id, &mut vars, &mut state).await;
-                let ms = step_started.elapsed().as_millis() as u64;
+                let took = step_started.elapsed();
+                let ms = took.as_millis() as u64;
+                let failed = result.is_err();
+                instant_fails = if failed && took < INSTANT_FAIL {
+                    instant_fails + 1
+                } else {
+                    0
+                };
+                // Paced even when quick steps work in between: only a slow
+                // step means the project is doing something.
+                if let Some(pause) = pace(&mut idle_fails, failed, took) {
+                    tokio::time::sleep(pause).await;
+                }
 
                 match result {
                     Ok(()) => {
-                        steps.push(StepReport {
-                            block_id: block.id.clone(),
-                            kind: block.kind.clone(),
-                            label: block.label.clone(),
-                            outcome: StepOutcome::Ok,
-                            attempt,
-                            ms,
-                            error: None,
-                        });
+                        push_step(
+                            &mut steps,
+                            &mut steps_dropped,
+                            StepReport {
+                                block_id: block.id.clone(),
+                                kind: block.kind.clone(),
+                                label: block.label.clone(),
+                                outcome: StepOutcome::Ok,
+                                attempt,
+                                ms,
+                                error: None,
+                            },
+                        );
                         break block.on_done.clone();
                     }
                     Err(e) => {
-                        steps.push(StepReport {
-                            block_id: block.id.clone(),
-                            kind: block.kind.clone(),
-                            label: block.label.clone(),
-                            outcome: StepOutcome::Failed,
-                            attempt,
-                            ms,
-                            error: Some(format!("{e:#}")),
-                        });
+                        push_step(
+                            &mut steps,
+                            &mut steps_dropped,
+                            StepReport {
+                                block_id: block.id.clone(),
+                                kind: block.kind.clone(),
+                                label: block.label.clone(),
+                                outcome: StepOutcome::Failed,
+                                attempt,
+                                ms,
+                                error: Some(format!("{e:#}")),
+                            },
+                        );
                         match &block.on_fail {
                             // Retry(n) means n more tries after the first.
                             Branch::Retry(n) if attempt <= *n => {
@@ -444,6 +493,15 @@ pub async fn run(
                 }
             };
 
+            if instant_fails >= FAIL_STREAK_STOP {
+                stopped_because = Some(format!(
+                    "{instant_fails} steps in a row failed at once, the last at step {} — check where each step goes when it fails",
+                    block.id
+                ));
+                failed_any = true;
+                break 'passes;
+            }
+
             match branch {
                 Branch::Next => cursor = Some(index + 1),
                 Branch::Stop => {
@@ -464,6 +522,15 @@ pub async fn run(
                 Branch::Retry(_) => cursor = Some(index + 1),
             }
         }
+
+        instant_passes = if pass_began.elapsed() < INSTANT_FAIL {
+            instant_passes + 1
+        } else {
+            0
+        };
+        if let Some(pause) = instant_pass_pause(instant_passes) {
+            tokio::time::sleep(pause).await;
+        }
     }
 
     // Cookies are an identity, and a session left open would hand the next
@@ -477,12 +544,53 @@ pub async fn run(
         profile_id: profile_id.to_string(),
         ok: !failed_any && stopped_because.is_none(),
         passes,
-        steps,
+        steps: steps.into(),
+        steps_dropped,
         ms: started.elapsed().as_millis() as u64,
         variables: vars.into_inner(),
         stopped_because,
         requests: state.recorded,
     })
+}
+
+/// Keeps the most recent [`MAX_STEP_REPORTS`] steps and counts the rest.
+fn push_step(steps: &mut VecDeque<StepReport>, dropped: &mut u64, step: StepReport) {
+    if steps.len() == MAX_STEP_REPORTS {
+        steps.pop_front();
+        *dropped += 1;
+    }
+    steps.push_back(step);
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Counts a finished step; a pause once fast failures pile up with nothing
+/// slow between them.
+fn pace(idle_fails: &mut u32, failed: bool, took: Duration) -> Option<Duration> {
+    if took >= INSTANT_FAIL {
+        *idle_fails = 0;
+        return None;
+    }
+    if !failed {
+        return None;
+    }
+    *idle_fails += 1;
+    idle_pause(*idle_fails)
+}
+
+/// Every 20 fast failures with nothing slow between them a pause of 1, 2, 4,
+/// then 8 s each time.
+fn idle_pause(n: u32) -> Option<Duration> {
+    (n > 0 && n.is_multiple_of(FAIL_STREAK_PAUSE))
+        .then(|| PAUSE_UNIT * (1 << (n / FAIL_STREAK_PAUSE - 1).min(3)))
+}
+
+/// Every 1000 instant passes in a row a short pause: the steps work, so it
+/// never stops.
+fn instant_pass_pause(n: u32) -> Option<Duration> {
+    (n > 0 && n.is_multiple_of(INSTANT_PASS_STREAK)).then_some(PAUSE_UNIT)
 }
 
 /// Where a pass begins: the project's chosen start block, or the first one.
@@ -1685,6 +1793,90 @@ mod tests {
             .await
             .expect("a project with no page blocks should run without one");
         assert!(report.ok, "the run should have succeeded: {report:?}");
+    }
+
+    #[test]
+    fn instant_failures_pause_longer_each_time_up_to_eight() {
+        assert_eq!(idle_pause(0), None);
+        assert_eq!(idle_pause(19), None);
+        assert_eq!(idle_pause(20), Some(PAUSE_UNIT));
+        assert_eq!(idle_pause(21), None);
+        assert_eq!(idle_pause(40), Some(PAUSE_UNIT * 2));
+        assert_eq!(idle_pause(60), Some(PAUSE_UNIT * 4));
+        assert_eq!(idle_pause(80), Some(PAUSE_UNIT * 8));
+        assert_eq!(idle_pause(99), None);
+        assert_eq!(idle_pause(200), Some(PAUSE_UNIT * 8));
+    }
+
+    #[test]
+    fn instant_passes_pause_every_thousand_and_never_stop() {
+        assert_eq!(instant_pass_pause(0), None);
+        assert_eq!(instant_pass_pause(999), None);
+        assert_eq!(instant_pass_pause(1000), Some(PAUSE_UNIT));
+        assert_eq!(instant_pass_pause(1001), None);
+        assert_eq!(instant_pass_pause(50_000), Some(PAUSE_UNIT));
+    }
+
+    #[test]
+    fn only_a_slow_step_resets_the_pace() {
+        let mut idle = 0;
+        let quick = Duration::from_millis(1);
+        for _ in 0..19 {
+            assert_eq!(pace(&mut idle, true, quick), None);
+            assert_eq!(pace(&mut idle, false, quick), None);
+        }
+        assert_eq!(pace(&mut idle, true, quick), Some(PAUSE_UNIT));
+        assert_eq!(idle, 20);
+        assert_eq!(pace(&mut idle, false, INSTANT_FAIL), None);
+        assert_eq!(idle, 0);
+        // A failure that took its time tried something: not a spin either.
+        pace(&mut idle, true, quick);
+        pace(&mut idle, true, INSTANT_FAIL);
+        assert_eq!(idle, 0);
+    }
+
+    /// The spin this guards against: an hours-long project whose only step
+    /// fails at once and moves on. Without the guard it runs flat out until
+    /// the hours are up and keeps every failed step in memory.
+    #[tokio::test]
+    async fn an_hours_run_of_a_step_that_always_fails_at_once_stops() {
+        let mut b = block("broken", "wait", json!({ "ms": "soon" }));
+        b.on_fail = Branch::Next;
+        let mut p = project(vec![b]);
+        p.run.loops = 0;
+        p.run.hours = 1.0;
+        let report = tokio::time::timeout(
+            Duration::from_secs(20),
+            run(&p, "no-such-profile", HashMap::new()),
+        )
+        .await
+        .expect("the run must stop by itself")
+        .expect("a project of offline blocks runs");
+        assert!(!report.ok);
+        assert_eq!(report.steps.len(), FAIL_STREAK_STOP as usize);
+        assert_eq!(report.passes, FAIL_STREAK_STOP);
+        let why = report.stopped_because.expect("the run says why it stopped");
+        assert!(
+            why.contains("100 steps in a row failed at once") && why.contains("step broken"),
+            "{why}"
+        );
+    }
+
+    /// Quick steps that work are paced, never stopped, and the report keeps
+    /// only the most recent steps.
+    #[tokio::test]
+    async fn a_long_run_of_quick_steps_keeps_only_the_latest_reports() {
+        let mut p = project(vec![block(
+            "v",
+            "setVariable",
+            json!({ "name": "n", "value": "x" }),
+        )]);
+        p.run.loops = 1500;
+        let report = run(&p, "no-such-profile", HashMap::new()).await.unwrap();
+        assert!(report.ok, "{:?}", report.stopped_because);
+        assert_eq!(report.passes, 1500);
+        assert_eq!(report.steps.len(), MAX_STEP_REPORTS);
+        assert_eq!(report.steps_dropped, 500);
     }
 
     #[tokio::test]
