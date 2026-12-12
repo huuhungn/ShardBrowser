@@ -1,0 +1,18 @@
+# cargo-about config for THIRD_PARTY_CRATES, the Rust half of the MCP package's
+# THIRD_PARTY_NOTICES. Regenerate from rust/app after any Cargo.lock change:
+#   cargo about generate --frozen --fail -c about.toml about.hbs -o THIRD_PARTY_CRATES
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+# The two platforms the release ships shardx-mcp for.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
