@@ -1,20 +1,5 @@
 {
   "name": "shardx-mcp",
-  "version": "2.13.1",
-  "description": "MCP server for the ShardX Launcher — drives the local automation API and a profile's browser over CDP.",
-  "type": "module",
-  "scripts": {
-    "test": "node --test challenge.test.js verification-checkpoint.test.js safe-open-lifecycle.test.js contract.test.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "patchright": "^1.47.0",
-    "zod": "^4.6.7"
-  },
-  "overrides": {
-    "hono": "^4.13.5"
-  }
+  "version": "2.14.0",
+  "private": true
 }

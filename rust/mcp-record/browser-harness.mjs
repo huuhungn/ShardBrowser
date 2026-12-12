@@ -9,18 +9,15 @@
 //   node rust/mcp-record/browser-harness.mjs gate    <cmd> [--engine]    # stealth gate (plan section 6)
 //   node rust/mcp-record/browser-harness.mjs gate original --write-baseline   # stealth-baseline.json + cdp-allowlist.json
 //
-// A <cmd> other than `original` counts as the shardx-mcp binary, which serves the browser tools in
-// Rust unless SHARDX_MCP_BROWSER=node (set it for any other <cmd>). Then replay, compare and gate cover
-// only the tools in rust/app/ported-browser-tools.json (every tool once that file is gone): a case
-// that needs a tool not ported yet is listed as blocked, and every other browser tool must answer
-// "browser tool <name> is not ported to Rust yet". Accepted differences of a port are in
+// A <cmd> other than `original` counts as the shardx-mcp binary. Accepted differences of the port are in
 // rust/app-cases-browser/known-diffs.jsonl: such a step (or with `field`, such a fact of the case,
 // e.g. "downloads"; with `platform`, on that OS only) passes only with exactly the result noted
 // there, and an entry the port no longer needs fails the run.
 //
 // <cmd> may be `original`: mcp/index.js and friends as of ORIGINAL (or TOOL_SOURCE per tool), taken
-// with `git show` into a temp dir and installed from that commit's lockfile, so this keeps working
-// after the Node server is gone from the tree.
+// with `git show` into a temp dir and installed from that commit's lockfile. The Node server left the
+// tree in v2.14.0; `record`, `compare` and `gate original` still work from history (fetch-depth 0 in
+// CI), and the harness takes its own MCP client from that install too.
 //
 // Options: --shard i/n, --only <regex on case name>, --jobs n, --source <tool>=<commit>.
 //
@@ -869,20 +866,8 @@ async function pool(items, fn) {
 const goldenFile = (tool) => path.join(goldenDir, `${tool}.json`);
 const sortedJson = (v) => `${JSON.stringify(v, null, 2)}\n`;
 
-// ---------- ported tools (plan PR-B1) ----------
-
-const portedFile = path.join(repo, "rust", "app", "ported-browser-tools.json");
-// After the cut-over the file is gone and every tool counts as ported.
-const ported = fs.existsSync(portedFile) ? new Set(JSON.parse(fs.readFileSync(portedFile, "utf8"))) : null;
-// The binary serves the browser tools itself unless SHARDX_MCP_BROWSER=node (as rust_mode_for reads it).
-const nodeKillSwitch = process.env.SHARDX_MCP_BROWSER?.trim().toLowerCase() === "node";
-const rustMode = mode !== "record" && !nodeKillSwitch && !isOriginal(command);
-const browserTools = Object.keys(stealth);
-const isPorted = (tool) => !ported || ported.has(tool);
-// The tools a case is about: its own, or the matrix's three.
-const caseTools = (k) => (k.tool === "selector-matrix" ? ["browser_count", "browser_exists", "browser_get_texts"] : k.tool === "tools-call-task" ? [] : [k.tool]);
-// Raw requests check routing (tools-call-task), which holds for every tool.
-const blockedBy = (k) => [...new Set(k.steps.filter((s) => !s.raw).flatMap(toolsOf).filter((t) => browserTools.includes(t) && !isPorted(t)))];
+// The Rust port: known diffs apply to it, never to the original.
+const rustMode = mode !== "record" && !isOriginal(command);
 const knownDiffs = (() => {
   const file = path.join(casesRoot, "known-diffs.jsonl");
   if (!fs.existsSync(file)) return [];
@@ -891,8 +876,7 @@ const knownDiffs = (() => {
 
 // ---------- modes ----------
 
-const inScope = (k) => !rustMode || caseTools(k).every(isPorted);
-const cases = select(allCases.filter(inScope), (k) => k.name, (k) => !!k.timeout);
+const cases = select(allCases, (k) => k.name, (k) => !!k.timeout);
 let exit = 0;
 
 if (mode === "record") {
@@ -928,9 +912,7 @@ if (mode === "record") {
   };
   let ok = 0;
   let flaky = 0;
-  const blocked = rustMode ? cases.filter((k) => blockedBy(k).length) : [];
-  const run = cases.filter((k) => !blocked.includes(k));
-  const results = await pool(run, async (kase) => {
+  const results = await pool(cases, async (kase) => {
     let expected = want(kase);
     if (expected === undefined) return `MISSING ${kase.name}: no golden on ${osKey}`;
     if (expected === null) expected = await runCase(["original"], kase);
@@ -963,24 +945,10 @@ if (mode === "record") {
       console.log(r);
     }
   }
-  for (const k of blocked) console.log(`BLOCKED ${k.name}: needs ${blockedBy(k).join(", ")}, not ported yet`);
-  let refused = true;
-  if (rustMode && ported && !opts.only && (!opts.shard || opts.shard.i === 1)) {
-    // Every browser tool not ported yet refuses, and never reaches Node.
-    const pending = browserTools.filter((t) => !isPorted(t));
-    const got = await runCase(command, { name: "not-yet-ported", tool: "not-yet-ported", steps: pending.map((t) => ({ call: t, args: {} })) });
-    const bad = pending.filter((t, i) => {
-      const want = { isError: true, content: [{ type: "text", text: `browser tool ${t} is not ported to Rust yet` }] };
-      return JSON.stringify(got.steps?.[i]?.result) !== JSON.stringify(want);
-    });
-    refused = !got.harness_error && !bad.length;
-    console.log(refused ? `${pending.length}/${pending.length} unported browser tools refuse` : `NOT REFUSED ${got.harness_error ?? bad.join(", ")}`);
-  }
-  const note = blocked.length ? `; ${blocked.length} blocked by unported tools` : "";
-  console.log(`${ok}/${run.length} browser cases match (${mode}; ${flaky} flaky${note})`);
-  exit = ok === run.length && refused ? 0 : 1;
+  console.log(`${ok}/${cases.length} browser cases match (${mode}; ${flaky} flaky)`);
+  exit = ok === cases.length ? 0 : 1;
 } else if (mode === "gate") {
-  const tools = select(Object.keys(stealth).filter((t) => !rustMode || isPorted(t)), (t) => t);
+  const tools = select(Object.keys(stealth), (t) => t);
   const S = `${F}/stealth/index.html`;
   let runs = 0;
   const run = (cmd, tool) => runCase(cmd, { name: `gate-${tool}`, tool, steps: stealth[tool] }, { firstUrl: `${S}?run=${tool}-${++runs}`, stealthRead: true });
