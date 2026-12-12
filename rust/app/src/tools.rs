@@ -733,9 +733,17 @@ impl Api {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, (u16, String)> {
-        // `encode` cannot hide an id of "." or "..": URL parsing resolves it (and %2E) as a dot segment.
-        let route = path.split('?').next().unwrap_or_default();
-        if route.split('/').any(|seg| seg == "." || seg == "..") {
+        // `encode` cannot hide an id of "." or "..": URL parsing resolves it, and %2E too, as a
+        // dot segment.
+        let route = path.split(['?', '#']).next().unwrap_or_default();
+        let dots = |seg: &str| {
+            matches!(
+                seg.to_ascii_lowercase().replace("%2e", ".").as_str(),
+                "." | ".."
+            )
+        };
+        // http URLs read `\` as `/`.
+        if route.split(['/', '\\']).any(dots) {
             return Err((0, format!("{method} {path} → refused: dot path segment")));
         }
         let url = format!("{}{path}", self.base);
@@ -915,29 +923,49 @@ impl Api {
             "list_proxies" => self.get("/proxies").await,
             "add_proxy" => self.call(Method::POST, "/proxies", body).await,
             "delete_proxy" => {
-                self.call(Method::DELETE, &format!("/proxies/{}", s("id")), None)
-                    .await
+                self.call(
+                    Method::DELETE,
+                    &format!("/proxies/{}", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "list_extensions" => self.get("/extensions").await,
             "add_extension" => self.call(Method::POST, "/extensions", body).await,
             "delete_extension" => {
-                self.call(Method::DELETE, &format!("/extensions/{}", s("id")), None)
-                    .await
+                self.call(
+                    Method::DELETE,
+                    &format!("/extensions/{}", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "list_bookmarks" => self.get("/bookmarks").await,
             "save_bookmark" => self.call(Method::POST, "/bookmarks", body).await,
             "delete_bookmark" => {
-                self.call(Method::DELETE, &format!("/bookmarks/{}", s("id")), None)
-                    .await
+                self.call(
+                    Method::DELETE,
+                    &format!("/bookmarks/{}", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "list_trash" => self.get("/trash").await,
             "restore_profile" => {
-                self.call(Method::POST, &format!("/trash/{}/restore", s("id")), None)
-                    .await
+                self.call(
+                    Method::POST,
+                    &format!("/trash/{}/restore", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "purge_profile" => {
-                self.call(Method::DELETE, &format!("/trash/{}", s("id")), None)
-                    .await
+                self.call(
+                    Method::DELETE,
+                    &format!("/trash/{}", encode(&s("id"))),
+                    None,
+                )
+                .await
             }
             "export_cookies" => {
                 self.get(&format!("/profiles/{}/cookies", encode(&s("id"))))
@@ -1760,6 +1788,8 @@ mod tests {
             "delete_profile",
             "start_profile",
             "export_cookies",
+            "delete_bookmark",
+            "restore_profile",
         ] {
             let a = validate(tool, &args(json!({ "id": id }))).unwrap();
             api.run(tool, a).await.unwrap();
@@ -1771,6 +1801,8 @@ mod tests {
                 "DELETE /profiles/a%2Fb%3Fc%23d%25e%20f",
                 "POST /profiles/a%2Fb%3Fc%23d%25e%20f/start",
                 "GET /profiles/a%2Fb%3Fc%23d%25e%20f/cookies",
+                "DELETE /bookmarks/a%2Fb%3Fc%23d%25e%20f",
+                "POST /trash/a%2Fb%3Fc%23d%25e%20f/restore",
             ]
         );
         for id in [".", ".."] {
@@ -1781,7 +1813,13 @@ mod tests {
                 format!("DELETE /profiles/{id} → refused: dot path segment")
             );
         }
-        assert_eq!(seen.lock().unwrap().len(), 4, "a dot id sends nothing");
+        // Built by hand, a %2E segment is a dot segment too.
+        let err = api
+            .call(Method::GET, "/x/.%2E/y#z", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, "GET /x/.%2E/y#z → refused: dot path segment");
+        assert_eq!(seen.lock().unwrap().len(), 6, "a dot segment sends nothing");
     }
 
     #[tokio::test]
