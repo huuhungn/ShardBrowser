@@ -229,13 +229,26 @@ fn refusal(id: &Value, params: Option<&Value>) -> Option<String> {
             "message": format!("Invalid input: expected {expected}, received {}", js::type_name(Some(got))),
         })
     };
-    let issues: Vec<Value> = [("arguments", "record"), ("task", "object")]
+    // In the SDK schema's key order: `name` is required, the other two optional.
+    let name_issue = Some(param("name"))
+        .filter(|v| !v.is_some_and(Value::is_string))
+        .map(|v| {
+            json!({
+                "expected": "string", "code": "invalid_type", "path": ["params", "name"],
+                "message": format!("Invalid input: expected string, received {}", js::type_name(v)),
+            })
+        });
+    let issues: Vec<Value> = name_issue
         .into_iter()
-        .filter_map(|(key, expected)| {
-            param(key)
-                .filter(|v| !v.is_object())
-                .map(|v| issue(key, expected, v))
-        })
+        .chain(
+            [("arguments", "record"), ("task", "object")]
+                .into_iter()
+                .filter_map(|(key, expected)| {
+                    param(key)
+                        .filter(|v| !v.is_object())
+                        .map(|v| issue(key, expected, v))
+                }),
+        )
         .collect();
     if !issues.is_empty() {
         let message = js::stringify(&Value::Array(issues), true);
@@ -382,6 +395,16 @@ mod tests {
         }
         let task = refuse(json!({"name": "delete_profile", "task": "invalid"})).unwrap();
         assert!(task.contains("expected object, received string") && task.contains(r#"\"task\""#));
+        // A name that is missing or no string is a schema error, listed before the others.
+        let missing = refuse(json!({"arguments": [1]})).unwrap();
+        assert!(missing.contains("-32603") && !missing.contains("isError"));
+        let (name_at, arguments_at) = (
+            missing.find("received undefined"),
+            missing.find("received array"),
+        );
+        assert!(name_at.is_some() && name_at < arguments_at, "{missing}");
+        let number = refuse(json!({"name": 5})).unwrap();
+        assert!(number.contains("expected string, received number"));
     }
 
     #[test]
