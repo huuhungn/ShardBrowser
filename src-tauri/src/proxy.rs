@@ -511,7 +511,7 @@ async fn resolve_stun_ipv4() -> Result<(std::net::Ipv4Addr, u16)> {
 
 pub async fn probe_udp(entry: &ProxyEntry) -> Result<u128> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpStream, UdpSocket};
+    use tokio::net::TcpStream;
     use tokio::time::{timeout, Duration, Instant};
 
     if !matches!(entry.kind, ProxyKind::Socks5) {
@@ -595,29 +595,113 @@ pub async fn probe_udp(entry: &ProxyEntry) -> Result<u128> {
         .await
         .context(errcode::code("proxy.stunUnresolved"))?;
 
-    let udp = UdpSocket::bind("0.0.0.0:0").await?;
-    udp.connect(bind_addr).await?;
-    let mut pkt: Vec<u8> = Vec::with_capacity(32);
-    // SOCKS5 UDP header: RSV(2)=0, FRAG=0, ATYP=IPv4, DST=<stun>, PORT.
-    pkt.extend_from_slice(&[0, 0, 0, 0x01]);
-    pkt.extend_from_slice(&stun_ip.octets());
-    pkt.extend_from_slice(&stun_port.to_be_bytes());
-    // STUN Binding Request (RFC 5389): type=0x0001, magic 0x2112A442, 12B txid.
-    let mut stun = vec![0x00u8, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
-    stun.extend_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
-    pkt.extend_from_slice(&stun);
-    udp.send(&pkt).await?;
-
-    let mut buf = vec![0u8; 1500];
-    let n = timeout(Duration::from_secs(6), udp.recv(&mut buf))
-        .await
-        .context(errcode::code("proxy.udpTimeout"))??;
-    if n < 20 {
-        anyhow::bail!("{}", errcode::code("proxy.udpReplyTooShort"));
-    }
+    stun_via_relay(
+        bind_addr,
+        SocketAddr::new(stun_ip.into(), stun_port),
+        UDP_PROBE_RESEND,
+        UDP_PROBE_WAIT,
+    )
+    .await?;
     // RFC 1928: dropping TCP control tears down the relay; keep it alive.
     drop(tcp);
     Ok(started.elapsed().as_millis())
+}
+
+/// How long the UDP probe waits for its STUN answer in all.
+const UDP_PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+/// When the probe sends its request once more: one lost datagram is not "no UDP".
+const UDP_PROBE_RESEND: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Sends a STUN Binding Request to `stun` through the SOCKS5 UDP relay at
+/// `relay`, sends it again after `resend` if nothing answered, and waits up to
+/// `wait` for a Binding Success carrying its own transaction id.
+async fn stun_via_relay(
+    relay: SocketAddr,
+    stun: SocketAddr,
+    resend: std::time::Duration,
+    wait: std::time::Duration,
+) -> Result<()> {
+    use tokio::net::UdpSocket;
+    use tokio::time::{timeout_at, Instant};
+
+    let local = if relay.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
+    let udp = UdpSocket::bind(local).await?;
+    let mut txid = [0u8; 12];
+    txid.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
+    let pkt = socks5_udp_stun(stun, &txid);
+    let end = Instant::now() + wait;
+    let mut resend_at = Some(Instant::now() + resend);
+    // Not connected: some relays answer from another address than the one
+    // they associated, and the random txid is what tells our answer apart.
+    udp.send_to(&pkt, relay).await?;
+    let mut stray = false;
+    let mut buf = vec![0u8; 1500];
+    loop {
+        let wake = resend_at.map_or(end, |r| r.min(end));
+        let Ok(got) = timeout_at(wake, udp.recv_from(&mut buf)).await else {
+            if Instant::now() >= end {
+                let code = if stray {
+                    "proxy.udpReplyNotStun"
+                } else {
+                    "proxy.udpTimeout"
+                };
+                anyhow::bail!("{}", errcode::code(code));
+            }
+            resend_at = None;
+            udp.send_to(&pkt, relay).await?;
+            continue;
+        };
+        let n = match got {
+            // Windows reports an ICMP "port unreachable" on the next read;
+            // the answer may still come before the deadline.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                continue
+            }
+            got => got?.0,
+        };
+        if stun_success(&buf[..n], &txid) {
+            return Ok(());
+        }
+        stray = true;
+    }
+}
+
+/// A STUN Binding Request (RFC 5389) to `dst`, in a SOCKS5 UDP header of its
+/// family (ATYP 1 or 4).
+fn socks5_udp_stun(dst: SocketAddr, txid: &[u8; 12]) -> Vec<u8> {
+    let mut pkt = vec![0u8, 0, 0];
+    match dst.ip() {
+        std::net::IpAddr::V4(ip) => {
+            pkt.push(0x01);
+            pkt.extend_from_slice(&ip.octets());
+        }
+        std::net::IpAddr::V6(ip) => {
+            pkt.push(0x04);
+            pkt.extend_from_slice(&ip.octets());
+        }
+    }
+    pkt.extend_from_slice(&dst.port().to_be_bytes());
+    pkt.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42]);
+    pkt.extend_from_slice(txid);
+    pkt
+}
+
+/// A STUN Binding Success for `txid` anywhere in a relayed datagram: the
+/// cookie and our random txid decide, not the SOCKS5 wrapper, which some
+/// relays fill in their own way.
+fn stun_success(d: &[u8], txid: &[u8; 12]) -> bool {
+    d.windows(20).any(|w| {
+        w[..2] == [0x01, 0x01] && w[4..8] == [0x21, 0x12, 0xA4, 0x42] && w[8..] == txid[..]
+    })
 }
 
 // ---- Geo lookup ----
@@ -1181,6 +1265,129 @@ mod tests {
             country: String::new(),
             notes: String::new(),
         }
+    }
+
+    /// What a fake SOCKS5 UDP relay does with each request it receives.
+    #[derive(Clone, Copy)]
+    enum Relay {
+        /// A Binding Success for the request's own txid.
+        Answers,
+        /// Datagrams of 20+ bytes that are not our answer: noise, and a
+        /// Binding Success for someone else's transaction.
+        Garbage,
+        Silent,
+        /// Loses the first request, answers the second.
+        AnswersTheResend,
+    }
+
+    /// A relay on localhost; returns its address and how many requests it saw.
+    async fn fake_relay(
+        mode: Relay,
+    ) -> (SocketAddr, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::Ordering;
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = seen.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+                let nth = count.fetch_add(1, Ordering::SeqCst);
+                let txid = &buf[n - 12..n];
+                let mut answer = vec![0, 0, 0, 0x01, 192, 0, 2, 1, 0x0d, 0x96];
+                answer.extend_from_slice(&[0x01, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42]);
+                let reply = match mode {
+                    Relay::Silent => continue,
+                    Relay::AnswersTheResend if nth == 0 => continue,
+                    Relay::Answers | Relay::AnswersTheResend => {
+                        answer.extend_from_slice(txid);
+                        answer
+                    }
+                    Relay::Garbage => {
+                        sock.send_to(&[0xAB; 32], from).await.unwrap();
+                        answer.extend_from_slice(&[0x5A; 12]);
+                        answer
+                    }
+                };
+                sock.send_to(&reply, from).await.unwrap();
+            }
+        });
+        (addr, seen)
+    }
+
+    const STUN: &str = "192.0.2.1:3478";
+    const RESEND: std::time::Duration = std::time::Duration::from_millis(100);
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(600);
+
+    #[tokio::test]
+    async fn udp_works_when_the_relay_answers_our_stun_request() {
+        let (relay, seen) = fake_relay(Relay::Answers).await;
+        stun_via_relay(relay, STUN.parse().unwrap(), RESEND, WAIT)
+            .await
+            .unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_is_not_our_stun_answer_is_not_udp() {
+        let (relay, _) = fake_relay(Relay::Garbage).await;
+        let err = stun_via_relay(relay, STUN.parse().unwrap(), RESEND, WAIT)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("proxy.udpReplyNotStun"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_silent_relay_is_no_udp_after_one_resend() {
+        let (relay, seen) = fake_relay(Relay::Silent).await;
+        let err = stun_via_relay(relay, STUN.parse().unwrap(), RESEND, WAIT)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("proxy.udpTimeout"), "{err}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn one_lost_datagram_is_not_no_udp() {
+        let (relay, seen) = fake_relay(Relay::AnswersTheResend).await;
+        stun_via_relay(relay, STUN.parse().unwrap(), RESEND, WAIT)
+            .await
+            .unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// Windows turns the ICMP "port unreachable" for a closed relay port into
+    /// an error on the next read; that must not end the wait early.
+    #[tokio::test]
+    async fn an_icmp_reset_does_not_end_the_wait() {
+        let closed = {
+            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            s.local_addr().unwrap()
+        };
+        let began = std::time::Instant::now();
+        let err = stun_via_relay(closed, STUN.parse().unwrap(), RESEND, WAIT)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("proxy.udpTimeout"), "{err}");
+        assert!(
+            began.elapsed() >= WAIT,
+            "gave up after {:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_stun_answer_counts_only_for_its_own_transaction() {
+        let txid = [7u8; 12];
+        let mut answer = vec![0x01, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
+        answer.extend_from_slice(&txid);
+        assert!(stun_success(&answer, &txid));
+        assert!(!stun_success(&answer, &[8u8; 12]));
+        // A request echoed back is not an answer.
+        assert!(!stun_success(
+            &socks5_udp_stun(STUN.parse().unwrap(), &txid),
+            &txid
+        ));
     }
 
     #[test]
