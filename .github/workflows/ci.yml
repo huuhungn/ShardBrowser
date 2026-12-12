@@ -398,6 +398,8 @@ jobs:
   # Rust binary replays the Linux goldens the original Node server (5c991411) recorded and passes
   # the stealth gate against stealth-baseline.json. History is needed: the harness and the gate
   # self-check take the original from git for the MCP client and the misbehaving candidates.
+  # When a golden fails, run mcp-browser-record.yml (replay original) first: if the original fails
+  # too, the runner's Chromium or page drifted, not the Rust port.
   mcp-browser:
     runs-on: ubuntu-22.04
     name: MCP browser tools (shard ${{ matrix.shard }}/3)

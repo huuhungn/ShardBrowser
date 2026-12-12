@@ -16,11 +16,15 @@ Node.js server it used to start beside it is gone from the package.
   `shardx-mcp` with their license texts.
 - Launcher: Settings no longer asks for `npm ci` or `npm install`. An MCP
   folder is the `shardx-mcp` package.json beside the server binary; a folder
-  repaired from v2.13 keeps its old `index.js`, `node_modules` and
-  `package-lock.json`, which nothing reads any more and which can be deleted.
+  repaired from v2.13 keeps its old `index.js`, helper scripts,
+  `node_modules` and `package-lock.json`: the launcher no longer reads them,
+  and a download never deletes them.
 - Action needed: none for clients already registered with `shardx-mcp` as the
-  command. An entry that still runs `node index.js` no longer starts; register
-  `shardx-mcp` instead.
+  command. An entry that still runs `node index.js` from a folder repaired
+  from v2.13 silently starts the stale v2.13 Node server, with the browser
+  tools only: register `shardx-mcp` instead, then delete the old Node files.
+  The launcher flags such Codex and Hermes entries; check every other client
+  (Claude Code, Claude Desktop, Cursor, your own config) yourself.
 
 ## v2.13.1
 

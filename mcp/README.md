@@ -20,9 +20,13 @@ a repair download: Windows will not overwrite a running `shardx-mcp.exe`.
 
 The release archive `ShardX-MCP.tar.gz` holds `package.json` (the version the
 Launcher checks), this README, `THIRD_PARTY_NOTICES`, and the `shardx-mcp`
-binaries for Linux and Windows. A folder downloaded before 2.14.0 may still
-hold `index.js`, `node_modules` and `package-lock.json`: nothing reads them
-any more, so they can be deleted.
+binaries for Linux and Windows. A folder downloaded before 2.14.0 keeps its
+old `index.js`, `challenge.js`, `safe-open-lifecycle.js`,
+`verification-checkpoint.js`, `node_modules` and `package-lock.json`: a
+download never deletes them. That old Node server still starts if a client
+runs `node index.js`, but it serves only the browser tools of v2.13 and none
+of the API tools. Re-register every client with `shardx-mcp`, then delete
+those files.
 
 ### 2. Register with your MCP client (stdio)
 
@@ -64,8 +68,8 @@ hermes mcp remove shardbrowser
 ```
 
 Note the flag shape: Hermes takes `--command`, where the Codex CLI below uses
-a bare `--` separator. An entry that still runs `node index.js` no longer starts:
-re-add it with `shardx-mcp.exe`. After adding or repairing, restart Hermes so
+a bare `--` separator. An entry that still runs `node index.js` starts the stale v2.13 Node
+server, without the API tools: re-add it with `shardx-mcp.exe`. After adding or repairing, restart Hermes so
 it reloads the MCP tools, then call `health_check` first; it reports API
 reachability and authentication without printing the token.
 

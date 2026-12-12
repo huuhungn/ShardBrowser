@@ -242,7 +242,9 @@ From 2.14.0 the `ShardX-MCP.tar.gz` release archive holds only `package.json`,
 `README.md`, `THIRD_PARTY_NOTICES` and the `shardx-mcp` / `shardx-mcp.exe`
 binaries. There is nothing to install: no Node.js, no `npm ci`. A folder
 downloaded before 2.14.0 may keep `index.js`, `node_modules` and
-`package-lock.json`; nothing reads them any more.
+`package-lock.json`. The launcher no longer reads them, but a client that
+still runs `node index.js` starts that stale v2.13 server (browser tools
+only): re-register it with `shardx-mcp`, then delete the old files.
 
 Hermes Desktop launches the selected folder's `shardx-mcp.exe`, which serves
 every tool itself. Settings can inspect the `shardbrowser` registration,

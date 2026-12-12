@@ -5,7 +5,8 @@
 // The bundle ships pre-packed: the shardx-mcp server for Windows and Linux,
 // package.json (its version), README.md and THIRD_PARTY_NOTICES. It needs no
 // Node.js; a folder upgraded from v2.13 keeps its old index.js, node_modules and
-// package-lock.json, which nothing reads any more.
+// package-lock.json. The launcher no longer reads them, and never deletes them:
+// the folder may be the user's own checkout.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
