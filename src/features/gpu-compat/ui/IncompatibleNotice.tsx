@@ -14,15 +14,28 @@ export function IncompatibleExplainer({ compat }: { compat: GpuCompat }) {
   const missing = [...compat.missing_webgl1, ...compat.missing_webgl2];
   const unique = Array.from(new Set(missing));
   const gpuMissing = Array.from(new Set(compat.missing_webgpu ?? []));
+  const subgroup = compat.subgroup_mismatch;
+  const range = (r: [number, number]) => (r[0] === r[1] ? `${r[0]}` : `${r[0]}-${r[1]}`);
+  const parts = [
+    missing.length > 0 && t("incompatibleNotice.webglExtensionsPart"),
+    gpuMissing.length > 0 && t("incompatibleNotice.webgpuFeaturesPart"),
+    subgroup && t("incompatibleNotice.subgroupPart"),
+  ].filter(Boolean);
   return (
     <div className="flex flex-col gap-3 text-paragraph-sm text-text-sub-600">
       <p className="m-0">
         {t("incompatibleNotice.claimsIntro")}
-        {missing.length > 0 ? t("incompatibleNotice.webglExtensionsPart") : ""}
-        {missing.length > 0 && gpuMissing.length > 0 ? t("incompatibleNotice.andPart") : ""}
-        {gpuMissing.length > 0 ? t("incompatibleNotice.webgpuFeaturesPart") : ""}
+        {parts.join(t("incompatibleNotice.andPart"))}
         {" "}{t("incompatibleNotice.claimsOutro")}
       </p>
+      {subgroup && (
+        <p className="m-0">
+          {t("incompatibleNotice.subgroupNote", {
+            profile: range(subgroup),
+            host: caps?.subgroup_sizes ? range(caps.subgroup_sizes) : t("incompatibleNotice.unknownRenderer"),
+          })}
+        </p>
+      )}
       <div className="rounded-lg bg-bg-weak-50 p-3 text-paragraph-xs">
         <div>
           <span className="text-text-soft-400">{t("incompatibleNotice.profileClaims")}</span>{" "}
