@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_AGE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
+/// A checkpoint is a few hundred bytes; anything above this is read as corrupt.
+const MAX_BYTES: u64 = 1 << 20;
 
 /// Node's `ERR_INVALID_ARG_TYPE` description of a value that is not a string.
 pub fn received(v: Option<&Value>) -> String {
@@ -81,7 +83,7 @@ fn save_in(
         "detected_at": detected_at,
         "last_seen_at": timestamp,
     });
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    private_dir(dir, true).map_err(|e| e.to_string())?;
     let file = path(dir, Some(&id))?;
     let temporary = file.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
     let written = write_private(
@@ -111,6 +113,39 @@ fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(file, text)
+}
+
+/// Checks (and with `create`, makes) the checkpoint folder. On Unix it must be a real directory
+/// of this user, kept at mode 0700: TMPDIR may name a folder other users can write to.
+#[cfg(unix)]
+fn private_dir(dir: &Path, create: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    if create {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if !meta.is_dir() || meta.uid() != me {
+        let msg = format!("{} is not a directory owned by this user", dir.display());
+        return Err(std::io::Error::other(msg));
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// TEMP on Windows is under the user's own profile.
+#[cfg(not(unix))]
+fn private_dir(dir: &Path, create: bool) -> std::io::Result<()> {
+    if create {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::symlink_metadata(dir).map(|_| ())
 }
 
 /// `clearVerificationCheckpoint(profileId)`.
@@ -189,8 +224,8 @@ fn iso(ms: f64) -> String {
     )
 }
 
-/// Node's `os.tmpdir()`, where the Node tools write checkpoints; `std::env::temp_dir` reads
-/// TMP before TEMP on Windows.
+/// Node's `os.tmpdir()` (`std::env::temp_dir` reads TMP before TEMP on Windows), except that
+/// Unix without TMPDIR, TMP or TEMP uses the user's ~/.cache rather than the shared /tmp.
 fn node_tmpdir(var: impl Fn(&str) -> Option<String>, windows: bool) -> String {
     let get = |k: &str| var(k).filter(|v| !v.is_empty());
     let (mut dir, sep) = if windows {
@@ -203,7 +238,8 @@ fn node_tmpdir(var: impl Fn(&str) -> Option<String>, windows: bool) -> String {
         )
     } else {
         let dir = get("TMPDIR").or_else(|| get("TMP")).or_else(|| get("TEMP"));
-        (dir.unwrap_or_else(|| "/tmp".to_owned()), '/')
+        let home = || get("HOME").map(|h| format!("{}/.cache", h.trim_end_matches('/')));
+        (dir.or_else(home).unwrap_or_else(|| "/tmp".to_owned()), '/')
     };
     if dir.len() > 1 && dir.ends_with(sep) && !(windows && dir.ends_with(":\\")) {
         dir.pop();
@@ -225,10 +261,20 @@ fn path(dir: &Path, profile_id: Option<&Value>) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{key}.json")))
 }
 
-/// A missing file is `None`; a corrupt, foreign or expired one is removed and `None`.
+/// A missing file is `None`; a corrupt (or over MAX_BYTES), foreign or expired one is removed and
+/// `None`.
 fn read_in(dir: &Path, profile_id: Option<&Value>, now: f64) -> Result<Option<Value>, String> {
     let file = path(dir, profile_id)?;
-    let bytes = match std::fs::read(&file) {
+    match private_dir(dir, false) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        checked => checked.map_err(|e| e.to_string())?,
+    }
+    let read = std::fs::File::open(&file).and_then(|f| {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_BYTES + 1), &mut bytes)
+            .map(|_| bytes)
+    });
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {
@@ -236,7 +282,10 @@ fn read_in(dir: &Path, profile_id: Option<&Value>, now: f64) -> Result<Option<Va
             return Ok(None);
         }
     };
-    let checkpoint = js::parse(&String::from_utf8_lossy(&bytes)).filter(Value::is_object);
+    let checkpoint = (bytes.len() as u64 <= MAX_BYTES)
+        .then(|| js::parse(&String::from_utf8_lossy(&bytes)))
+        .flatten()
+        .filter(Value::is_object);
     let valid = checkpoint.as_ref().is_some_and(|c| {
         let seen = [c.get("last_seen_at"), c.get("detected_at")]
             .into_iter()
@@ -450,6 +499,9 @@ mod tests {
         assert_eq!(unix(&[("TMPDIR", "/")]), "/");
         assert_eq!(unix(&[("TMP", r"C:\x\")]), r"C:\x\");
         assert_eq!(unix(&[]), "/tmp");
+        assert_eq!(unix(&[("HOME", "/home/u/")]), "/home/u/.cache");
+        assert_eq!(unix(&[("HOME", "/home/u"), ("TMPDIR", "/t")]), "/t");
+        assert_eq!(win(&[("HOME", r"C:\h"), ("TEMP", r"C:\t")]), r"C:\t");
     }
 
     #[test]
@@ -514,6 +566,42 @@ mod tests {
             );
             assert!(!file.exists(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_checkpoint_over_the_size_limit_is_removed_unread() {
+        let d = dir();
+        let text = checkpoint("p", "2025-12-31T23:00:00.000Z");
+        let fill = |n: usize| text.clone() + &" ".repeat(n - text.len());
+        write(&d, "p", &fill(MAX_BYTES as usize));
+        assert!(read_in(&d.0, Some(&json!("p")), NOW).unwrap().is_some());
+        let file = write(&d, "p", &fill(MAX_BYTES as usize + 1));
+        assert_eq!(read_in(&d.0, Some(&json!("p")), NOW), Ok(None));
+        assert!(!file.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_private_to_this_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = dir();
+        let made = d.0.join("new").join("checkpoints");
+        save_in(&made, "p", &json!({}), "browser_navigate", NOW).unwrap();
+        assert_eq!(mode(&made), 0o700);
+        let open = d.0.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(read_in(&open, Some(&json!("p")), NOW), Ok(None));
+        assert_eq!(mode(&open), 0o700);
+        let link = d.0.join("link");
+        std::os::unix::fs::symlink(&made, &link).unwrap();
+        let refused = format!("{} is not a directory owned by this user", link.display());
+        assert_eq!(read_in(&link, Some(&json!("p")), NOW), Err(refused.clone()));
+        assert_eq!(
+            save_in(&link, "p", &json!({}), "browser_navigate", NOW).map(|_| ()),
+            Err(refused)
+        );
     }
 
     #[test]
