@@ -48,6 +48,30 @@
   running-profile poll slows from 2 s to 15 s, the helper watcher from 1.5 s to 4 s, the
   sync and helper panels likewise, and the profile-row uptime ticker pauses; they catch up
   as soon as the window is shown again.
+- Fixed: turning on "Start ShardX Launcher when I sign in" in Settings now sticks.
+  The page never told the backend that a save carried the startup choice, so the
+  switch reverted and the login entry was never registered. A save that does not
+  change the startup switches still leaves the login entry alone.
+- Fixed: saving Settings no longer puts back an older MCP folder after one was
+  adopted or downloaded while the page was open.
+- Fixed: Settings > Automation API: the port box accepts only 1 to 65535, keeps a
+  half-typed value instead of snapping back to the default, and "Restart required"
+  stays visible after saving until the app has restarted.
+- Fixed: Settings > MCP: status sentences, the Hermes registration row and its
+  listed problems follow the interface language instead of showing English in the
+  Vietnamese UI. The version row says which MCP version is installed and which the
+  Launcher expects (the old Vietnamese label read as "latest version" for "version current").
+- Changed: Settings checks the Hermes registration when the page opens instead of
+  waiting for a button press.
+- Changed: when the system has disabled or removed the login entry (for example in
+  Task Manager), Settings says so instead of showing it as never registered, and
+  shows "Checking" rather than "not registered" while the status loads.
+- Fixed: saving Settings after "Regenerate token" no longer writes the old API secret back
+  (which revived a revoked token after a restart). The secret is not sent to the page at all.
+- Fixed: a startup change made through the API while Settings is open is now picked up by
+  the page, and no longer overwritten by the next save.
+- Changed: when the system has switched the login entry off, Settings offers a "Re-register"
+  button; turning the switch off and on again could never fix it.
 - MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
   instance offers, so a client that needs a few does not carry all 118 tool
   descriptions in its context. Toolsets are `profiles`, `verification`,

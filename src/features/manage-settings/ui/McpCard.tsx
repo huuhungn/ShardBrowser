@@ -3,6 +3,41 @@ import { Button } from "@proxyshard/shardx-ui-kit";
 import { clip } from "../../../shared/lib/clipboard";
 import type { ApiInfo, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
+import { Rich } from "../../../shared/i18n/Rich";
+
+// The backend names each problem in English for the API and the logs; the card
+// shows the same problem in the interface language. An unknown sentence falls
+// back to itself rather than disappearing.
+const ISSUE_KEYS: Record<string, string> = {
+  "entry-is-disabled": "mcp.issue.disabled",
+  "transport-is-not-stdio": "mcp.issue.notStdio",
+  "shardx-mcp-path-does-not-match-the-selected-mcp-folder": "mcp.issue.pathMismatch",
+  "shardx-mcp-path-could-not-be-verified": "mcp.issue.pathUnverified",
+  "shardx-api-does-not-match-the-current-automation-api-url": "mcp.issue.apiMismatch",
+  "shardx-api-is-not-configured": "mcp.issue.apiMissing",
+  "shardx-token-is-stored-in-hermes-config": "mcp.issue.tokenInHermes",
+  "shardx-token-is-stored-in-codex-config": "mcp.issue.tokenInCodex",
+  "shardbrowser-is-not-registered-with-hermes": "mcp.issue.hermesNotRegistered",
+  "hermes-command-not-found": "mcp.issue.hermesNotFound",
+  "hermes-config-get-failed": "mcp.issue.hermesConfigFailed",
+  "hermes-config-get-timed-out": "mcp.issue.hermesTimeout",
+  "run-the-codex-add-command": "mcp.issue.codexNotRegistered",
+  "codex-command-not-found": "mcp.issue.codexNotFound",
+  "codex-command-failed-to-launch": "mcp.issue.codexLaunchFailed",
+  "codex-mcp-get-timed-out": "mcp.issue.codexTimeout",
+};
+
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+const HERMES_STATE_KEYS: Record<string, string> = {
+  registered: "mcp.hermes.registered",
+  disabled: "mcp.hermes.disabled",
+  needs_repair: "mcp.hermes.needsRepair",
+  not_registered: "mcp.hermes.notRegistered",
+  hermes_not_found: "mcp.hermes.notFound",
+  unavailable: "mcp.hermes.unavailable",
+  timeout: "mcp.hermes.timeout",
+};
 
 /// MCP readiness, plus the single honest Codex action for the current state.
 ///
@@ -40,8 +75,23 @@ export function McpCard({
 
   const filesDownloaded = !!status?.files_downloaded;
   const ready = !!status?.ready;
-  const versionLabel = status?.version ? `v${status.version}` : t("mcp.unknown");
-  const requiredLabel = status?.required_version ? `v${status.required_version}` : t("mcp.thisLauncher");
+  const required = status?.required_version ?? "";
+  const issueText = (issues: string[]) =>
+    issues.map((issue) => (ISSUE_KEYS[slug(issue)] ? t(ISSUE_KEYS[slug(issue)]) : issue)).join("; ");
+  // The backend's `message` is English; the card words each state itself.
+  const statusMessage = !status
+    ? t("busy.checkingMcp")
+    : status.state === "ready" ? t("mcp.msg.ready")
+    : status.state === "update_available"
+      ? status.version
+        ? t("mcp.msg.updateAvailable", { installed: status.version, required })
+        : t("mcp.msg.updateUnknown", { required })
+      : status.state === "missing" ? t("mcp.msg.missing")
+      : status.state === "not_downloaded" ? t("mcp.msg.notDownloaded")
+      : t("mcp.msg.apiUnavailable");
+  const hermesMessage = hermes
+    ? (HERMES_STATE_KEYS[hermes.state] ? t(HERMES_STATE_KEYS[hermes.state]) : (hermes.message ?? ""))
+    : t("busy.checkingHermes");
   const runtimeApiUrl = api?.runtime_base_url ?? api?.base_url ?? "";
   const hermesChecked = !!hermes || !!hermesError;
 
@@ -82,7 +132,13 @@ export function McpCard({
     [
       !!status?.version_current,
       t("mcp.versionCurrent"),
-      status?.version_current ? versionLabel : filesDownloaded ? t("mcp.repairTo", { version: versionLabel, required: requiredLabel }) : t("mcp.noFilesYet"),
+      status?.version_current
+        ? t("mcp.versionMatches", { version: status.version ?? required })
+        : !filesDownloaded
+          ? t("mcp.noFilesYet")
+          : status?.version
+            ? t("mcp.repairTo", { installed: status.version, required })
+            : t("mcp.versionUnreadable", { required }),
     ],
     [
       !!status?.api_reachable,
@@ -108,7 +164,7 @@ export function McpCard({
                     : t("mcp.mcpServerNotDownloaded")}
         </strong>
         <span className="text-paragraph-xs text-text-sub-600">
-          {statusError ?? status?.message ?? t("busy.checkingMcp")}
+          {statusError ?? statusMessage}
         </span>
       </div>
 
@@ -121,10 +177,9 @@ export function McpCard({
         ))}
       </div>
 
-      {codex && codex.issues.length > 0 && (
+      {!!codex?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
-          {codex.issues.join("; ")}. Use <strong>{t("mcp.copyCodexRepairCommand")}</strong>, restart Codex,
-          then run <code>health_check</code>.
+          <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues), action: t("mcp.copyCodexRepairCommand") })} />
         </p>
       )}
       {codexError && (
@@ -136,18 +191,13 @@ export function McpCard({
           {t("mcp.hermesRegistrationRow", { mark: hermes?.ready ? "✓" : "○" })}
         </strong>
         <span className="text-paragraph-xs text-text-sub-600">
-          {hermesError
-            ? hermesError
-            : hermes
-              ? hermes.message
-              : t("mcp.notCheckedYet")}
+          {hermesError ? hermesError : <Rich text={hermesMessage} />}
         </span>
       </div>
 
-      {hermes && hermes.issues.length > 0 && (
+      {!!hermes?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
-          {hermes.issues.join("; ")}. Use <strong>{t("mcp.copyHermesAddCommand")}</strong>, restart Hermes,
-          then run <code>health_check</code>.
+          <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("mcp.copyHermesAddCommand") })} />
         </p>
       )}
 

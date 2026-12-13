@@ -1850,7 +1850,9 @@ fn cookies_import(profile_id: String, text: String) -> Result<cookie_import::Imp
 
 #[tauri::command]
 fn settings_get() -> Result<settings::Settings, String> {
-    settings::load().map_err(|e| e.to_string())
+    settings::load()
+        .map(settings::for_ui)
+        .map_err(|e| e.to_string())
 }
 
 /// Why the settings file could not be read, for the Settings banner.
@@ -1861,20 +1863,8 @@ fn settings_load_error() -> Option<String> {
 
 #[tauri::command]
 fn settings_save(app: tauri::AppHandle, mut value: settings::Settings) -> Result<(), String> {
-    // Owned by the migration, not the form — which round-trips the whole struct
-    // and would reset it while the data sits on another disk.
     if let Ok(cur) = settings::load() {
-        value.data_root = cur.data_root;
-        if value.api_secret.is_empty() {
-            value.api_secret = cur.api_secret;
-        }
-        // Startup registration is a desktop-integration fact, not a form field.
-        // A client that omits these (an older UI, or a partial save) must not
-        // silently unregister the launcher from login.
-        if !value.startup_fields_present {
-            value.launch_at_login = cur.launch_at_login;
-            value.start_minimized = cur.start_minimized;
-        }
+        settings::keep_backend_owned(&mut value, cur);
     }
     // `startup::save` persists the settings and reconciles the login entry.
     startup::save(&app, &value)?;
@@ -1884,6 +1874,17 @@ fn settings_save(app: tauri::AppHandle, mut value: settings::Settings) -> Result
 
 #[tauri::command]
 fn startup_status(app: tauri::AppHandle) -> Result<startup::StartupStatus, String> {
+    startup::status(&app)
+}
+
+/// Put the login entry back when the system switched it off while Settings still
+/// says it is on. Same call as the REST `PUT /startup`; a normal save does not
+/// re-register an entry whose setting did not change.
+#[tauri::command]
+fn startup_reregister(app: tauri::AppHandle) -> Result<startup::StartupStatus, String> {
+    let configured = settings::load().map_err(|e| e.to_string())?;
+    startup::configure(&app, &configured)?;
+    notify_store_changed("settings");
     startup::status(&app)
 }
 
@@ -2287,7 +2288,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![startup::AUTOSTART_ARG]),
+            Some(startup::login_entry_args()),
         ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -2396,6 +2397,7 @@ pub fn run() {
             launch_cancel,
             settings_save,
             startup_status,
+            startup_reregister,
             api_info,
             api_regenerate_token,
             ps_get_key,

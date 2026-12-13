@@ -1,4 +1,4 @@
-import { Switch } from "@proxyshard/shardx-ui-kit";
+import { Button, Switch } from "@proxyshard/shardx-ui-kit";
 import type { Settings, StartupStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
 
@@ -11,14 +11,18 @@ export function StartupCard({
   onChange,
   status,
   error,
+  onReregister,
 }: {
   settings: Settings;
   onChange: (next: Settings) => void;
   status: StartupStatus | null;
   error: string | null;
+  /// Puts the entry back when the system switched it off.
+  onReregister: () => void;
 }) {
   const t = useT();
   const launch = settings.launch_at_login ?? false;
+  const disabledByOs = !error && !!status?.configured && !status.registered;
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-paragraph-sm text-text-sub-600">
@@ -46,14 +50,25 @@ export function StartupCard({
             ? t("settings.startupEntryRegistered")
             : error
               ? t("settings.startupStatusUnavailable")
-              : t("settings.startupEntryNotRegistered")}
+              : !status
+                ? t("busy.checking")
+                : t("settings.startupEntryNotRegistered")}
         </strong>
         <span className="text-paragraph-xs text-text-sub-600">
           {error ??
             (status?.registered
               ? t("settings.launcherAndAutomationAPIWillStartAtDes")
-              : t("settings.enableThisOptionAndSaveSettingsToReg"))}
+              : disabledByOs
+                ? t("settings.startupEntryDisabledByOs")
+                : t("settings.enableThisOptionAndSaveSettingsToReg"))}
         </span>
+        {disabledByOs && (
+          <div className="mt-1.5">
+            <Button variant="neutral" mode="stroke" size="xsmall" onClick={onReregister}>
+              {t("settings.startupReregister")}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

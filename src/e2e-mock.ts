@@ -233,13 +233,15 @@ const proxySnapshots: Record<string, ReturnType<typeof testedSnapshot>> = scenar
   "pick-ok-3": testedSnapshot("203.0.113.3", "DE", "Germany", "Berlin"),
 } : {};
 
+// Survives a page reload, as the launcher's settings file does.
+const SETTINGS_KEY = "e2e-settings";
 const settings = {
   browser_path: null,
   theme: "dark",
   geo_checker: "ipwho.is",
   screen_resolution_mode: "fingerprint",
   minimize_to_tray: true,
-  launch_at_login: false,
+  launch_at_login: scenario === "startup-disabled-by-os",
   start_minimized: true,
   lean_windows: false,
   api_enabled: true,
@@ -249,7 +251,23 @@ const settings = {
   // "launcher-proxy-list-error": it points at a live one, but the list fails to load.
   launcher_proxy_id: scenario === "launcher-proxy-gone" ? "proxy-deleted"
     : scenario === "launcher-proxy-list-error" ? "proxy-us" : null,
+  ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) ?? "{}"),
 };
+const persistSettings = () => sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+let loginEntryRestored = false;
+const startupStatus = () => ({
+  supported: true,
+  configured: settings.launch_at_login,
+  // "startup-disabled-by-os": the login entry was switched off in Task Manager,
+  // and only an explicit re-register brings it back.
+  registered: settings.launch_at_login && (scenario !== "startup-disabled-by-os" || loginEntryRestored),
+  matches_configuration: true,
+  start_minimized: settings.start_minimized,
+  launched_for_autostart: false,
+  api_enabled: settings.api_enabled,
+  api_mode: "launcher_embedded",
+  mcp_mode: "client_spawned",
+});
 
 // "fingerprints": a library where two of three cards claim a GPU this machine lacks.
 const fingerprints = scenario === "fingerprints" ? [
@@ -316,6 +334,21 @@ function count(name: string) {
 }
 
 function mcpStatus() {
+  // "mcp-outdated": the folder holds the previous release's server.
+  if (scenario === "mcp-outdated") {
+    return {
+      path: settings.mcp_path,
+      installed: true,
+      files_downloaded: true,
+      version: "0.1.28",
+      version_current: false,
+      required_version: "0.1.29",
+      api_reachable: true,
+      ready: false,
+      state: "update_available",
+      message: "MCP files are v0.1.28; download/repair them for Launcher v0.1.29.",
+    };
+  }
   return {
     path: settings.mcp_path,
     installed: true,
@@ -503,24 +536,35 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "proxy_last_test":
       return proxySnapshots[(payload as { id?: string } | undefined)?.id ?? ""] ?? null;
     case "settings_get":
-      return settings;
+      return { ...settings };
     case "settings_load_error":
       return null;
-    case "settings_save":
-      Object.assign(settings, (payload as { value?: typeof settings } | undefined)?.value);
-      return null;
-    case "startup_status":
-      return {
-        supported: true,
-        configured: settings.launch_at_login,
-        registered: settings.launch_at_login,
-        matches_configuration: true,
-        start_minimized: settings.start_minimized,
-        launched_for_autostart: false,
-        api_enabled: settings.api_enabled,
-        api_mode: "launcher_embedded",
-        mcp_mode: "client_spawned",
+    // The backend's rules, not the form's: a save that does not carry the startup
+    // fields keeps the login registration, and the MCP folder is never the form's.
+    case "settings_save": {
+      const { startup_fields_present, ...value } =
+        (payload as { value: typeof settings & { startup_fields_present?: boolean } }).value;
+      const owned = {
+        mcp_path: settings.mcp_path,
+        ...(startup_fields_present
+          ? {}
+          : { launch_at_login: settings.launch_at_login, start_minimized: settings.start_minimized }),
       };
+      Object.assign(settings, value, owned);
+      persistSettings();
+      return null;
+    }
+    case "startup_status":
+      return startupStatus();
+    // The same call as the REST PUT /startup: registers the entry again.
+    case "startup_reregister":
+      loginEntryRestored = true;
+      return startupStatus();
+    // A test changing the settings file behind the page, as the REST API does.
+    case "e2e_settings_patch":
+      Object.assign(settings, payload);
+      persistSettings();
+      return null;
     case "api_info":
       return {
         enabled: true,
@@ -532,7 +576,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         runtime_port: 40325,
         runtime_base_url: "http://127.0.0.1:40325",
         error: null,
-        restart_required: false,
+        // The listener keeps the port it started on until the app restarts.
+        restart_required: settings.api_port !== 40325,
       };
     case "mcp_status":
       return mcpStatus();
@@ -551,6 +596,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         throw new Error("No MCP server found in that folder");
       }
       settings.mcp_path = dir;
+      persistSettings();
       return mcpStatus();
     }
     // Raising a page only makes sense for a live profile; the failure path is
@@ -601,6 +647,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         issues: [],
       };
     case "hermes_mcp_status":
+      count("HermesStatus");
       if (scenario === "hermes-not-registered") {
         return {
           available: true,

@@ -12,6 +12,7 @@ export const mcpDownload = (dir: string) => invoke<string>("mcp_download", { dir
 export const mcpSetPath = (dir: string) => invoke<McpStatus>("mcp_set_path", { dir });
 
 export const startupStatus = () => invoke<StartupStatus>("startup_status");
+export const startupReregister = () => invoke<StartupStatus>("startup_reregister");
 export const mcpStatus = () => invoke<McpStatus>("mcp_status");
 export const codexMcpStatus = () => invoke<CodexMcpStatus>("codex_mcp_status");
 export const hermesMcpStatus = () => invoke<HermesMcpStatus>("hermes_mcp_status");
