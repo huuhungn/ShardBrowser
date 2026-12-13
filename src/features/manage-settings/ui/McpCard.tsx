@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@proxyshard/shardx-ui-kit";
 import { clip } from "../../../shared/lib/clipboard";
 import type { ApiInfo, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
 import { Rich } from "../../../shared/i18n/Rich";
+import type { CardStatus } from "./SettingsCard";
 
 // The backend names each problem in English for the API and the logs; the card
 // shows the same problem in the interface language. An unknown sentence falls
@@ -26,6 +27,21 @@ const ISSUE_KEYS: Record<string, string> = {
   "codex-command-failed-to-launch": "mcp.issue.codexLaunchFailed",
   "codex-mcp-get-timed-out": "mcp.issue.codexTimeout",
 };
+
+/// The card's header chip: where the MCP server stands, in one word or two.
+export function mcpChip(
+  t: ReturnType<typeof useT>,
+  status: McpStatus | null,
+  statusError: string | null,
+): CardStatus {
+  if (statusError) return { tone: "error", label: t("mcp.statusUnavailable"), live: "alert" };
+  if (!status) return { tone: "gray", label: t("mcp.checkingMCPStatus") };
+  if (status.ready) return { tone: "success", label: t("mcp.mcpReady") };
+  if (status.state === "update_available") return { tone: "warning", label: t("mcp.mcpUpdateAvailable") };
+  if (status.state === "missing") return { tone: "error", label: t("mcp.mcpFolderMissing") };
+  if (status.files_downloaded) return { tone: "warning", label: t("mcp.mcpSetupIncomplete") };
+  return { tone: "gray", label: t("mcp.mcpServerNotDownloaded") };
+}
 
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -57,6 +73,8 @@ export function McpCard({
   onRefresh,
   onCheckCodex,
   onCheckHermes,
+  actions,
+  footer,
 }: {
   status: McpStatus | null;
   statusError: string | null;
@@ -68,13 +86,16 @@ export function McpCard({
   onRefresh: () => Promise<void>;
   onCheckCodex: () => Promise<void>;
   onCheckHermes: () => Promise<void>;
+  /** Extra buttons that sit beside the primary one. */
+  actions?: ReactNode;
+  /** Help text under the card's own controls. */
+  footer?: ReactNode;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
 
   const filesDownloaded = !!status?.files_downloaded;
-  const ready = !!status?.ready;
   const required = status?.required_version ?? "";
   const issueText = (issues: string[]) =>
     issues.map((issue) => (ISSUE_KEYS[slug(issue)] ? t(ISSUE_KEYS[slug(issue)]) : issue)).join("; ");
@@ -127,7 +148,7 @@ export function McpCard({
       ? { label: t("settings.copyHermesAddCommand"), run: copyHermesAdd }
       : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh };
 
-  const items: [boolean, string, string][] = [
+  const items: [boolean, string, ReactNode][] = [
     [filesDownloaded, t("mcp.filesDownloaded"), filesDownloaded ? t("mcp.detected") : t("mcp.notDetected")],
     [
       !!status?.version_current,
@@ -145,28 +166,18 @@ export function McpCard({
       t("mcp.apiReachable"),
       status?.api_reachable ? runtimeApiUrl : api?.error ? t("mcp.bindFailed") : t("mcp.unavailable"),
     ],
+    [
+      !!hermes?.ready,
+      t("mcp.hermesRegistration"),
+      hermesError ? hermesError : <Rich text={hermesMessage} />,
+    ],
   ];
 
   return (
     <div className="flex flex-col gap-3">
-      <div role={statusError ? "alert" : "status"} className="flex flex-col gap-0.5">
-        <strong className="text-label-xs text-text-strong-950">
-          {!status
-            ? t("mcp.checkingMCPStatus")
-            : ready
-              ? t("mcp.mcpReady")
-              : status.state === "update_available"
-                ? t("mcp.mcpUpdateAvailable")
-                : status.state === "missing"
-                  ? t("mcp.mcpFolderMissing")
-                  : filesDownloaded
-                    ? t("mcp.mcpSetupIncomplete")
-                    : t("mcp.mcpServerNotDownloaded")}
-        </strong>
-        <span className="text-paragraph-xs text-text-sub-600">
-          {statusError ?? statusMessage}
-        </span>
-      </div>
+      <p role={statusError ? "alert" : undefined} className="m-0 text-paragraph-xs text-text-sub-600">
+        {statusError ?? statusMessage}
+      </p>
 
       <div aria-label={t("settings.mcpSetupReadiness")} className="grid gap-2 sm:grid-cols-2">
         {items.map(([ok, label, detail]) => (
@@ -183,21 +194,17 @@ export function McpCard({
         </p>
       )}
       {codexError && (
-        <p className="m-0 text-paragraph-xs text-text-sub-600">{codexError}</p>
+        <p role="alert" className="m-0 text-paragraph-xs text-text-sub-600">{codexError}</p>
       )}
-
-      <div className="flex flex-col gap-0.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-        <strong className="text-label-xs text-text-strong-950">
-          {t("mcp.hermesRegistrationRow", { mark: hermes?.ready ? "✓" : "○" })}
-        </strong>
-        <span className="text-paragraph-xs text-text-sub-600">
-          {hermesError ? hermesError : <Rich text={hermesMessage} />}
-        </span>
-      </div>
-
       {!!hermes?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
           <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("mcp.copyHermesAddCommand") })} />
+        </p>
+      )}
+
+      {status?.path && (
+        <p className="m-0 text-paragraph-xs text-text-sub-600">
+          {t("settings.mcp.currentFolder")} <code>{status.path}</code>
         </p>
       )}
 
@@ -205,10 +212,11 @@ export function McpCard({
         <Button size="xsmall" disabled={busy} onClick={() => void run(primary.run)}>
           {primary.label}
         </Button>
+        {actions}
       </div>
 
       <details open={advanced} onToggle={(e) => setAdvanced((e.target as HTMLDetailsElement).open)}>
-        <summary className="cursor-pointer text-label-xs text-text-sub-600">{t("mcp.advancedActions")}</summary>
+        <summary className="cursor-pointer rounded-6 text-label-xs text-text-sub-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base">{t("mcp.advancedActions")}</summary>
         <div className="mt-2 flex flex-col gap-2">
           <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyRepair} disabled={!codex?.repair_command}>
             {t("settings.copyCodexRepairCommand")}
@@ -226,6 +234,8 @@ export function McpCard({
           </p>
         </div>
       </details>
+
+      {footer}
     </div>
   );
 }

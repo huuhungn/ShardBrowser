@@ -56,7 +56,7 @@ export function App() {
           style={{ height: "100vh", paddingTop: "var(--titlebar-h)" }}
         >
           <Sidebar />
-          <main className="overflow-y-auto px-7 py-6">
+          <main className="scroll-pb-16 scroll-pt-14 overflow-y-auto px-7 py-6">
             {section === "browsers" && <BrowsersPage />}
             {section === "proxies" && <ProxiesPage />}
             {section === "proxyshard" && <ProxyShardPage />}

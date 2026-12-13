@@ -287,12 +287,12 @@ test("choosing a language translates what has been moved into locales", async ({
 
   // The whole Settings screen moved into locales/, so its other cards follow.
   await expect(
-    page.getByRole("heading", { name: "Dịch vụ tra vị trí proxy", level: 3 }),
+    page.getByRole("heading", { name: "Mạng của Launcher", level: 3 }),
   ).toBeVisible();
 
   // Emphasis is carried inside the translated string rather than by the JSX
   // around it, so the bold word has to survive the trip through locales/.
-  const apiHelp = page.getByText(/API HTTP cục bộ \(axum\)/);
+  const apiHelp = page.getByText(/API HTTP cục bộ cho kịch bản/);
   await expect(apiHelp.locator("strong")).toHaveText("127.0.0.1");
   await expect(apiHelp).not.toContainText("*");
 
@@ -362,7 +362,7 @@ test("startup setting registers the Launcher while MCP stays client-spawned", as
   await page.getByRole("button", { name: /Save settings/ }).click();
 
   await expect(page.getByText("Startup entry registered")).toBeVisible();
-  await expect(page.getByText(/MCP server remains a lightweight stdio process/)).toBeVisible();
+  await expect(page.getByText(/starts the MCP server itself/)).toBeVisible();
   await expect(page.getByText("All changes saved")).toBeVisible();
 });
 
@@ -484,6 +484,163 @@ test("a field being edited keeps its value when the file changes behind the page
   await expect(page.getByLabel("Start ShardX Launcher when I sign in")).toBeChecked();
   await expect(page.getByLabel("Enable Shard Helper")).not.toBeChecked();
   await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
+});
+
+test("the section nav jumps to a card, marks it, and opens Advanced on demand", async ({ page }) => {
+  // Reduced motion makes the jump instant, so positions can be measured right away.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(nav).toBeVisible();
+  await expect(nav.getByRole("button")).toHaveCount(8);
+  await expect(nav.getByRole("button", { name: "Startup" })).toHaveAttribute("aria-current", "location");
+
+  await nav.getByRole("button", { name: "Automation API" }).click();
+  const api = page.locator("#settings-api");
+  await expect(api).toBeInViewport();
+  await expect(nav.getByRole("button", { name: "Automation API" })).toHaveAttribute("aria-current", "location");
+  await expect(page.locator("#settings-api-title")).toBeFocused();
+  // The sticky nav stays put while the page scrolls, and does not hide the card it jumped to.
+  await expect(nav).toBeInViewport();
+  const navBox = (await nav.boundingBox())!;
+  const cardBox = (await api.boundingBox())!;
+  expect(cardBox.y).toBeGreaterThanOrEqual(navBox.y + navBox.height - 1);
+
+  // Rarely used cards sit behind Advanced until asked for.
+  await expect(page.getByRole("heading", { name: "Proxy geo checker", level: 3 })).toBeHidden();
+  await nav.getByRole("button", { name: "Advanced" }).click();
+  await expect(page.getByRole("heading", { name: "Proxy geo checker", level: 3 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Extra launch arguments", level: 3 })).toBeVisible();
+});
+
+test("the section nav binds one scroll listener however often the page re-renders", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __scrollBinds: number };
+    w.__scrollBinds = 0;
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type: string, ...rest: [EventListenerOrEventListenerObject, ...unknown[]]) {
+      if (type === "scroll" && (this as Element).tagName === "MAIN") w.__scrollBinds += 1;
+      return add.call(this, type, ...(rest as [EventListenerOrEventListenerObject]));
+    } as typeof add;
+  });
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+  const binds = () => page.evaluate(() => (window as unknown as { __scrollBinds: number }).__scrollBinds);
+  const first = await binds();
+  // Every keystroke and toggle re-renders the page.
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.getByLabel("Port").fill("40326");
+  expect(await binds()).toBe(first);
+});
+
+test("the nav item and the card it opens use the same name", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(nav.getByRole("button", { name: "Profiles" })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Tags", exact: true }).click();
+  await expect(page.locator("#settings-tags-title")).toHaveText("Tags");
+  await expect(page.locator("#settings-tags-title")).toBeFocused();
+});
+
+test("a status read that fails is announced as an alert, not only shown", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=status-errors");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.locator("#settings-startup p[role=alert]")).toHaveCount(1);
+  await expect(page.locator("#settings-mcp p[role=alert]")).toHaveCount(1);
+});
+
+test("the save bar sits below the last card instead of covering it", async ({ page }) => {
+  await page.setViewportSize({ width: 1296, height: 700 });
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Advanced" }).click();
+  await page.getByText("Extra launch arguments", { exact: true }).scrollIntoViewIfNeeded();
+  const textarea = page.getByPlaceholder(/disable-background-timer-throttling/);
+  await textarea.scrollIntoViewIfNeeded();
+  await page.locator("main").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const bar = (await page.getByRole("region", { name: "Settings save status" }).boundingBox())!;
+  const last = (await textarea.boundingBox())!;
+  expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
+});
+
+test("a control focused by keyboard is not hidden behind the sticky nav or save bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1296, height: 600 });
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Advanced" }).click();
+  const textarea = page.getByPlaceholder(/disable-background-timer-throttling/);
+  await textarea.focus();
+  const box = (await textarea.boundingBox())!;
+  const bar = (await page.getByRole("region", { name: "Settings save status" }).boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  await page.getByLabel("Start ShardX Launcher when I sign in").focus();
+  const nav = (await page.getByRole("navigation", { name: "Settings sections" }).boundingBox())!;
+  const sw = (await page.getByLabel("Start ShardX Launcher when I sign in").boundingBox())!;
+  expect(sw.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
+});
+
+test("the sidebar MCP shortcut still lands on the card when the page fills in late", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoMocked(page, "/?e2e=slow-loads");
+  await page.getByRole("button", { name: "Set up MCP" }).click();
+  // The status reads answer after 600 ms and the cards above grow.
+  await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await page.waitForTimeout(400);
+  const heading = page.locator("#settings-mcp-title");
+  const landed = (await heading.boundingBox())!.y;
+  // The same card reached with the nav, once everything is loaded, is the reference.
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "MCP", exact: true }).click();
+  await page.waitForTimeout(200);
+  const reference = (await heading.boundingBox())!.y;
+  expect(Math.abs(landed - reference)).toBeLessThanOrEqual(4);
+});
+
+test("the MCP shortcut jumps again after the page has loaded, not only at mount", async ({ page }) => {
+  // One jump at mount, one more when the loads settle.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __mcpJumps: number };
+    w.__mcpJumps = 0;
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, ...args: []) {
+      if (this.id === "settings-mcp") w.__mcpJumps += 1;
+      return orig.apply(this, args);
+    };
+  });
+  await gotoMocked(page, "/?e2e=slow-loads");
+  await page.getByRole("button", { name: "Set up MCP" }).click();
+  await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __mcpJumps: number }).__mcpJumps)).toBe(2);
+});
+
+test("a card header chip reports its state, and the sidebar MCP shortcut lands on the MCP card", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Set up MCP" }).click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true, level: 1 })).toBeVisible();
+  await expect(page.locator("#settings-mcp")).toBeInViewport();
+  await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
+  await expect(page.locator("#settings-startup").getByText("Startup entry not registered")).toBeVisible();
+  await expect(page.locator("#settings-api").getByText("On", { exact: true })).toBeVisible();
+  // The sidebar no longer carries a second download path.
+  await expect(page.getByRole("button", { name: "Download MCP", exact: true })).toHaveCount(0);
+});
+
+test("Settings: sticky nav and controls keep a visible keyboard focus", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const chip = page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Network" });
+  await chip.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#settings-network-title")).toBeFocused();
+  await chip.focus();
+  const outline = await chip.evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(outline).not.toBe("none");
 });
 
 test("Settings exposes one honest Codex repair action", async ({ page }) => {
@@ -687,7 +844,7 @@ test("an existing MCP folder can be adopted without downloading a second copy", 
   await gotoMocked(page);
   await page.getByRole("button", { name: "Settings" }).click();
 
-  const currentFolder = page.locator("code", { hasText: "ShardX-MCP" });
+  const currentFolder = page.locator("code", { hasText: "Example\\ShardX-MCP" });
   await expect(currentFolder).toHaveText("C:\\Users\\Example\\ShardX-MCP");
   await page.getByRole("button", { name: "Use existing MCP folder" }).click();
 

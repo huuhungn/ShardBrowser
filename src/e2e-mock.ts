@@ -371,7 +371,16 @@ if (scenario === "folder-empty") {
 
 let createdProfiles = 0;
 
+// "slow-loads": the status reads the Settings page makes on open answer late,
+// so the cards fill in (and grow) after the first paint.
+const SLOW_READS = new Set(["settings_get", "startup_status", "mcp_status", "hermes_mcp_status", "api_info"]);
+
 mockIPC(async (cmd: string, payload?: InvokeArgs) => {
+  // "status-errors": the startup and MCP status reads fail.
+  if (scenario === "status-errors" && (cmd === "startup_status" || cmd === "mcp_status")) {
+    throw new Error("fixture status read failed");
+  }
+  if (scenario === "slow-loads" && SLOW_READS.has(cmd)) await new Promise((r) => setTimeout(r, 600));
   if (
     (cmd.startsWith("plugin:") || cmd.startsWith("tauri:"))
     && cmd !== "plugin:dialog|open" && cmd !== "plugin:dialog|save"

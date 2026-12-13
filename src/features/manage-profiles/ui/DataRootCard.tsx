@@ -71,7 +71,7 @@ export function DataRootCard() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-paragraph-xs text-text-soft-400">
+      <p className="m-0 text-paragraph-xs text-text-sub-600">
         {t("profile.profilesTheirUserDataDirsTheExtensio")}
       </p>
 
@@ -79,7 +79,7 @@ export function DataRootCard() {
         <span className="text-label-xs text-text-sub-600">
           {t("dataRoot.currentLocation")}
           {info && !info.custom && (
-            <span className="text-text-soft-400">{t("dataRoot.defaultSuffix")}</span>
+            <span className="text-text-sub-600">{t("dataRoot.defaultSuffix")}</span>
           )}
         </span>
         <div className="flex items-center gap-2">
@@ -108,7 +108,7 @@ export function DataRootCard() {
             <span className="text-label-xs text-text-strong-950">
               {t(PHASE_KEY[progress.phase])}
             </span>
-            <span className="mono text-paragraph-xs text-text-soft-400">
+            <span className="mono text-paragraph-xs text-text-sub-600">
               {progress.total > 0 ? `${progress.done} / ${progress.total}` : ""}
             </span>
           </div>

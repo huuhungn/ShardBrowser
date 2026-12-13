@@ -72,6 +72,14 @@
   the page, and no longer overwritten by the next save.
 - Changed: when the system has switched the login entry off, Settings offers a "Re-register"
   button; turning the switch off and on again could never fix it.
+- Changed: Settings page layout. A sticky row of section links (Startup, Language, Network,
+  MCP, Automation API, Tags, Data, Advanced) jumps to a card and marks the current one;
+  every card header carries a status chip (startup entry, MCP, API); the geo checker,
+  screen resolution and extra launch arguments sit under a collapsed Advanced group; the
+  MCP status rows form one grid; the save bar no longer covers the last card or a
+  keyboard-focused control; help text is shorter in English and Vietnamese.
+- Changed: the sidebar "Set up MCP" button opens the MCP card in Settings instead of
+  starting a second, separate download; the card keeps download, use-existing and repair.
 - MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
   instance offers, so a client that needs a few does not carry all 118 tool
   descriptions in its context. Toolsets are `profiles`, `verification`,
