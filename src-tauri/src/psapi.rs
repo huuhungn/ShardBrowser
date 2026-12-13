@@ -60,7 +60,7 @@ pub async fn call(
         return Err(anyhow!(crate::errcode::code("psapi.noApiKey")));
     }
     let url = format!("{BASE}{path}");
-    let cli = crate::net::client_builder()
+    let cli = crate::net::client_builder()?
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
     let mut req = match method {

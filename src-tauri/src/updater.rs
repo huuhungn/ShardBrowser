@@ -50,7 +50,7 @@ pub async fn launcher_update_check(
         .updater_builder()
         .timeout(std::time::Duration::from_secs(15));
     // The download reuses the proxy of the check that found the update.
-    if let Some(url) = crate::net::proxy_url().and_then(|url| url.parse().ok()) {
+    if let Some(url) = crate::net::proxy_url().map_err(|e| e.to_string())? {
         builder = builder.proxy(url);
     }
     let update = builder

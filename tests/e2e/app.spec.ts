@@ -229,6 +229,13 @@ test("Launcher network offers Direct or a saved proxy and saves the choice", asy
 
   await page.getByRole("button", { name: /Save settings/ }).click();
   await expect(page.getByText("All changes saved")).toBeVisible();
+
+  // The saved choice is what the page reads back when it is opened again.
+  await page.getByRole("button", { name: "Browsers" }).click();
+  await expect(page.getByRole("heading", { name: "Browsers" })).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("combobox", { name: "Connection" })).toContainText("US Sanitize 1");
+  await expect(page.getByText("All changes saved")).toBeVisible();
 });
 
 test("Launcher network says so when the chosen proxy no longer exists", async ({ page }) => {
@@ -236,7 +243,17 @@ test("Launcher network says so when the chosen proxy no longer exists", async ({
   await page.getByRole("button", { name: "Settings" }).click();
 
   await expect(page.getByRole("combobox", { name: "Connection" })).toContainText("Deleted proxy");
-  await expect(page.getByRole("alert").filter({ hasText: "the Launcher connects directly" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "requests (updates, downloads) are blocked" })).toBeVisible();
+});
+
+test("Launcher network keeps the saved choice visible when the proxy list fails to load", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=launcher-proxy-list-error");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByText("fixture proxy list failed").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Connection" })).toContainText("Saved proxy (list unavailable)");
+  // A failed load is not a deleted proxy.
+  await expect(page.getByRole("alert").filter({ hasText: "are blocked" })).toHaveCount(0);
 });
 
 test("choosing a language translates what has been moved into locales", async ({ page }) => {

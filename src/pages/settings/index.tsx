@@ -54,8 +54,10 @@ export function SettingsPage() {
   const [hermes, setHermes] = useState<HermesMcpStatus | null>(null);
   const [hermesError, setHermesError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // null until the list has loaded, so a slow load is not read as "proxy deleted".
+  // null until the list has loaded (or when it failed), so a slow or failed load
+  // is not read as "proxy deleted".
   const [proxies, setProxies] = useState<ProxyEntry[] | null>(null);
+  const [proxiesFailed, setProxiesFailed] = useState(false);
 
   const refreshApi = () => apiInfo().then(setApi).catch(() => {});
   const refreshStartup = () =>
@@ -76,7 +78,7 @@ export function SettingsPage() {
   useEffect(() => {
     settingsGet().then((v) => { setS(v); setBaseline(v); });
     settingsLoadError().then(setLoadError).catch(() => {});
-    proxyList().then(setProxies).catch(() => {});
+    proxyList().then(setProxies).catch((e) => { setProxiesFailed(true); toast.err(safeUiError(e)); });
     void refreshApi();
     void refreshStartup();
     void refreshMcp();
@@ -123,8 +125,12 @@ export function SettingsPage() {
   };
 
   const launcherProxyId = s.launcher_proxy_id ?? "";
-  const launcherProxyGone =
-    launcherProxyId !== "" && !!proxies && !proxies.some((p) => p.id === launcherProxyId);
+  // The saved choice stays visible whatever the list did, so the select is never blank.
+  const launcherProxyListed = !!proxies && proxies.some((p) => p.id === launcherProxyId);
+  const launcherProxyGone = launcherProxyId !== "" && !!proxies && !launcherProxyListed;
+  const launcherProxyStatus = proxiesFailed
+    ? t("settings.network.unavailable")
+    : proxies ? t("settings.network.missing") : t("settings.network.loading");
   const dirty = !!baseline && JSON.stringify(s) !== JSON.stringify(baseline);
   const restartPending =
     !!api && ((s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
@@ -225,7 +231,9 @@ export function SettingsPage() {
             options={[
               { value: "", label: t("settings.network.direct") },
               ...(proxies ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.host}:${p.port})` })),
-              ...(launcherProxyGone ? [{ value: launcherProxyId, label: t("settings.network.missing") }] : []),
+              ...(launcherProxyId !== "" && !launcherProxyListed
+                ? [{ value: launcherProxyId, label: launcherProxyStatus }]
+                : []),
             ]}
           />
         </div>

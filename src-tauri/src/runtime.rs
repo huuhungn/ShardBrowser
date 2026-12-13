@@ -343,6 +343,7 @@ async fn fetch_manifest_from(url: &str) -> RemoteManifest {
         // Bounded: the first-run gate waits on this, and a network that accepts
         // and never answers would otherwise keep the window blank (#114).
         let resp = crate::net::client_builder()
+            .ok()?
             .connect_timeout(std::time::Duration::from_secs(4))
             .timeout(std::time::Duration::from_secs(8))
             .build()
@@ -1222,7 +1223,7 @@ async fn download_and_extract(
     let url = format!("{PUB_BASE}/{}", spec.key);
     // No total timeout -- the archive is hundreds of megabytes on any link --
     // but a stalled connection fails instead of hanging the setup screen.
-    let mut resp = crate::net::client_builder()
+    let mut resp = crate::net::client_builder()?
         .connect_timeout(std::time::Duration::from_secs(10))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()?

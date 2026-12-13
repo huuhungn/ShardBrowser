@@ -55,7 +55,7 @@ fn download_destination(dir: &Path) -> PathBuf {
 /// If `<dir>` already is the MCP folder, repair/update it in place.
 pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
     let dest = download_destination(dir);
-    let client = crate::net::client_builder().build()?;
+    let client = crate::net::client_builder()?.build()?;
     let bytes = client
         .get(MCP_ARCHIVE_URL)
         .send()
