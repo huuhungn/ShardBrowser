@@ -335,6 +335,26 @@ test("the profile row menu opens in Vietnamese", async ({ page }) => {
   await expect(page.getByText("Restore from backup…")).toHaveCount(0);
 });
 
+test("lighter browser windows start off and the choice survives saving and reopening", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByRole("heading", { name: "Lighter browser windows", level: 3 })).toBeVisible();
+  const toggle = page.getByLabel("Use lighter browser windows");
+  await expect(toggle).not.toBeChecked();
+
+  await toggle.check();
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await page.getByRole("button", { name: /Save settings/ }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+
+  await page.getByRole("button", { name: "Browsers" }).click();
+  await expect(page.getByRole("heading", { name: "Browsers" })).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByLabel("Use lighter browser windows")).toBeChecked();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+});
+
 test("startup setting registers the Launcher while MCP stays client-spawned", async ({ page }) => {
   await gotoMocked(page);
   await page.getByRole("button", { name: "Settings" }).click();

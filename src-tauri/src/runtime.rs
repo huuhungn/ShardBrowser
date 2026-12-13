@@ -404,7 +404,10 @@ async fn fetch_manifest_from(url: &str) -> RemoteManifest {
 /// can't be derived from the version number), and the fixes `migrate_value`
 /// lists. An imported fingerprint keeps its config under `payload`; that is
 /// what gets migrated, with the `chrome` label it shows in the library.
-/// Returns the number of files changed.
+/// `templates` (the saved profiles' folder only) also brings a profile's WebGPU features to those of
+/// the library template it names, in the same read and write. A file that cannot be written is
+/// reported and skipped, the rest go on. Returns the number of files changed.
+#[allow(clippy::too_many_arguments)] // the engine descriptor's fields, one per manifest key
 fn migrate_dir_to(
     dir: &Path,
     chromium_version: &str,
@@ -413,6 +416,7 @@ fn migrate_dir_to(
     tls: Option<&serde_json::Value>,
     android_version: Option<&str>,
     desktop_versions: Option<&DesktopVersions>,
+    templates: Option<&std::collections::HashMap<String, serde_json::Value>>,
 ) -> Result<usize> {
     let mut n = 0usize;
     for ent in fs::read_dir(dir)?.flatten() {
@@ -433,7 +437,7 @@ fn migrate_dir_to(
         } else {
             &mut file
         };
-        if migrate_value(
+        let migrated = migrate_value(
             cfg,
             chromium_version,
             grease_brand,
@@ -441,14 +445,21 @@ fn migrate_dir_to(
             tls,
             android_version,
             desktop_versions,
-        ) {
+        );
+        let adopted = templates.is_some_and(|t| adopt_webgpu_features_from(cfg, t));
+        if migrated || adopted {
             if wrapped {
                 if let Some(v) = file.pointer("/payload/client_hints/brand_version").cloned() {
                     file["chrome"] = v;
                 }
             }
-            crate::profile::atomic_write(&p, serde_json::to_string_pretty(&file)?.as_bytes())?;
-            n += 1;
+            let written = serde_json::to_string_pretty(&file)
+                .map_err(anyhow::Error::from)
+                .and_then(|body| crate::profile::atomic_write(&p, body.as_bytes()));
+            match written {
+                Ok(()) => n += 1,
+                Err(e) => eprintln!("[runtime] could not migrate {}: {e:#}", p.display()),
+            }
         }
     }
     Ok(n)
@@ -662,10 +673,74 @@ fn add_apple_webgpu_features(cfg: &mut serde_json::Value) -> bool {
     changed
 }
 
+/// WebGPU features the template gained for the same GPU (Chrome 158 reports subgroup-size-control
+/// and texture-compression-unaligned on Windows 11): the list becomes the template's, in its order,
+/// followed by what only the profile has, so it reads like a fresh profile's. A Windows 10 claim
+/// does not take the ones only Windows 11 reports. An absent or empty list means "the host's own",
+/// and another GPU or a platform other than Windows is left alone. Ported from
+/// ProxyShard/ShardBrowser@959333ea (MIT), narrowed to Windows.
+fn adopt_webgpu_features(cfg: &mut serde_json::Value, src: &serde_json::Value) -> bool {
+    use crate::platform_version::{claims_windows10, WINDOWS11_WEBGPU_FEATURES};
+    if cfg.pointer("/navigator/platform").and_then(|v| v.as_str()) != Some("Windows") {
+        return false;
+    }
+    let same_gpu = ["/webgpu/vendor", "/webgpu/architecture"]
+        .iter()
+        .all(|k| cfg.pointer(k).is_some() && cfg.pointer(k) == src.pointer(k));
+    if !same_gpu {
+        return false;
+    }
+    let win10 = cfg.as_object().is_some_and(claims_windows10);
+    let Some(want) = src.pointer("/webgpu/features").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    let want: Vec<serde_json::Value> = want
+        .iter()
+        .filter(|f| {
+            f.as_str()
+                .is_some_and(|n| !(win10 && WINDOWS11_WEBGPU_FEATURES.contains(&n)))
+        })
+        .cloned()
+        .collect();
+    let Some(have) = cfg
+        .pointer_mut("/webgpu/features")
+        .and_then(|v| v.as_array_mut())
+    else {
+        return false;
+    };
+    if have.is_empty() {
+        return false;
+    }
+    let mut merged = want.clone();
+    merged.extend(have.iter().filter(|f| !want.contains(f)).cloned());
+    if merged == *have {
+        return false;
+    }
+    *have = merged;
+    true
+}
+
+/// A saved profile that names a library template (`_meta.gpu_preset_id`) takes the WebGPU features
+/// it gained; nothing but `webgpu.features` is touched.
+fn adopt_webgpu_features_from(
+    cfg: &mut serde_json::Value,
+    templates: &std::collections::HashMap<String, serde_json::Value>,
+) -> bool {
+    let Some(src) = cfg
+        .pointer("/_meta/gpu_preset_id")
+        .and_then(|v| v.as_str())
+        .and_then(|id| templates.get(id))
+    else {
+        return false;
+    };
+    adopt_webgpu_features(cfg, src)
+}
+
 /// Migrate both the saved profiles AND the fingerprint library (bundled +
 /// user-added) to `chromium_version`. Bundled templates are already at the new
 /// version after the seed; user-added fingerprints get their UA + client_hints
-/// bumped here (their custom fields are preserved).
+/// bumped here (their custom fields are preserved). `None` when the library could not be read, so
+/// the profiles could not take their template's WebGPU features: the migration is not complete.
 fn migrate_all_to(
     chromium_version: &str,
     grease_brand: Option<&str>,
@@ -673,9 +748,21 @@ fn migrate_all_to(
     tls: Option<&serde_json::Value>,
     android_version: Option<&str>,
     desktop_versions: Option<&DesktopVersions>,
-) -> usize {
+) -> Option<usize> {
     let mut n = 0;
+    let mut complete = true;
     if let Ok(d) = crate::store::profiles_dir() {
+        // After the library is seeded: the templates are what the profiles are measured against.
+        let templates = match crate::fingerprints::list_all() {
+            Ok(entries) => Some(entries.into_iter().map(|e| (e.id, e.payload)).collect()),
+            Err(e) => {
+                eprintln!(
+                    "[runtime] fingerprint library unreadable, WebGPU features not adopted: {e:#}"
+                );
+                complete = false;
+                None
+            }
+        };
         n += migrate_dir_to(
             &d,
             chromium_version,
@@ -684,6 +771,7 @@ fn migrate_all_to(
             tls,
             android_version,
             desktop_versions,
+            templates.as_ref(),
         )
         .unwrap_or(0);
     }
@@ -696,16 +784,17 @@ fn migrate_all_to(
             tls,
             android_version,
             desktop_versions,
+            None,
         )
         .unwrap_or(0);
     }
-    n
+    complete.then_some(n)
 }
 
 /// [`migrate_all_to`] off the async threads: it waits for a downgrade flow,
 /// which can take a while. It is awaited, not skipped, because the caller
 /// records the signature as applied once it returns. `None` when the work
-/// panicked: nothing is then known to be migrated.
+/// panicked or could not finish: nothing is then known to be migrated.
 async fn migrate_all_blocking(
     chromium_version: String,
     grease_brand: Option<String>,
@@ -725,6 +814,7 @@ async fn migrate_all_blocking(
         )
     })
     .await
+    .flatten()
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -742,8 +832,9 @@ fn applied_after<T>(migrated: bool, new: T, previous: Option<T>) -> Option<T> {
 }
 
 /// Raised when `migrate_value` learns a new fix, so a launcher update reruns the
-/// migration once even on a manifest it has already applied.
-const MIGRATION_REV: u32 = 1;
+/// migration once even on a manifest it has already applied. 2: WebGPU features the library
+/// template gained for the same GPU, Windows 11's only on 11.
+const MIGRATION_REV: u32 = 2;
 
 /// What a migration was applied for; the install path and the start share it.
 /// TLS is part of it: without it a manifest that changes only the ClientHello
@@ -1793,7 +1884,7 @@ mod tests {
         std::fs::write(&file, entry.to_string()).unwrap();
 
         assert_eq!(
-            migrate_dir_to(&dir, "157.0.8103.50", None, None, None, None, None).unwrap(),
+            migrate_dir_to(&dir, "157.0.8103.50", None, None, None, None, None, None).unwrap(),
             1
         );
         let got: serde_json::Value =
@@ -1808,9 +1899,202 @@ mod tests {
             "nothing written beside the payload"
         );
         assert_eq!(
-            migrate_dir_to(&dir, "157.0.8103.50", None, None, None, None, None).unwrap(),
+            migrate_dir_to(&dir, "157.0.8103.50", None, None, None, None, None, None).unwrap(),
             0
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Windows profile on the `win-iris-xe` template; `features` is what its WebGPU list holds.
+    fn win_profile(version: &str, features: serde_json::Value) -> serde_json::Value {
+        json!({ "_meta": { "gpu_preset_id": "win-iris-xe", "proxy_id": null },
+            "name": "shop-1", "notes": "keep me", "timezone": "auto",
+            "navigator": { "platform": "Windows", "platform_version": version, "language": "auto" },
+            "client_hints": { "platform_version": version, "brand_version": "157",
+                "brand_full_version": "157.0.8103.50", "chrome_build": 8103, "chrome_patch": 50 },
+            "webgpu": { "vendor": "intel", "architecture": "gen-12lp", "features": features,
+                "subgroupMinSize": 8, "subgroupMaxSize": 32 } })
+    }
+
+    /// Chrome 158's list for that GPU on Windows 11.
+    fn win_template() -> serde_json::Value {
+        json!({ "webgpu": { "vendor": "intel", "architecture": "gen-12lp",
+            "features": ["shader-f16", "subgroups", "texture-component-swizzle",
+                "texture-compression-unaligned", "subgroup-size-control"] } })
+    }
+
+    #[test]
+    fn a_windows_profile_gains_the_webgpu_features_its_template_gained() {
+        let src = win_template();
+        // The template's order, then what only the profile has: a fresh profile's list.
+        let mut eleven = win_profile(
+            "19.0.0",
+            json!(["subgroups", "shader-f16", "clip-distances"]),
+        );
+        assert!(adopt_webgpu_features(&mut eleven, &src));
+        assert_eq!(
+            eleven["webgpu"]["features"],
+            json!([
+                "shader-f16",
+                "subgroups",
+                "texture-component-swizzle",
+                "texture-compression-unaligned",
+                "subgroup-size-control",
+                "clip-distances"
+            ])
+        );
+        let mut fresh = win_profile("19.0.0", src["webgpu"]["features"].clone());
+        assert!(
+            !adopt_webgpu_features(&mut fresh, &src),
+            "a fresh profile is already there"
+        );
+        assert!(!adopt_webgpu_features(&mut eleven, &src), "once");
+        // Chrome on Windows 10 reports neither of the two, so the rest still comes.
+        let mut ten = win_profile("10.0.0", json!(["subgroups", "shader-f16"]));
+        assert!(adopt_webgpu_features(&mut ten, &src));
+        assert_eq!(
+            ten["webgpu"]["features"],
+            json!(["shader-f16", "subgroups", "texture-component-swizzle"])
+        );
+    }
+
+    #[test]
+    fn webgpu_features_are_left_alone_off_a_windows_template_match() {
+        let src = win_template();
+        let mut other_gpu = win_profile("19.0.0", json!(["subgroups"]));
+        other_gpu["webgpu"]["architecture"] = json!("xe-lpg");
+        let mut mac = win_profile("19.0.0", json!(["subgroups"]));
+        mac["navigator"]["platform"] = json!("macOS");
+        let mut bare = win_profile("19.0.0", json!(null));
+        bare["webgpu"].as_object_mut().unwrap().remove("features");
+        for mut keep in [
+            other_gpu,
+            mac,
+            bare,
+            // A host-own list stays the host's.
+            win_profile("19.0.0", json!([])),
+        ] {
+            let before = keep.clone();
+            assert!(!adopt_webgpu_features(&mut keep, &src));
+            assert_eq!(keep, before);
+        }
+    }
+
+    #[test]
+    fn saved_profiles_take_the_template_features_once_and_nothing_else_changes() {
+        let dir = std::env::temp_dir().join(format!("shardx-adopt-webgpu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = json!(["subgroups", "shader-f16"]);
+        let mut unknown = win_profile("19.0.0", old.clone());
+        unknown["_meta"]["gpu_preset_id"] = json!("my-own-capture");
+        let mut no_preset = win_profile("19.0.0", old.clone());
+        no_preset["_meta"] = json!({ "proxy_id": null });
+        let files = [
+            ("eleven", win_profile("19.0.0", old.clone())),
+            ("ten", win_profile("10.0.0", old.clone())),
+            ("unknown", unknown),
+            ("no-preset", no_preset),
+        ];
+        for (name, cfg) in &files {
+            std::fs::write(
+                dir.join(format!("{name}.json")),
+                serde_json::to_string_pretty(cfg).unwrap(),
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+        std::fs::write(dir.join("notes.txt"), "keep").unwrap();
+        let templates: std::collections::HashMap<_, _> =
+            [("win-iris-xe".to_string(), win_template())]
+                .into_iter()
+                .collect();
+        let migrate = || {
+            migrate_dir_to(
+                &dir,
+                "157.0.8103.50",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&templates),
+            )
+            .unwrap()
+        };
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_str(
+                &std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap(),
+            )
+            .unwrap()
+        };
+
+        assert_eq!(migrate(), 2);
+
+        let mut eleven = win_profile("19.0.0", old.clone());
+        eleven["webgpu"]["features"] = json!([
+            "shader-f16",
+            "subgroups",
+            "texture-component-swizzle",
+            "texture-compression-unaligned",
+            "subgroup-size-control"
+        ]);
+        assert_eq!(read("eleven"), eleven, "only webgpu.features moved");
+        let mut ten = win_profile("10.0.0", old.clone());
+        ten["webgpu"]["features"] = json!(["shader-f16", "subgroups", "texture-component-swizzle"]);
+        assert_eq!(read("ten"), ten);
+        for (name, cfg) in &files[2..] {
+            assert_eq!(&read(name), cfg, "{name} untouched");
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("broken.json")).unwrap(),
+            "{ not json"
+        );
+        assert_eq!(migrate(), 0, "once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that cannot be replaced does not stop the ones after it. A read-only file refuses the
+    /// rename on Windows only.
+    #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)] // Windows only: undone so the folder can go
+    #[test]
+    fn a_file_that_cannot_be_written_does_not_stop_the_migration() {
+        let dir = std::env::temp_dir().join(format!("shardx-migrate-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = json!(["subgroups"]);
+        for name in ["a", "b", "c"] {
+            std::fs::write(
+                dir.join(format!("{name}.json")),
+                serde_json::to_string_pretty(&win_profile("19.0.0", old.clone())).unwrap(),
+            )
+            .unwrap();
+        }
+        let locked = dir.join("b.json");
+        let mut perms = std::fs::metadata(&locked).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&locked, perms).unwrap();
+        let templates = [("win-iris-xe".to_string(), win_template())]
+            .into_iter()
+            .collect();
+
+        let n = migrate_dir_to(
+            &dir,
+            "157.0.8103.50",
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&templates),
+        )
+        .unwrap();
+
+        assert_eq!(n, 2, "the two writable files are migrated");
+        let mut perms = std::fs::metadata(&locked).unwrap().permissions();
+        perms.set_readonly(false);
+        std::fs::set_permissions(&locked, perms).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -74,6 +74,10 @@ pub struct Settings {
     /// extension downloads, ...) go through. None = direct, as before.
     #[serde(default)]
     pub launcher_proxy_id: Option<String>,
+    /// Start browser windows with `--shardx-lean`: less memory per window, which adds up
+    /// across many open profiles. Off by default; headless starts never get it.
+    #[serde(default)]
+    pub lean_windows: bool,
 }
 
 fn default_true() -> bool {
@@ -131,6 +135,7 @@ pub fn defaults() -> Settings {
         api_secret: String::new(),
         mcp_path: None,
         launcher_proxy_id: None,
+        lean_windows: false,
     }
 }
 
@@ -291,6 +296,17 @@ mod tests {
         let again: Settings =
             serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
         assert_eq!(again.launcher_proxy_id.as_deref(), Some("p-1"));
+    }
+
+    #[test]
+    fn lighter_windows_are_off_until_asked_for_and_round_trip() {
+        let legacy: Settings = serde_json::from_str(r#"{"theme": "dark"}"#).unwrap();
+        assert!(!legacy.lean_windows);
+        assert!(!defaults().lean_windows);
+        let on: Settings = serde_json::from_str(r#"{"lean_windows": true}"#).unwrap();
+        assert!(on.lean_windows);
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(again.lean_windows);
     }
 
     fn scratch() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {

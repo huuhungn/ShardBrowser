@@ -241,6 +241,7 @@ const settings = {
   minimize_to_tray: true,
   launch_at_login: false,
   start_minimized: true,
+  lean_windows: false,
   api_enabled: true,
   api_port: 40325,
   mcp_path: "C:\\Users\\Example\\ShardX-MCP",

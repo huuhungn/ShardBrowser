@@ -5,6 +5,26 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: a profile whose language is set to Auto, or chosen in the profile editor,
+  now gets the `navigator.languages` list and `Accept-Language` header Chrome itself
+  builds for that language (for example `vi-VN,vi,fr-FR,fr,en-US,en`, or
+  `es-PE,es-419,es` for Peruvian Spanish) instead of one fixed English tail. Ported
+  from ProxyShard/ShardBrowser (MIT). Existing profiles with a fixed language keep
+  the list stored in them, also when other settings of the profile are edited; the
+  list is rebuilt only when the language itself is changed. `navigator.language` is
+  always the first entry of that list.
+- Fixed: existing Windows profiles now gain the WebGPU features the Chrome 158 engine
+  reports for their GPU (`subgroup-size-control` and `texture-compression-unaligned`),
+  copied once at the next start from the profile's library template for the same GPU.
+  A profile that claims Windows 10 does not take the two that only Windows 11 reports.
+  The list takes the template's order (then any feature only the profile has), like a
+  new profile's. Only `webgpu.features` is touched. Ported from
+  ProxyShard/ShardBrowser (MIT).
+- Added: an optional "Lighter browser windows" setting (Settings, off by default). When
+  on, every browser window starts with the engine's `--shardx-lean` switch, which uses
+  less memory per window and adds up across many open profiles. It applies the next
+  time a profile starts and never to headless starts. Ported from
+  ProxyShard/ShardBrowser v2.1.9 (MIT).
 - Fixed: restoring an encrypted profile backup on another Windows machine or user now
   brings back everything Chromium sealed with the profile's key, not only the cookies,
   saved passwords and cards the launcher re-keys itself (for example extension cookies
