@@ -8,6 +8,11 @@
 - Fixed: importing an extension now refuses an archive that is too large instead of
   trusting the sizes it declares: the file, each entry and the unpacked total are
   capped (256 MB, 128 MB and 512 MB), and so are a download and a .crx header.
+- Changed: the geo lookup behind launches, the real-IP guard and the proxy Test button
+  now asks ipwho.is (or ipapi.co, as chosen in Settings) over HTTPS and falls back to the
+  other one when it fails or is slow, all through the same proxy. Plain-HTTP ip-api.com is
+  no longer used (a saved choice of it counts as the default), so a proxy cannot forge the
+  exit IP the guard reads; an answer with no usable IP counts as a failure.
 
 ## v2.15.0
 
