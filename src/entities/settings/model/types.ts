@@ -24,6 +24,8 @@ export type Settings = {
   /** Profile's camera is ShardX's rather than the machine's. */
   camera_enabled?: boolean;
   show_profile_name?: boolean;
+  /** Start browser windows with the engine's lean switch: less memory per window. */
+  lean_windows?: boolean;
   /** Hide to the tray on close instead of quitting. */
   minimize_to_tray?: boolean;
   /** Appended to every launch, one per line. Applied last, so a repeat wins. */

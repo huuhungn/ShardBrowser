@@ -21,6 +21,7 @@ import {
 } from "../model/api";
 import { defaultForm, fromStored, toStored } from "../model/form";
 import { t } from "../../../shared/i18n";
+import { pollWhileVisible } from "../../../shared/lib/visiblePoll";
 
 const FOLDERS_KEY = "shardx-folders";
 
@@ -245,8 +246,8 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       }
     };
     tick();
-    const handle = setInterval(tick, 2000);
-    return () => { cancelled = true; clearInterval(handle); };
+    const stop = pollWhileVisible(tick, 2000);
+    return () => { cancelled = true; stop(); };
   },
 
   // DevTools handoff: automation users copy these constantly, so they are

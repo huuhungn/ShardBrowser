@@ -5,6 +5,7 @@ import {
 import { SyncIcon } from "../../shared/icons";
 import { dragWindowOnMouseDown } from "../../shared/lib/dragWindow";
 import { useT } from "../../shared/i18n";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 /** What a kind is called to a person, in the language on screen right now. */
 const labelFor = (t: ReturnType<typeof useT>): Record<string, string> => ({
@@ -40,8 +41,8 @@ export function HelperPanel({ profile }: { profile: string }) {
       } catch { void helperClose(); }
     };
     void tick();
-    const id = setInterval(tick, 1200);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollWhileVisible(() => void tick(), 1200);
+    return () => { alive = false; stop(); };
   }, [profile]);
 
   const kinds = [...new Set(fields.map((f) => f.kind))];

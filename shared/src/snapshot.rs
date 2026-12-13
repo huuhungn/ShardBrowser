@@ -6,6 +6,12 @@
 //! `unpack` extracts everything and rebuilds the `Cookies` DB encrypted with the
 //! DESTINATION machine's key — so a snapshot restores correctly across machines,
 //! including Mac↔Windows where the on-disk key is not portable.
+//!
+//! `pack_with_os_crypt_key` (used by the encrypted backup) additionally embeds the profile's
+//! raw Windows os_crypt key in the portable state; `unpack` wraps it for the destination user
+//! and makes it the restored profile's key, so data sealed with it that no step re-keys still
+//! opens. The archive never holds the `Local State` file itself, and the key is only safe
+//! inside a payload that is sealed before it is stored.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,14 +23,15 @@ use flate2::Compression;
 
 use crate::cookies;
 use crate::logins;
-use crate::oscrypt::LocalCrypt;
+use crate::oscrypt::{self, LocalCrypt};
 use crate::portable::{PortableState, PORTABLE_FILE};
 use crate::webdata;
 
 /// Relative-path prefixes excluded from snapshots (cache, transient state, and
 /// machine-bound files we reconstruct on restore).
 const EXCLUDE_PREFIXES: &[&str] = &[
-    // Machine-bound os_crypt key — the destination mints its own. Prefix-excluded
+    // Machine-bound os_crypt key — the destination mints its own, or wraps the one a backup
+    // carried inside its sealed portable state. Prefix-excluded
     // (not just the exact file) so a crafted `Local State/foo` can't create a
     // directory at the protected path and abort the restore.
     "Local State",
@@ -99,8 +106,19 @@ fn is_excluded(rel: &str) -> bool {
     )
 }
 
-/// Pack `udd` into compressed, portable snapshot bytes.
+/// Pack `udd` into compressed, portable snapshot bytes. The machine's os_crypt key stays behind.
 pub fn pack(udd: &Path) -> Result<Vec<u8>> {
+    pack_inner(udd, false)
+}
+
+/// [`pack`] that also carries the profile's raw os_crypt key (Windows only; elsewhere the same
+/// as `pack`), so a restore can give the destination the key the profile's data was sealed
+/// with. The bytes then hold a secret: only for a payload that is sealed before it is stored.
+pub fn pack_with_os_crypt_key(udd: &Path) -> Result<Vec<u8>> {
+    pack_inner(udd, true)
+}
+
+fn pack_inner(udd: &Path, with_os_crypt_key: bool) -> Result<Vec<u8>> {
     // A missing dir would pack as an empty profile (and `LocalCrypt::open`
     // would mint a `Local State` in it) instead of failing.
     if !udd.is_dir() {
@@ -128,8 +146,11 @@ pub fn pack(udd: &Path) -> Result<Vec<u8>> {
         cookies,
         logins,
         web_secrets,
+        os_crypt: with_os_crypt_key.then(|| crypt.portable_key()).flatten(),
     };
-    let state_json = serde_json::to_vec(&state)?;
+    // Wiped when dropped. Best-effort: the serializer may grow the buffer, and a freed
+    // earlier allocation is not wiped.
+    let state_json = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
 
     let gz = GzEncoder::new(Vec::new(), Compression::default());
     let mut tar = tar::Builder::new(gz);
@@ -184,6 +205,17 @@ fn add_dir(tar: &mut tar::Builder<GzEncoder<Vec<u8>>>, root: &Path, dir: &Path) 
 /// files no longer present in the snapshot (state deleted on another machine),
 /// which an in-place extract would have left behind.
 pub fn unpack(bytes: &[u8], udd: &Path) -> Result<PortableState> {
+    unpack_inner(bytes, udd, false)
+}
+
+/// [`unpack`] for bytes that came out of a sealed backup: a carried os_crypt key is also made
+/// the restored profile's key. A plain `unpack` ignores it, so a snapshot from any other source
+/// cannot choose the key a profile's secrets are protected with.
+pub fn unpack_with_os_crypt_key(bytes: &[u8], udd: &Path) -> Result<PortableState> {
+    unpack_inner(bytes, udd, true)
+}
+
+fn unpack_inner(bytes: &[u8], udd: &Path, adopt_key: bool) -> Result<PortableState> {
     let staging = sibling(udd, "incoming")?;
     let backup = sibling(udd, "backup")?;
 
@@ -204,7 +236,7 @@ pub fn unpack(bytes: &[u8], udd: &Path) -> Result<PortableState> {
 
     // Build the new tree fully in staging; on any error, tear it down and
     // leave the live udd as-is.
-    let state = match build_staging(bytes, udd, &staging) {
+    let state = match build_staging(bytes, udd, &staging, adopt_key) {
         Ok(s) => s,
         Err(e) => {
             remove_path(&staging);
@@ -298,7 +330,12 @@ impl<R: std::io::Read> std::io::Read for LimitReader<R> {
 /// `Local State` key so cookies re-encrypt to the same key this machine
 /// already uses (matters on Windows, where the key lives in `Local State`;
 /// on macOS/Linux the key is fixed and this is a harmless no-op).
-fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableState> {
+fn build_staging(
+    bytes: &[u8],
+    udd: &Path,
+    staging: &Path,
+    adopt_key: bool,
+) -> Result<PortableState> {
     // Hard backstop: cap the total decompressed bytes tar may read (see
     // LimitReader). Per-entry checks below fail earlier with clearer errors.
     let cap = expand_cap(bytes.len());
@@ -390,7 +427,9 @@ fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableSta
             if size > MAX_PORTABLE_BYTES {
                 bail!("snapshot portable state exceeds {MAX_PORTABLE_BYTES} bytes — refusing");
             }
-            let mut s = String::new();
+            // May hold the os_crypt key as decimal digits: wiped when dropped. Sized up front
+            // (size is capped above) so a growing buffer never leaves an unwiped copy behind.
+            let mut s = zeroize::Zeroizing::new(String::with_capacity(size as usize));
             e.read_to_string(&mut s)?;
             // A corrupt portable blob must fail loudly — treating it as empty
             // would rebuild an EMPTY cookie DB, silently wiping the login state.
@@ -438,12 +477,19 @@ fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableSta
         bail!("snapshot is missing its portable state (shardx-portable.json) — refusing");
     }
 
-    // Carry over this machine's existing os_crypt key (if any) so we don't
-    // orphan already-encrypted local data (e.g. Web Data autofill) behind a
-    // freshly-minted key. Snapshots deliberately exclude Local State.
+    // Carry over this machine's existing os_crypt key (if any): it is the key the data below is
+    // re-keyed to, unless the backup carried the profile's own (adopted further down).
+    // Snapshots deliberately exclude Local State.
     let live_ls = udd.join("Local State");
     if live_ls.exists() {
         std::fs::copy(&live_ls, staging.join("Local State")).context("carry over Local State")?;
+    }
+
+    // A backup that carried the profile's own key: wrap it for this user and make it the key
+    // of the restored profile, so data no step below re-keys opens too. Without one (an older
+    // backup, another OS) the key carried over above stays and everything is re-keyed to it.
+    if let Some(key) = state.os_crypt.as_ref().filter(|_| adopt_key) {
+        oscrypt::adopt_portable_key(staging, key).context("restore the profile's os_crypt key")?;
     }
 
     // Rebuild cookies encrypted with THIS machine's key.
@@ -569,6 +615,177 @@ mod tests {
     use super::*;
     use crate::portable::PortableCookie;
 
+    /// A profile with data Chromium sealed with its os_crypt key that no step re-keys (a stand-in
+    /// for extension cookies or a sign-in token), and a destination that has a key of its own.
+    #[cfg(target_os = "windows")]
+    fn keyed_source_and_destination(name: &str) -> (PathBuf, PathBuf, Vec<u8>) {
+        let base =
+            std::env::temp_dir().join(format!("shardx-snap-key-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        std::fs::create_dir_all(src.join("Default/Sync Data")).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let raw = LocalCrypt::open(&src)
+            .unwrap()
+            .encrypt_secret(b"raw-sign-in-token");
+        std::fs::write(src.join("Default/Sync Data/raw.bin"), &raw).unwrap();
+        // The destination already has a key (and other state) of its own.
+        LocalCrypt::open(&dst).unwrap();
+        (src, dst, raw)
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn without_the_carried_key_the_destination_keeps_its_own_and_raw_data_stays_sealed() {
+        let (src, dst, raw) = keyed_source_and_destination("without");
+        let state = unpack(&pack(&src).unwrap(), &dst).unwrap();
+        assert!(state.os_crypt.is_none());
+        assert!(LocalCrypt::open(&dst)
+            .unwrap()
+            .decrypt_secret(&raw)
+            .is_none());
+        let _ = std::fs::remove_dir_all(src.parent().unwrap());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_carried_key_opens_raw_sealed_data_after_the_restore_and_is_never_plain_on_disk() {
+        let (src, dst, raw) = keyed_source_and_destination("with");
+        let key = LocalCrypt::open(&src)
+            .unwrap()
+            .portable_key()
+            .unwrap()
+            .key
+            .clone();
+        let mut ls: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dst.join("Local State")).unwrap()).unwrap();
+        ls["profile"] = serde_json::json!({ "info_cache": {} });
+        std::fs::write(dst.join("Local State"), ls.to_string()).unwrap();
+
+        let bytes = pack_with_os_crypt_key(&src).unwrap();
+        // A plain unpack never lets a snapshot choose the key.
+        let plain_dst = dst.with_file_name("plain-dst");
+        std::fs::create_dir_all(&plain_dst).unwrap();
+        LocalCrypt::open(&plain_dst).unwrap();
+        unpack(&bytes, &plain_dst).unwrap();
+        assert!(LocalCrypt::open(&plain_dst)
+            .unwrap()
+            .decrypt_secret(&raw)
+            .is_none());
+
+        let state = unpack_with_os_crypt_key(&bytes, &dst).unwrap();
+        assert!(state.os_crypt.is_some());
+
+        let opened = LocalCrypt::open(&dst).unwrap();
+        assert_eq!(opened.portable_key().unwrap().key, key, "the profile's key");
+        assert_eq!(
+            opened.decrypt_secret(&raw).as_deref(),
+            Some(&b"raw-sign-in-token"[..])
+        );
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dst.join("Local State")).unwrap()).unwrap();
+        assert!(
+            after["profile"]["info_cache"].is_object(),
+            "the destination's other state stays"
+        );
+
+        // Nothing on disk holds the key in the clear: the file is DPAPI-wrapped.
+        fn holds(dir: &Path, key: &[u8]) -> bool {
+            std::fs::read_dir(dir).unwrap().flatten().any(|e| {
+                let p = e.path();
+                if p.is_dir() {
+                    holds(&p, key)
+                } else {
+                    std::fs::read(&p)
+                        .unwrap()
+                        .windows(key.len())
+                        .any(|w| w == key)
+                }
+            })
+        }
+        assert!(!holds(&dst, &key));
+        assert!(!holds(&dst, &serde_json::to_vec(&key).unwrap()));
+        assert!(!dst.join(PORTABLE_FILE).exists());
+        let _ = std::fs::remove_dir_all(src.parent().unwrap());
+    }
+
+    /// The restored cookies and logins must open with the adopted key. They are written after
+    /// the key is adopted; sealing them first with the destination's own key would leave them
+    /// unreadable once the carried key replaces it.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cookies_and_logins_are_sealed_with_the_adopted_key_not_the_destinations_own() {
+        let base = std::env::temp_dir().join(format!("shardx-snap-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        std::fs::create_dir_all(src.join("Default")).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let scrypt = LocalCrypt::open(&src).unwrap();
+        cookies::write(
+            &cookies::cookies_db_path(&src),
+            &scrypt,
+            &[PortableCookie {
+                domain: ".example.com".into(),
+                name: "sid".into(),
+                value: "SRC-COOKIE".into(),
+                path: "/".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        {
+            let conn = rusqlite::Connection::open(logins::login_data_path(&src)).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE logins (origin_url TEXT, username_value TEXT, \
+                 password_value BLOB, signon_realm TEXT);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO logins VALUES ('https://site.test/', 'alice', ?1, 'https://site.test/')",
+                rusqlite::params![scrypt.encrypt_secret(b"SRC-PASSWORD")],
+            )
+            .unwrap();
+        }
+        // The destination already has a key of its own, different from the source's.
+        let own = LocalCrypt::open(&dst)
+            .unwrap()
+            .portable_key()
+            .unwrap()
+            .key
+            .clone();
+        let bytes = pack_with_os_crypt_key(&src).unwrap();
+        unpack_with_os_crypt_key(&bytes, &dst).unwrap();
+
+        let after = LocalCrypt::open(&dst).unwrap();
+        assert_ne!(
+            after.portable_key().unwrap().key,
+            own,
+            "the key was adopted"
+        );
+        let cookies = cookies::read(&cookies::cookies_db_path(&dst), &after).unwrap();
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0].value, "SRC-COOKIE");
+        let logins = logins::read(&logins::login_data_path(&dst), &after).unwrap();
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].password_value, b"SRC-PASSWORD");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_a_pack_that_asks_for_the_key_carries_it() {
+        let base = std::env::temp_dir().join(format!("shardx-snap-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        std::fs::create_dir_all(src.join("Default")).unwrap();
+        std::fs::write(src.join("Default/Preferences"), b"{}").unwrap();
+        let plain = unpack(&pack(&src).unwrap(), &base.join("a")).unwrap();
+        assert!(plain.os_crypt.is_none());
+        let asked = unpack(&pack_with_os_crypt_key(&src).unwrap(), &base.join("b")).unwrap();
+        // Only a platform with a per-profile key has one to carry.
+        assert_eq!(asked.os_crypt.is_some(), cfg!(target_os = "windows"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn pack_unpack_excludes_cache_and_keeps_cookies() {
         let base = std::env::temp_dir().join(format!("shardx-snap-{}", std::process::id()));
@@ -685,6 +902,7 @@ mod tests {
             cookies: vec![],
             logins: vec![],
             web_secrets: vec![],
+            os_crypt: None,
         };
         let state_json = serde_json::to_vec(&state).unwrap();
         let mut ph = tar::Header::new_gnu();

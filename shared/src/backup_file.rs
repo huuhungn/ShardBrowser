@@ -108,8 +108,11 @@ fn seal_with_fkek(
     fkek: &[u8; 32],
     salt: [u8; BACKUP_SALT_LEN],
 ) -> Result<SealedProfile> {
-    let plaintext = snapshot::pack(udd).context("pack profile for backup")?;
-    let fkek = *fkek;
+    let plaintext = zeroize::Zeroizing::new(
+        snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?,
+    );
+    // A copy of the passphrase-derived key must not outlive this call.
+    let fkek = zeroize::Zeroizing::new(*fkek);
 
     // Per-backup secrets, all from the OS CSPRNG. None of these are reused
     // across backups, so a repeated passphrase never repeats a keystream.
@@ -190,10 +193,12 @@ pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
     // Recover into memory. See the module note: `open` can emit plaintext
     // before it detects truncation, so nothing may touch the profile until
     // this returns Ok.
-    let mut plaintext = Vec::new();
+    // The body is never smaller than the plaintext it seals, so sizing to it avoids
+    // reallocation copies that would leave unwiped plaintext on the heap.
+    let mut plaintext = zeroize::Zeroizing::new(Vec::with_capacity(body.len()));
     backup::open(
         &mut Cursor::new(body),
-        &mut plaintext,
+        &mut *plaintext,
         &fkek,
         &signing_key_id(&vk),
     )
@@ -201,7 +206,7 @@ pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
         anyhow!("could not open backup — wrong passphrase, or the file is damaged: {e}")
     })?;
 
-    snapshot::unpack(&plaintext, udd).context("restore profile from backup")?;
+    snapshot::unpack_with_os_crypt_key(&plaintext, udd).context("restore profile from backup")?;
     Ok(plaintext.len() as u64)
 }
 
@@ -280,6 +285,53 @@ mod tests {
     fn sample_profile(dir: &Path) {
         fs::create_dir_all(dir.join("Default")).expect("mkdir");
         fs::write(dir.join("Default").join("Preferences"), b"{\"k\":1}").expect("write");
+    }
+
+    /// A backup carries the profile's os_crypt key inside the sealed payload only, and the
+    /// restore wraps it for this user: raw data the profile sealed opens, and no byte of the
+    /// key sits in the backup file or in the restored tree.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_backup_carries_the_os_crypt_key_only_inside_the_seal() {
+        use crate::oscrypt::LocalCrypt;
+        let tmp = std::env::temp_dir().join(format!("shx-backup-key-{}", std::process::id()));
+        let (src, dst) = (tmp.join("src"), tmp.join("dst"));
+        let _ = fs::remove_dir_all(&tmp);
+        sample_profile(&src);
+        let crypt = LocalCrypt::open(&src).expect("source key");
+        let key = crypt.portable_key().expect("a Windows key").key.clone();
+        let raw = crypt.encrypt_secret(b"raw-sign-in-token");
+        fs::write(src.join("Default").join("raw.bin"), &raw).expect("write raw");
+        fs::create_dir_all(&dst).expect("mkdir");
+        LocalCrypt::open(&dst).expect("a key of the destination's own");
+
+        let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        // The key sits in the payload as JSON digits, so look for that form too, and prove the
+        // file is sealed rather than a bare snapshot.
+        let as_json = serde_json::to_vec(&key).unwrap();
+        for form in [key.as_slice(), as_json.as_slice()] {
+            assert!(
+                !sealed.bytes.windows(form.len()).any(|w| w == form),
+                "the key must not be readable in the file"
+            );
+        }
+        assert!(
+            snapshot::unpack(&sealed.bytes, &tmp.join("probe")).is_err(),
+            "the file is not a bare snapshot"
+        );
+        open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
+        assert!(
+            !dst.join("shardx-portable.json").exists(),
+            "the portable state is never written to the profile"
+        );
+
+        let restored = LocalCrypt::open(&dst).expect("restored key");
+        assert_eq!(restored.portable_key().unwrap().key, key);
+        assert_eq!(
+            restored.decrypt_secret(&raw).as_deref(),
+            Some(&b"raw-sign-in-token"[..])
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     /// A backup opens with its passphrase and with no other.
