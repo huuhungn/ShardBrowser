@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 
 export const PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
-export const CHROMIUM_VERSION = "158.0.8127.36";
+export const CHROMIUM_VERSION = "159.0.8154.58";
 /** This SDK's own version, compared against the manifest's `min_sdk_version`. */
 export const SDK_VERSION = "2.1.0";
 // Version manifest (GitHub raw) — one tiny GET yields every archive's current

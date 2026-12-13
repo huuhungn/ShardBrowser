@@ -368,6 +368,7 @@
   "launch.listBadString": "Một mục trong {label} quá dài hoặc có ký tự không hợp lệ",
   "launch.listNotArray": "Thiết lập {label} bị hỏng",
   "launch.listNotStrings": "Mọi mục trong {label} phải là chữ",
+  "launch.linuxProxyEngineCrash": "Profile này dùng vân tay Linux kèm proxy, và lõi trình duyệt đang cài bị lỗi (crash) với tổ hợp đó nên tạm thời không cho khởi động. Hãy dùng vân tay Windows hoặc macOS, hoặc gỡ proxy.",
   "launch.nothingLaunched": "Không có gì khởi động được — {reasons}",
   "launch.optionsInvalid": "Thiết lập khởi động của hồ sơ này không hợp lệ",
   "launch.optionsNotObject": "Thiết lập khởi động của hồ sơ này bị hỏng",

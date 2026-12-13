@@ -139,6 +139,30 @@ fn fill_window_from_screen(raw: &mut serde_json::Map<String, serde_json::Value>)
     );
 }
 
+/// Engines that crash when a profile claiming Linux starts behind a proxy
+/// (ProxyShard/ShardBrowser#234: chrome.exe exits 0x80000003). Keyed on the
+/// engine version, so a fixed engine lifts the block without a launcher release.
+const LINUX_PROXY_CRASH_ENGINES: &[&str] = &["159.0.8154.58", "159.0.8154.59"];
+
+/// Whether a start must be refused: a Linux desktop claim behind a proxy, on an
+/// engine in `LINUX_PROXY_CRASH_ENGINES`. An unknown engine is not blocked.
+fn linux_proxy_crashes_engine(
+    config: &serde_json::Map<String, Value>,
+    has_proxy: bool,
+    engine: Option<&str>,
+) -> bool {
+    let platform = config
+        .get("navigator")
+        .and_then(|n| n.get("platform"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // Android says Linux too, and a phone is not what crashes.
+    let linux_desktop = (platform.starts_with("linux") || platform.starts_with("x11"))
+        && !crate::runtime::claims_mobile(config);
+    has_proxy && linux_desktop && engine.is_some_and(|e| LINUX_PROXY_CRASH_ENGINES.contains(&e))
+}
+
 pub async fn launch_profile(
     profile_id: &str,
     enable_cdp: bool,
@@ -171,6 +195,15 @@ pub async fn launch_profile_synced(
 
     // Stored proxy by id, else ephemeral inline (quick profiles, not in store).
     let bound_proxy = proxy::bound_to(&stored.meta)?;
+    // Only the engine this launcher installed has a known version; a browser path
+    // the operator set is not judged.
+    let engine = crate::runtime::binary_path()
+        .ok()
+        .filter(|managed| *managed == bin)
+        .and_then(|_| crate::runtime::engine_version());
+    if linux_proxy_crashes_engine(&stored.config, bound_proxy.is_some(), engine.as_deref()) {
+        anyhow::bail!(crate::errcode::code("launch.linuxProxyEngineCrash"));
+    }
 
     // Live UDP probe; QUIC/WebRTC gating uses current capability not stale cache.
     let proxy_udp_ok = if let Some(p) = bound_proxy.as_ref() {
@@ -1146,6 +1179,57 @@ mod missing_proxy_tests {
             crate::errcode::has_code(&err, "proxy.boundProxyMissing"),
             "{err}"
         );
+    }
+}
+
+#[cfg(test)]
+mod linux_proxy_tests {
+    use super::linux_proxy_crashes_engine as blocked;
+    use serde_json::json;
+
+    fn config(platform: &str) -> serde_json::Map<String, serde_json::Value> {
+        json!({ "navigator": { "platform": platform } })
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn a_linux_profile_behind_a_proxy_is_refused_on_a_crashing_engine() {
+        for engine in ["159.0.8154.58", "159.0.8154.59"] {
+            assert!(blocked(&config("Linux x86_64"), true, Some(engine)));
+            assert!(blocked(&config("Linux"), true, Some(engine)));
+        }
+    }
+
+    #[test]
+    fn everything_else_still_starts() {
+        // Another OS, with a proxy, on a crashing engine.
+        for platform in ["Windows", "Win32", "MacIntel", "macOS"] {
+            assert!(!blocked(&config(platform), true, Some("159.0.8154.58")));
+        }
+        // No proxy.
+        assert!(!blocked(
+            &config("Linux x86_64"),
+            false,
+            Some("159.0.8154.58")
+        ));
+        // Another engine, or one that is not known.
+        assert!(!blocked(
+            &config("Linux x86_64"),
+            true,
+            Some("158.0.8127.36")
+        ));
+        assert!(!blocked(
+            &config("Linux x86_64"),
+            true,
+            Some("159.0.8154.60")
+        ));
+        assert!(!blocked(&config("Linux x86_64"), true, None));
+        // A phone says Linux too.
+        let mut phone = config("Linux armv8l");
+        phone.insert("client_hints".into(), json!({ "mobile": true }));
+        assert!(!blocked(&phone, true, Some("159.0.8154.58")));
     }
 }
 

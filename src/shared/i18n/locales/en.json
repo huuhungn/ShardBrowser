@@ -368,6 +368,7 @@
   "launch.listBadString": "An entry in {label} is too long or has invalid characters",
   "launch.listNotArray": "The {label} setting is damaged",
   "launch.listNotStrings": "Every entry in {label} must be text",
+  "launch.linuxProxyEngineCrash": "This profile claims Linux and uses a proxy, and the installed browser engine crashes on that combination, so the start is blocked for now. Use a Windows or macOS fingerprint, or remove the proxy.",
   "launch.nothingLaunched": "Nothing started — {reasons}",
   "launch.optionsInvalid": "This profile's start-up settings are not valid",
   "launch.optionsNotObject": "This profile's start-up settings are damaged",
