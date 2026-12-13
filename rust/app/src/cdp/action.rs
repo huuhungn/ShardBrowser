@@ -121,14 +121,14 @@ enum Attempt<'a> {
 }
 
 const CHECK_STATES: &str =
-    "async (injected, node, states) => injected.checkElementStates(node, states)";
+    "async (injected, node, states) => injected.checkElementStates(node, states, true)";
 const FILL: &str = r#"async (injected, node, value) => {
-  const checkResult = await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
+  const checkResult = await injected.checkElementStates(node, ["visible", "enabled", "editable"], true);
   if (checkResult) return checkResult;
   return injected.fill(node, value);
 }"#;
 const SELECT: &str = r#"async (injected, node, optionsToSelect) => {
-  const checkResult = await injected.checkElementStates(node, ["visible", "enabled"]);
+  const checkResult = await injected.checkElementStates(node, ["visible", "enabled"], true);
   if (checkResult) return checkResult;
   return injected.selectOptions(node, optionsToSelect);
 }"#;

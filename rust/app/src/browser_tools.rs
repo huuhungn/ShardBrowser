@@ -62,11 +62,11 @@ const INPUT_VALUE: &str = r#"(injectedScript, elements) => {
   return element.value;
 }"#;
 /// `locator.isVisible()` on `first()`: no waiting, false without a match.
-const IS_VISIBLE: &str = "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches";
+const IS_VISIBLE: &str = "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible', true).matches";
 /// `_elementState` for `isEnabled`/`isChecked`: throws where Playwright does (index.js turns
 /// any error into false).
 const ELEMENT_STATE: &str = r#"(injected, elements, state) => {
-  const r = injected.elementState(elements[0], state);
+  const r = injected.elementState(elements[0], state, true);
   if (r.received === "error:notconnected") throw injected.createStacklessError("Element is not attached to the DOM");
   return r.matches;
 }"#;
@@ -82,7 +82,7 @@ const LOCAL_STORAGE: &str = r#"({ action, key, value }) => {
         return "ok";
       }"#;
 const CHECK_VISIBLE_STABLE: &str =
-    r#"function(node) { return this.checkElementStates(node, ["visible", "stable"]); }"#;
+    r#"function(node) { return this.checkElementStates(node, ["visible", "stable"], true); }"#;
 const ARIA_SNAPSHOT: &str = r#"(injected, elements, depth) => injected.ariaSnapshot(elements[0], depth ? { mode: "default", depth } : { mode: "default" })"#;
 
 struct Ctx {
@@ -262,7 +262,7 @@ async fn challenge_status(c: &Ctx, headers: Option<&Value>) -> Value {
             "locator.isVisible",
             "iframe[src*=\"challenges.cloudflare.com\"], .cf-turnstile >> nth=0",
             Search::Custom,
-            "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches",
+            "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible', true).matches",
             Value::Null,
         )
     );
@@ -1478,6 +1478,12 @@ async fn target_of(
 
 const VIEWPORT: &str = "() => [window.innerWidth, window.innerHeight]";
 
+/// Width and height from a serialized `VIEWPORT` result.
+fn viewport_wh(v: &Value) -> Option<(f64, f64)> {
+    let v = cdp::eval::to_json(v).ok()??;
+    Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))
+}
+
 /// `ensurePointer`: a pointer resting away from any target (a glide that starts on what it
 /// aims at has no trajectory), placed from the viewport size or 1280x800 when unreadable.
 async fn ensure_pointer(c: &Ctx, m: &Motion) -> Result<(), String> {
@@ -1488,8 +1494,10 @@ async fn ensure_pointer(c: &Ctx, m: &Motion) -> Result<(), String> {
         Ok(frame) => c.evaluate(&frame, VIEWPORT, true).await.ok().flatten(),
         Err(_) => None,
     };
-    let wh = |v: &Value| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?));
-    let (w, h) = size.as_ref().and_then(wh).unwrap_or((1280.0, 800.0));
+    let (w, h) = size
+        .as_ref()
+        .and_then(viewport_wh)
+        .unwrap_or((1280.0, 800.0));
     let rest = json!({ "x": js::num(js::round(w * 0.15)), "y": js::num(js::round(h * 0.8)) });
     m.send(&c.browser, "Motion.createPointer", rest).await?;
     m.set_pointer(true);
@@ -1930,6 +1938,12 @@ async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_reads_the_tagged_array_the_utility_script_returns() {
+        assert_eq!(viewport_wh(&json!(["a", 800, 600])), Some((800.0, 600.0)));
+        assert_eq!(viewport_wh(&json!({"v": "undefined"})), None);
+    }
 
     #[tokio::test]
     async fn detached_work_ends_after_its_call_is_cancelled() {
