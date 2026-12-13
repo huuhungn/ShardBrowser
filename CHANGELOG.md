@@ -2,6 +2,8 @@
 
 ## v2.14.1
 
+Engine 159 support with a temporary block for Linux profiles behind a proxy, plus five launcher fixes ported or adapted from upstream v2.1.9.
+
 - Engine: the launcher now knows Chromium 159.0.8154.58 (upstream v2.1.9) as
   the engine it installs. The manifest moves in a separate change, after the
   launcher that carries this one is released.
@@ -17,6 +19,23 @@
 - Action needed before the engine 159 manifest lands: launchers 2.11.1 and
   older should update first. They migrate profiles to 159 fingerprints while
   still running engine 158.
+- Automation: a run whose step keeps failing at once (for example a `wait`
+  with a bad value and `on_fail: next` in "hours" mode) no longer spins the
+  runner at 100% CPU. Failing passes are paced, and the run stops after 100
+  failures in a row.
+- Automation API: the save and run routes accept project bodies up to 16 MiB
+  instead of 2 MB, so large projects no longer fail with HTTP 413
+  (ProxyShard/ShardBrowser#240).
+- Proxy check: UDP counts as relayed only when the proxy returns the answer to
+  the probe's own STUN request. The request is retried, and a Windows "port
+  unreachable" reply no longer ends the probe early.
+- Fingerprints: a new or cloned profile that gets a Windows 10 platform version
+  drops the three WebGPU features Chrome on Windows 10 never reports
+  (`subgroup-size-control`, `texture-compression-unaligned`,
+  `atomic-vec2u-min-max`).
+- Fingerprints: a template whose WebGPU subgroup size range leaves out the host
+  GPU's real size is marked incompatible, since the engine cannot hide the real
+  size from WGSL (ProxyShard/ShardBrowser#236).
 
 ## v2.14.0
 
