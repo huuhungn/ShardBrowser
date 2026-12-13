@@ -100,6 +100,10 @@ pub struct Change {
 /// A new IP in the same country is not news: rotating proxies do that. A look
 /// that cannot name the country, after the launch could, says nothing.
 pub fn change_between(base: &Place, now: &Place) -> Option<Change> {
+    // The same exit cannot move: two geo databases may still disagree on its country.
+    if !base.ip.is_empty() && same_ip(&base.ip, &now.ip) {
+        return None;
+    }
     if !base.code.is_empty() {
         if now.code.is_empty() {
             return None;
@@ -224,7 +228,9 @@ pub async fn direct_ips() -> Vec<String> {
     // instead of sending one per profile.
     let mut slot = DIRECT.lock().await;
     if let Some((at, ips)) = slot.as_ref() {
-        let ttl = if ips.is_empty() {
+        // A family that did not answer is asked again soon: a proxy may exit on
+        // exactly that family, and a transient miss must not hide it for long.
+        let ttl = if ips.len() < 2 {
             DIRECT_FAILED_TTL
         } else {
             DIRECT_TTL
@@ -576,6 +582,13 @@ mod tests {
         );
         // A rotating proxy: new address, same country.
         assert!(change_between(&base, &place("3.3.3.3", "US")).is_none());
+    }
+
+    #[test]
+    fn the_same_exit_named_another_country_is_not_a_change() {
+        // Two geo providers disagreeing about one IP must not read as a move.
+        let base = place("1.1.1.1", "NL");
+        assert!(change_between(&base, &place("1.1.1.1", "DE")).is_none());
     }
 
     #[test]
