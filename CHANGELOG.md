@@ -13,7 +13,10 @@
   are never checked, and a failed lookup of this computer's own address does not
   block. The Automation API's `POST /profiles/{id}/start` answers `409` with
   `code: launch.exitIpIsRealIp`; `allow_real_ip=true` (query or body) launches
-  that once.
+  that once. The check compares both IPv4 and IPv6 addresses of this computer.
+  Bulk and synchronised launches list a blocked profile as an error; start it
+  on its own (or turn the check off in its row menu) to choose how to open it.
+  Imported profiles always arrive with the check on.
 - Proxy location warning: while a proxied profile runs, the launcher looks at
   its exit every 10 minutes and when the window gains focus (at most once per 2
   minutes per profile). If the exit moves to another country, one

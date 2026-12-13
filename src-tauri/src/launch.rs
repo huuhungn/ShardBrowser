@@ -286,12 +286,12 @@ pub async fn launch_profile_synced(
     let leak_check = stored.meta.leak_check.unwrap_or(true);
     let own_ip_lookup = async {
         if bound_proxy.is_some() && leak_check && !allow_real_ip {
-            exit_guard::direct_ip().await
+            exit_guard::direct_ips().await
         } else {
-            None
+            Vec::new()
         }
     };
-    let (proxy_udp_ok, exit_geo, own_ip) = tokio::join!(udp_probe, exit_lookup, own_ip_lookup);
+    let (proxy_udp_ok, exit_geo, own_ips) = tokio::join!(udp_probe, exit_lookup, own_ip_lookup);
     // A proxy whose lookup failed is not stopped here: that is how it has always
     // been, and a failed own-IP lookup proves nothing, so it lets the launch go.
     if exit_guard::blocks_launch(
@@ -299,11 +299,11 @@ pub async fn launch_profile_synced(
         leak_check,
         allow_real_ip,
         exit_geo.as_ref().map(|g| g.ip.as_str()),
-        own_ip.as_deref(),
+        &own_ips,
     ) {
         anyhow::bail!(crate::errcode::code_with(
             "launch.exitIpIsRealIp",
-            &[("ip", own_ip.as_deref().unwrap_or_default())],
+            &[("ip", exit_geo.as_ref().map_or("", |g| g.ip.as_str()))],
         ));
     }
 
@@ -597,8 +597,10 @@ pub async fn launch_profile_synced(
         Some(udd.clone()),
     );
     drop(launch_claim);
-    if let Some(p) = bound_proxy.as_ref() {
-        exit_guard::watch(profile_id, p, exit_geo.as_ref());
+    match bound_proxy.as_ref() {
+        Some(p) => exit_guard::watch(profile_id, p, exit_geo.as_ref()),
+        // Started again without a proxy: nothing left to watch.
+        None => exit_guard::unwatch(profile_id),
     }
 
     let cdp = if enable_cdp {

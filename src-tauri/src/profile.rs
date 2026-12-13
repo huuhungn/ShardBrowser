@@ -33,7 +33,12 @@ pub struct ProfileMeta {
     #[serde(default)]
     pub tags: Vec<String>,
     /// Whether a launch stops when the proxy exits from this computer's own IP.
+    #[serde(default = "default_true")]
     pub leak_check: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// On-disk `<profiles_dir>/<id>.json`: FingerprintConfig + `_meta` envelope.
@@ -321,6 +326,8 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
     let mut batch_names: Vec<String> = Vec::with_capacity(profiles.len());
     for stored in profiles.iter_mut() {
         stored.meta.id.clear();
+        // An imported profile always starts with the real-IP guard on.
+        stored.meta.leak_check = None;
         let normalized = normalize_profile_name(stored_profile_name(stored))?;
         if existing
             .iter()
@@ -1562,6 +1569,19 @@ mod tests {
 
     fn tags_of(id: &str) -> Vec<String> {
         load_raw(id).unwrap().meta.tags
+    }
+
+    #[test]
+    fn an_imported_profile_never_arrives_with_the_real_ip_guard_off() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let mut incoming = StoredProfile::default();
+        incoming.meta.leak_check = Some(false);
+        incoming
+            .config
+            .insert("name".into(), serde_json::Value::String("Imported".into()));
+        let mut batch = [incoming];
+        prepare_import_batch(&mut batch).unwrap();
+        assert_eq!(batch[0].meta.leak_check, None);
     }
 
     #[test]

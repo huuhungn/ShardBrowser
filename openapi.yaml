@@ -450,8 +450,10 @@ paths:
         - name: allow_real_ip
           in: query
           required: false
-          description: Same as the body field of that name.
-          schema: { type: boolean, default: false }
+          description: |
+            Same as the body field of that name. Accepts `true`, `false`, `1`,
+            `0`, `yes` and `no`, in any case.
+          schema: { type: string, default: "false" }
       requestBody:
         required: false
         description: Optional. Empty body launches headed.
@@ -465,11 +467,15 @@ paths:
                   default: false
                   description: Launch headless (--headless=new).
                 allow_real_ip:
-                  type: boolean
                   default: false
                   description: |
                     Launch this once even if the proxy exits from this
                     computer's own IP address (`launch.exitIpIsRealIp`).
+                    A boolean, or the text or number forms `1`, `0`, `yes`, `no`.
+                  oneOf:
+                    - { type: boolean }
+                    - { type: string }
+                    - { type: integer }
       responses:
         "200":
           description: Launched.

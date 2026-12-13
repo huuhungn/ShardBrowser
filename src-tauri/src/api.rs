@@ -583,6 +583,29 @@ mod temp_profile_tests {
     }
 
     #[test]
+    fn allow_real_ip_accepts_the_usual_spellings() {
+        let query = |v: &str| {
+            axum::extract::Query::<super::StartQuery>::try_from_uri(
+                &format!("http://x/?allow_real_ip={v}").parse().unwrap(),
+            )
+            .map(|q| q.0.allow_real_ip)
+        };
+        for yes in ["true", "TRUE", "1", "yes", "Yes"] {
+            assert!(query(yes).unwrap(), "{yes}");
+        }
+        for no in ["false", "False", "0", "no", "NO"] {
+            assert!(!query(no).unwrap(), "{no}");
+        }
+        assert!(query("maybe").is_err());
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": true}"#).unwrap();
+        assert!(body.allow_real_ip);
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": "yes"}"#).unwrap();
+        assert!(body.allow_real_ip);
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": 0}"#).unwrap();
+        assert!(!body.allow_real_ip);
+    }
+
+    #[test]
     fn the_exit_ip_guard_answers_conflict_and_the_spec_names_the_override() {
         let blocked = anyhow::anyhow!(crate::errcode::code_with(
             "launch.exitIpIsRealIp",
@@ -911,14 +934,40 @@ async fn delete_folder_ep(
 struct StartReq {
     #[serde(default)]
     headless: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_flag")]
     allow_real_ip: bool,
 }
 
 #[derive(Deserialize, Default)]
 struct StartQuery {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_flag")]
     allow_real_ip: bool,
+}
+
+/// `true`/`false`, `1`/`0`, `yes`/`no`, in any case: a script writing
+/// `?allow_real_ip=1` is not sent away with a 400.
+fn parse_flag(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn lenient_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Bool(bool),
+        Int(i64),
+        Text(String),
+    }
+    match Raw::deserialize(d)? {
+        Raw::Bool(b) => Some(b),
+        Raw::Int(n) => parse_flag(&n.to_string()),
+        Raw::Text(s) => parse_flag(&s),
+    }
+    .ok_or_else(|| serde::de::Error::custom("expected true, false, 1, 0, yes or no"))
 }
 
 /// Launch with CDP; body `{ "headless": true }` opt-in. `allow_real_ip=true`,

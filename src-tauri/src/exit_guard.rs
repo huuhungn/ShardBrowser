@@ -11,7 +11,7 @@
 use crate::{process::Tracker, profile, proxy};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -28,31 +28,34 @@ const FOCUS_DEBOUNCE: Duration = Duration::from_secs(2 * 60);
 
 // ---- decisions ----
 
+/// The same address however it is written: an IPv4 address carried inside an
+/// IPv6 one (`::ffff:1.2.3.4`) is that IPv4 address.
 fn same_ip(a: &str, b: &str) -> bool {
     let (a, b) = (a.trim(), b.trim());
     if a.is_empty() || b.is_empty() {
         return false;
     }
     match (a.parse::<IpAddr>(), b.parse::<IpAddr>()) {
-        (Ok(x), Ok(y)) => x == y,
+        (Ok(x), Ok(y)) => x.to_canonical() == y.to_canonical(),
         _ => a.eq_ignore_ascii_case(b),
     }
 }
 
 /// Whether the launch must stop: a proxied profile whose proxy exits from this
-/// computer's own address. A lookup that failed (`None`) never blocks, since
-/// nothing was shown to be equal; a profile without a proxy is never checked.
+/// computer's own address, over either IP family. A lookup that failed (no
+/// address) never blocks, since nothing was shown to be equal; a profile without
+/// a proxy is never checked.
 pub fn blocks_launch(
     has_proxy: bool,
     check_on: bool,
     allow_real_ip: bool,
     exit_ip: Option<&str>,
-    direct_ip: Option<&str>,
+    own_ips: &[String],
 ) -> bool {
     has_proxy
         && check_on
         && !allow_real_ip
-        && matches!((exit_ip, direct_ip), (Some(e), Some(d)) if same_ip(e, d))
+        && exit_ip.is_some_and(|e| own_ips.iter().any(|own| same_ip(e, own)))
 }
 
 /// Where a profile's traffic comes out.
@@ -90,9 +93,13 @@ pub struct Change {
 }
 
 /// A move to another country; or, when a country is unknown, to another IP.
-/// A new IP in the same country is not news: rotating proxies do that.
+/// A new IP in the same country is not news: rotating proxies do that. A look
+/// that cannot name the country, after the launch could, says nothing.
 pub fn change_between(base: &Place, now: &Place) -> Option<Change> {
-    if !base.code.is_empty() && !now.code.is_empty() {
+    if !base.code.is_empty() {
+        if now.code.is_empty() {
+            return None;
+        }
         return (base.code != now.code).then(|| Change {
             key: now.code.clone(),
             from: base.label.clone(),
@@ -127,36 +134,45 @@ pub fn next_warning(last: &mut Option<String>, change: Option<Change>) -> Option
 
 // ---- the computer's own address ----
 
-static DIRECT: tokio::sync::Mutex<Option<(Instant, Option<String>)>> =
+static DIRECT: tokio::sync::Mutex<Option<(Instant, Vec<String>)>> =
     tokio::sync::Mutex::const_new(None);
 
-/// This computer's public IP, looked up without any proxy (the geo lookup with
-/// no proxy goes out directly, never through the Launcher network setting).
-/// `None` when it could not be found; callers then do not block.
-pub async fn direct_ip() -> Option<String> {
+/// This computer's public addresses, looked up without any proxy (the geo
+/// lookup with no proxy goes out directly, never through the Launcher network
+/// setting): one over IPv4 and one over IPv6, since a proxy can exit on the
+/// family the other lookup never saw. A family with no route simply has no
+/// address. Empty when nothing was found; callers then do not block.
+pub async fn direct_ips() -> Vec<String> {
     // Held across the lookup on purpose: a bulk launch waits for one request
     // instead of sending one per profile.
     let mut slot = DIRECT.lock().await;
-    if let Some((at, ip)) = slot.as_ref() {
-        let ttl = if ip.is_some() {
-            DIRECT_TTL
-        } else {
+    if let Some((at, ips)) = slot.as_ref() {
+        let ttl = if ips.is_empty() {
             DIRECT_FAILED_TTL
+        } else {
+            DIRECT_TTL
         };
         if at.elapsed() < ttl {
-            return ip.clone();
+            return ips.clone();
         }
     }
-    let ip = match proxy::geo_check_via(None, None).await {
-        Ok(g) if !g.ip.is_empty() => Some(g.ip),
-        Ok(_) => None,
-        Err(e) => {
-            eprintln!("[launcher] own-IP lookup failed ({e}); the real-IP guard is skipped");
-            None
-        }
+    let family = |local: IpAddr| async move {
+        proxy::geo_check_direct_from(local)
+            .await
+            .ok()
+            .map(|g| g.ip)
+            .filter(|ip| !ip.is_empty())
     };
-    *slot = Some((Instant::now(), ip.clone()));
-    ip
+    let (v4, v6) = tokio::join!(
+        family(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+        family(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+    );
+    let ips: Vec<String> = [v4, v6].into_iter().flatten().collect();
+    if ips.is_empty() {
+        eprintln!("[launcher] own-IP lookup failed; the real-IP guard is skipped");
+    }
+    *slot = Some((Instant::now(), ips.clone()));
+    ips
 }
 
 // ---- running profiles ----
@@ -199,6 +215,26 @@ pub fn watch(profile_id: &str, proxy: &proxy::ProxyEntry, exit: Option<&proxy::G
     );
 }
 
+/// Stop watching a profile (it was started again without a proxy).
+pub fn unwatch(profile_id: &str) {
+    if let Some(all) = watches().as_mut() {
+        all.remove(profile_id);
+    }
+}
+
+/// The due profiles by the proxy they use: profiles sharing one proxy leave
+/// from one exit IP, so it is looked up once and the answer serves them all.
+fn group_by_proxy(due: Vec<(String, proxy::ProxyEntry)>) -> Vec<(proxy::ProxyEntry, Vec<String>)> {
+    let mut groups: Vec<(proxy::ProxyEntry, Vec<String>)> = Vec::new();
+    for (id, entry) in due {
+        match groups.iter_mut().find(|(p, _)| p.same_connection(&entry)) {
+            Some((_, ids)) => ids.push(id),
+            None => groups.push((entry, vec![id])),
+        }
+    }
+    groups
+}
+
 /// Look again at every watched profile that has not been looked at for `gap`.
 async fn sweep(gap: Duration) {
     let due: Vec<(String, proxy::ProxyEntry)> = {
@@ -215,17 +251,19 @@ async fn sweep(gap: Duration) {
             .collect()
     };
     let mut lookups = tokio::task::JoinSet::new();
-    for (id, entry) in due {
-        lookups.spawn(async move { (id, proxy::geo_check(&entry, None).await) });
+    for (entry, ids) in group_by_proxy(due) {
+        lookups.spawn(async move { (ids, proxy::geo_check(&entry, None).await) });
     }
     let mut warned = false;
     while let Some(done) = lookups.join_next().await {
-        // A lookup that failed says nothing about where the profile is.
-        let Ok((id, Ok(geo))) = done else { continue };
+        // A lookup that failed says nothing about where the profiles are.
+        let Ok((ids, Ok(geo))) = done else { continue };
         if geo.ip.is_empty() {
             continue;
         }
-        warned |= record(&id, Place::of(&geo));
+        for id in ids {
+            warned |= record(&id, Place::of(&geo));
+        }
     }
     if warned {
         if let Some(w) = crate::main_window() {
@@ -304,28 +342,61 @@ mod tests {
         }
     }
 
+    fn own(ips: &[&str]) -> Vec<String> {
+        ips.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn an_exit_equal_to_the_real_ip_blocks() {
-        assert!(blocks_launch(
-            true,
-            true,
-            false,
-            Some("1.2.3.4"),
-            Some("1.2.3.4")
-        ));
-        assert!(blocks_launch(
-            true,
-            true,
-            false,
-            Some(" 1.2.3.4 "),
-            Some("1.2.3.4")
-        ));
+        let v4 = own(&["1.2.3.4"]);
+        assert!(blocks_launch(true, true, false, Some("1.2.3.4"), &v4));
+        assert!(blocks_launch(true, true, false, Some(" 1.2.3.4 "), &v4));
         assert!(blocks_launch(
             true,
             true,
             false,
             Some("2001:DB8::1"),
-            Some("2001:db8:0::1")
+            &own(&["2001:db8:0::1"])
+        ));
+    }
+
+    #[test]
+    fn either_family_of_a_dual_stack_computer_blocks() {
+        let both = own(&["1.2.3.4", "2001:db8::1"]);
+        assert!(blocks_launch(true, true, false, Some("1.2.3.4"), &both));
+        assert!(blocks_launch(true, true, false, Some("2001:db8::1"), &both));
+        assert!(!blocks_launch(true, true, false, Some("5.6.7.8"), &both));
+        assert!(!blocks_launch(
+            true,
+            true,
+            false,
+            Some("2001:db8::2"),
+            &both
+        ));
+    }
+
+    #[test]
+    fn an_ipv4_address_inside_an_ipv6_one_is_the_same_address() {
+        assert!(blocks_launch(
+            true,
+            true,
+            false,
+            Some("::ffff:1.2.3.4"),
+            &own(&["1.2.3.4"])
+        ));
+        assert!(blocks_launch(
+            true,
+            true,
+            false,
+            Some("1.2.3.4"),
+            &own(&["::ffff:1.2.3.4"])
+        ));
+        assert!(!blocks_launch(
+            true,
+            true,
+            false,
+            Some("::ffff:1.2.3.5"),
+            &own(&["1.2.3.4"])
         ));
     }
 
@@ -336,7 +407,7 @@ mod tests {
             true,
             false,
             Some("1.2.3.4"),
-            Some("5.6.7.8")
+            &own(&["5.6.7.8"])
         ));
     }
 
@@ -347,7 +418,7 @@ mod tests {
             true,
             false,
             Some("1.2.3.4"),
-            Some("1.2.3.4")
+            &own(&["1.2.3.4"])
         ));
     }
 
@@ -358,7 +429,7 @@ mod tests {
             false,
             false,
             Some("1.2.3.4"),
-            Some("1.2.3.4")
+            &own(&["1.2.3.4"])
         ));
     }
 
@@ -369,16 +440,53 @@ mod tests {
             true,
             true,
             Some("1.2.3.4"),
-            Some("1.2.3.4")
+            &own(&["1.2.3.4"])
         ));
     }
 
     #[test]
     fn a_lookup_that_failed_or_came_back_empty_never_blocks() {
-        assert!(!blocks_launch(true, true, false, Some("1.2.3.4"), None));
-        assert!(!blocks_launch(true, true, false, None, Some("1.2.3.4")));
-        assert!(!blocks_launch(true, true, false, None, None));
-        assert!(!blocks_launch(true, true, false, Some(""), Some("")));
+        assert!(!blocks_launch(true, true, false, Some("1.2.3.4"), &[]));
+        assert!(!blocks_launch(true, true, false, None, &own(&["1.2.3.4"])));
+        assert!(!blocks_launch(true, true, false, None, &[]));
+        assert!(!blocks_launch(true, true, false, Some(""), &own(&[""])));
+    }
+
+    #[test]
+    fn a_look_that_cannot_name_the_country_is_not_a_change() {
+        let base = place("1.1.1.1", "US");
+        assert!(change_between(&base, &place("2.2.2.2", "")).is_none());
+    }
+
+    fn proxy_at(host: &str, user: &str) -> proxy::ProxyEntry {
+        proxy::ProxyEntry {
+            id: String::new(),
+            name: String::new(),
+            kind: proxy::ProxyKind::Socks5,
+            host: host.into(),
+            port: 1080,
+            username: user.into(),
+            password: "pw".into(),
+            country: String::new(),
+            notes: String::new(),
+        }
+    }
+
+    #[test]
+    fn profiles_on_one_proxy_share_one_lookup() {
+        let due = vec![
+            ("a".to_string(), proxy_at("p1.example", "u")),
+            ("b".to_string(), proxy_at("p2.example", "u")),
+            ("c".to_string(), proxy_at("p1.example", "u")),
+            // Same host, another login: another exit.
+            ("d".to_string(), proxy_at("p1.example", "other")),
+        ];
+        let groups = group_by_proxy(due);
+        let ids: Vec<Vec<&str>> = groups
+            .iter()
+            .map(|(_, ids)| ids.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(ids, vec![vec!["a", "c"], vec!["b"], vec!["d"]]);
     }
 
     #[test]
