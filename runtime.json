@@ -1,34 +1,34 @@
 {
   "archives": {
-    "ShardX-Fingerprints.zip": "0c0a13d8962a648c1b8c3ffc633e14bb",
-    "ShardX-Linux.zip": "845b4228a1f99202ab447b08ecc82f43-26",
-    "ShardX-Mac-arm64.zip": "bc4822e434f25566dd202f04d66556f6-20",
+    "ShardX-Fingerprints.zip": "a5a9e0af99109f7004ef2449dba44f03",
+    "ShardX-Linux.zip": "3ae62ca3d812778ce2db636f253c8347-26",
+    "ShardX-Mac-arm64.zip": "e492c48771944145ad08af6f829e7295-20",
     "ShardX-Widevine-Linux.zip": "9b7d2697bc8ede2bd9fe72ccaaa2f15f-3",
     "ShardX-Widevine-Mac-arm64.zip": "c54f3fb0b47c47d8f4663ddd3b1f2cf4",
     "ShardX-Widevine-Win.zip": "8852779330edb7ac2096e0d21dc3afb5",
-    "ShardX-Windows.zip": "ad7523df152a3e88df19b9d9b9df97b7-25"
+    "ShardX-Windows.zip": "c69d04a326f24a5786b743c6eeb11e90-25"
   },
   "sha256": {
-    "ShardX-Fingerprints.zip": "eb011924c4948338cd1b06f68ec8c05f3dc5df8d296fee5c5a10aa910152a898",
-    "ShardX-Linux.zip": "872c67c4cdc62a862f09d3f186a75f02d8471427076c5eb73ed53688354a906b",
-    "ShardX-Mac-arm64.zip": "c4ba7456f6e2889a4efb3a5cb700d683af4e8ef8d6c2891e09c68dc3518e8271",
+    "ShardX-Fingerprints.zip": "680d8e0dc771abc98d689bff0d7955a6501e344b270fc4c0e87762e286da8781",
+    "ShardX-Linux.zip": "163af4feeba112d1f935017b8fb388dedb045c5057f289640949afcae32f0fa5",
+    "ShardX-Mac-arm64.zip": "f29bdc2a1a403a652947239400d5d3c56c71bbfd053ac4e73b1cb22dd4e6ee6d",
     "ShardX-Widevine-Linux.zip": "44fb1a3afd884d650904b88637eef8cede162ea5d302292a7b8813deafb751dc",
     "ShardX-Widevine-Mac-arm64.zip": "5c2f78dd705e8f842455136eeeb358805cc721288cd268e079676a557eeabf92",
     "ShardX-Widevine-Win.zip": "8b32e3627b998964aa53670f85756c7bc2127780c2aa5cc06fbf4fd0bcb07862",
-    "ShardX-Windows.zip": "a8efba3a2e086e1fc7cafb054369c52ce8d64fa2812cb244092492c6f0c89724"
+    "ShardX-Windows.zip": "278f7e95fec71deec73a4de7c94f3ad5eb682f7713556603e28b6f594bc925cc"
   },
-  "chromium_version": "158.0.8127.36",
-  "android_chromium_version": "158.0.8127.42",
+  "chromium_version": "159.0.8154.58",
+  "android_chromium_version": "159.0.8154.58",
   "desktop_chromium_versions": {
-    "macOS": "158.0.8127.37",
-    "Windows": "158.0.8127.37",
-    "Linux": "158.0.8127.36"
+    "macOS": "159.0.8154.59",
+    "Windows": "159.0.8154.59",
+    "Linux": "159.0.8154.58"
   },
-  "engine_build": "4",
-  "min_launcher_version": "2.0.1",
+  "engine_build": "1",
+  "min_launcher_version": "2.14.1",
   "min_sdk_version": "2.1.0",
-  "grease_brand": "Not.A/Brand",
-  "grease_version": "24",
+  "grease_brand": "Not/A)Brand",
+  "grease_version": "8",
   "tls": {
     "signature_algorithms": [
       2308,
