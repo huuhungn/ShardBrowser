@@ -82,6 +82,8 @@ enum Ty {
 }
 use Ty::*;
 
+/// `max_chars` of the page-content tools: `z.number().int().min(1).max(100000000)`.
+const MAX_CHARS: Ty = IntIn(1, 100_000_000);
 const OPT: bool = true;
 const REQ: bool = false;
 
@@ -207,14 +209,26 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
         | "browser_back"
         | "browser_forward"
         | "browser_reload"
-        | "browser_content"
-        | "browser_text"
-        | "browser_links"
         | "browser_frames"
         | "browser_scroll_to_bottom" => &[("profile_id", Str, REQ)],
-        "browser_get_html" => &[("profile_id", Str, REQ), ("selector", Str, OPT)],
+        "browser_content" | "browser_text" | "browser_links" => &[
+            ("profile_id", Str, REQ),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
+        "browser_get_html" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, OPT),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
+        "browser_get_texts" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
         "browser_get_text"
-        | "browser_get_texts"
         | "browser_input_value"
         | "browser_exists"
         | "browser_count"
@@ -287,7 +301,13 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("expression", Str, REQ),
             ("timeout_ms", Num, OPT),
         ],
-        "browser_aria_snapshot" => &[("profile_id", Str, REQ), ("selector", Str, OPT)],
+        "browser_aria_snapshot" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, OPT),
+            ("depth", IntIn(1, 100), OPT),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
         "browser_click"
         | "browser_double_click"
         | "browser_right_click"
@@ -1515,6 +1535,33 @@ mod tests {
             "Invalid option: expected one of \"Windows\"|\"macOS\"|\"Linux\" at platform\n\
              Invalid input: expected string, received number at extensions[1]"
         ));
+    }
+
+    #[test]
+    fn the_content_tools_take_max_chars_filename_and_depth() {
+        let ok = validate(
+            "browser_aria_snapshot",
+            &args(json!({"profile_id": "p", "depth": 2, "max_chars": 10, "filename": "a.txt", "x": 1})),
+        )
+        .unwrap();
+        assert_eq!(
+            Value::Object(ok),
+            json!({"profile_id": "p", "depth": 2, "max_chars": 10, "filename": "a.txt"})
+        );
+        assert!(validate("browser_content", &args(json!({"profile_id": "p"}))).is_ok());
+        let err = validate(
+            "browser_get_texts",
+            &args(json!({"profile_id": "p", "selector": "a", "max_chars": 0})),
+        )
+        .unwrap_err();
+        assert!(err.ends_with("Too small: expected number to be >=1 at max_chars"));
+        // Other tools still drop what they do not know.
+        let other = validate(
+            "browser_get_text",
+            &args(json!({"profile_id": "p", "selector": "a", "max_chars": 5})),
+        )
+        .unwrap();
+        assert!(!other.contains_key("max_chars"));
     }
 
     #[test]

@@ -196,11 +196,11 @@ headless) if it isn't running; actions target the profile's *active* tab:
 - Waiting: `browser_wait_for_selector(selector, state?, timeout_ms?)`,
   `browser_wait_for_load(state?)`, `browser_wait(ms)`,
   `browser_wait_for_url(url, timeout_ms?)`, `browser_wait_for_function(expression, timeout_ms?)`
-- Read: `browser_content`, `browser_text`, `browser_get_html(selector?)`,
-  `browser_get_text(selector)`, `browser_get_attribute(selector, name)`,
+- Read: `browser_content(max_chars?, filename?)`, `browser_text(max_chars?, filename?)`,
+  `browser_get_html(selector?, max_chars?, filename?)`, `browser_get_text(selector)`, `browser_get_attribute(selector, name)`,
   `browser_exists(selector)`, `browser_count(selector)`,
   `browser_element_state(selector)`, `browser_bounding_box(selector)`,
-  `browser_links`, `browser_evaluate(expression)`, `browser_get_cookies`
+  `browser_links(max_chars?, filename?)`, `browser_evaluate(expression)`, `browser_get_cookies`
 - Interact: `browser_click(selector)`, `browser_double_click(selector)`,
   `browser_right_click(selector)`, `browser_fill(selector, text)`,
   `browser_type(selector, text, delay_ms?)`, `browser_press(key)`,
@@ -224,8 +224,8 @@ headless) if it isn't running; actions target the profile's *active* tab:
 - Tabs: `browser_list_tabs`, `browser_open_tab(url?)`,
   `browser_switch_tab(index)`, `browser_close_tab(index?)`
 - Frames: `browser_frames`, `browser_frame_evaluate(frame, expression)`
-- Scrape / a11y: `browser_get_texts(selector)`, `browser_input_value(selector)`,
-  `browser_insert_text(text)`, `browser_aria_snapshot(selector?)`
+- Scrape / a11y: `browser_get_texts(selector, max_chars?, filename?)`, `browser_input_value(selector)`,
+  `browser_insert_text(text)`, `browser_aria_snapshot(selector?, depth?, max_chars?, filename?)`
 - Network: `browser_wait_for_response(url_pattern, timeout_ms?)`,
   `browser_capture_start` / `browser_capture_stop` (request log),
   `browser_mock(url_pattern, status?, body?, content_type?)` / `browser_unmock(url_pattern?)`,
@@ -235,6 +235,31 @@ headless) if it isn't running; actions target the profile's *active* tab:
 - Downloads: `browser_wait_for_download(dir, timeout_ms?)`
 
 (All take `profile_id` as the first argument.)
+
+**Big pages.** The six tools that return page content (`browser_content`,
+`browser_text`, `browser_get_html`, `browser_get_texts`, `browser_links`,
+`browser_aria_snapshot`) cut their output at `max_chars` characters (default
+50000) and end it with a marker giving the total size. Raise `max_chars`, or
+pass `filename` to write the whole output to that file and get back its
+`path`, `bytes` and `chars` instead of the content. A relative `filename`
+resolves against the server's working directory, one containing `..` is
+refused, and missing parent folders are created. `browser_aria_snapshot`
+also takes `depth` to render only the top levels of the tree.
+
+**Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,
+`browser_list_tabs`, `browser_links`, `browser_capture_stop`, `safe_open_url`,
+`devtools_context`, `record_profile_traffic` and the other tools that echo a
+page or request URL) have the value of these query and fragment parameters
+replaced by `REDACTED`: `access_token`, `id_token`, `refresh_token`, `code`,
+`state`, `token`, `auth`, `sig`, `signature`, `password`, `passwd`, `key`,
+`api_key`, `apikey`, `secret`, `session`, `sessionid`. Only what is returned
+to the client changes; the browser still gets the real URL. Page content
+(`browser_content`, `browser_evaluate`, ...) is returned as it is.
+
+**Annotations.** Every tool carries MCP `annotations` (`title`,
+`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) so a
+client can ask before a tool that writes, deletes, or acts on a page, and run
+the read-only ones freely.
 
 ## Typical agent flow
 
