@@ -238,11 +238,12 @@ const SETTINGS_KEY = "e2e-settings";
 const settings = {
   browser_path: null,
   theme: "dark",
-  geo_checker: "ip-api.com",
+  geo_checker: "ipwho.is",
   screen_resolution_mode: "fingerprint",
   minimize_to_tray: true,
   launch_at_login: scenario === "startup-disabled-by-os",
   start_minimized: true,
+  lean_windows: false,
   api_enabled: true,
   api_port: 40325,
   mcp_path: "C:\\Users\\Example\\ShardX-MCP",

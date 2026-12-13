@@ -151,11 +151,15 @@ export function toStored(f: ProfileForm, lib: FingerprintEntry | null): any {
   if (Object.keys(launch).length > 0) base.launch = launch;
   else delete base.launch;
 
+  // A language that did not change keeps the list stored with it (an older profile
+  // may carry a different one); it is rebuilt only when the language is changed.
+  // Read from prior: libPayload already replaced base.navigator.
+  const keepList = f.language !== AUTO_LANG && prior.navigator?.language === f.language && Array.isArray(prior.navigator?.languages);
   base.navigator = {
     ...(base.navigator || {}),
     language: f.language,
-    accept_language: f.language === AUTO_LANG ? null : deriveAcceptLanguage(f.language),
-    languages: f.language === AUTO_LANG ? null : deriveLanguagesArray(f.language),
+    accept_language: f.language === AUTO_LANG ? null : keepList && prior.navigator.accept_language ? prior.navigator.accept_language : deriveAcceptLanguage(f.language),
+    languages: f.language === AUTO_LANG ? null : keepList ? prior.navigator.languages : deriveLanguagesArray(f.language),
     user_agent: f.user_agent,
     hardware_concurrency: f.hardware_concurrency,
     device_memory: f.device_memory,

@@ -5,6 +5,7 @@ pub mod automation;
 mod backup_cmd;
 mod bookmarks;
 pub mod cdp;
+mod chrome_languages;
 mod codex_mcp;
 mod cookie_import;
 mod cookies;

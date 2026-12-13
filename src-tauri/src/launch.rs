@@ -81,6 +81,12 @@ fn wants_real_screen(
     mode == Some("real") && !crate::runtime::claims_mobile(config)
 }
 
+/// Whether a start gets `--shardx-lean`: the "Lighter browser windows" setting, for a window
+/// only. A headless start has no window to lighten.
+fn wants_lean(lean_windows: bool, headless: bool) -> bool {
+    lean_windows && !headless
+}
+
 /// A window to go with the claimed screen (#67). Without one the engine passes
 /// no --window-size and Chromium uses the REAL monitor's work area, so a
 /// profile claiming 1920x1080 opened in a window sized for the host and sitting
@@ -570,6 +576,9 @@ pub async fn launch_profile_synced(
     if headless {
         cmd.arg("--headless=new");
     }
+    if wants_lean(s.lean_windows, headless) {
+        cmd.arg("--shardx-lean");
+    }
 
     // Operator's own switches, last so they win a repeat.
     for a in settings::parse_extra_args(&s.extra_args) {
@@ -1036,42 +1045,17 @@ async fn resolve_auto_fields(
     }
 
     if want_lang_auto {
-        let base = resolved_locale
-            .split('-')
-            .next()
-            .unwrap_or(&resolved_locale)
-            .to_string();
-        let accept = if resolved_locale == "en-US" {
-            "en-US,en;q=0.9".to_string()
-        } else {
-            format!("{resolved_locale},{base};q=0.9,en-US;q=0.8,en;q=0.7")
-        };
-        let languages = if resolved_locale == "en-US" {
-            vec![
-                serde_json::Value::String("en-US".into()),
-                serde_json::Value::String("en".into()),
-            ]
-        } else {
-            vec![
-                serde_json::Value::String(resolved_locale.clone()),
-                serde_json::Value::String(base),
-                serde_json::Value::String("en-US".into()),
-                serde_json::Value::String("en".into()),
-            ]
-        };
+        let (language, accept, languages) = auto_language_fields(&resolved_locale);
         if let Some(nav) = cfg.get_mut("navigator").and_then(|v| v.as_object_mut()) {
             nav.insert(
                 "language".into(),
-                serde_json::Value::String(resolved_locale.clone()),
+                serde_json::Value::String(language.clone()),
             );
             nav.insert("accept_language".into(), serde_json::Value::String(accept));
             nav.insert("languages".into(), serde_json::Value::Array(languages));
         }
         // Always overwrite icu_locale so it matches resolved navigator.language.
-        cfg.insert(
-            "icu_locale".into(),
-            serde_json::Value::String(resolved_locale.clone()),
-        );
+        cfg.insert("icu_locale".into(), serde_json::Value::String(language));
 
         // The bundled presets all carry one Russian donor's SAPI voices, which
         // contradicts every other locale signal: a profile claiming en-US that
@@ -1100,6 +1084,18 @@ async fn resolve_auto_fields(
     } else {
         source
     }
+}
+
+/// navigator.language, Accept-Language and navigator.languages for a resolved locale. Chrome's own list
+/// for that language, not a fixed English tail.
+fn auto_language_fields(locale: &str) -> (String, String, Vec<serde_json::Value>) {
+    let list = crate::chrome_languages::chrome_languages(locale);
+    let accept = crate::chrome_languages::accept_language_header(&list);
+    // Chrome reports the first listed language as navigator.language (and chrome_languages
+    // canonicalises the tag), so take it from the list rather than the raw locale.
+    let language = list[0].clone();
+    let languages = list.into_iter().map(serde_json::Value::String).collect();
+    (language, accept, languages)
 }
 
 /// Copy cached Widevine CDM into `<udd>/WidevineCdm/<version>/` (versioned layout
@@ -1550,8 +1546,16 @@ mod launch_option_tests {
 
 #[cfg(test)]
 mod real_screen_and_widevine_hint_tests {
-    use super::{wants_real_screen, write_widevine_hint};
+    use super::{wants_lean, wants_real_screen, write_widevine_hint};
     use serde_json::json;
+
+    #[test]
+    fn lean_windows_are_passed_only_when_asked_for_and_never_to_headless() {
+        assert!(wants_lean(true, false));
+        assert!(!wants_lean(false, false), "off by default");
+        assert!(!wants_lean(true, true), "headless has no window");
+        assert!(!wants_lean(false, true));
+    }
 
     fn obj(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().unwrap().clone()
@@ -1598,5 +1602,35 @@ mod real_screen_and_widevine_hint_tests {
             serde_json::from_str(&std::fs::read_to_string(&hint).unwrap()).unwrap();
         assert_eq!(got["Path"], newer.to_string_lossy().as_ref());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod auto_language_tests {
+    use super::auto_language_fields;
+
+    /// Real Chrome reports navigator.language as the first entry of navigator.languages.
+    #[test]
+    fn language_is_the_first_listed_language() {
+        for locale in ["en-US", "es-MX", "sr-RS@latin", "zh-Hant-TW", "fil"] {
+            let (language, _, languages) = auto_language_fields(locale);
+            assert_eq!(languages[0], language.as_str(), "{locale}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod future_size {
+    /// Tauri builds an async command's future on the main thread, which Windows
+    /// gives 1 MB. Upstream's launch outgrew that (a stack overflow on every
+    /// Start, ProxyShard/ShardBrowser 2cdfa350); this one measured about 6 KB
+    /// in a debug build. The cap leaves a wide margin; a failure here means
+    /// something large now lives across an await in the launch: box it, or
+    /// `Box::pin` the launch body as upstream did.
+    #[test]
+    fn launch_future_stays_far_below_the_main_thread_stack() {
+        let future = super::launch_profile_synced("p", false, false, None, 0, "", false);
+        let size = std::mem::size_of_val(&future);
+        assert!(size < 128 * 1024, "launch future is {size} bytes");
     }
 }

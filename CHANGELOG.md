@@ -29,6 +29,50 @@
   the page, and no longer overwritten by the next save.
 - Changed: when the system has switched the login entry off, Settings offers a "Re-register"
   button; turning the switch off and on again could never fix it.
+||||||| dbfcbc64
+- Fixed: a profile whose language is set to Auto, or chosen in the profile editor,
+  now gets the `navigator.languages` list and `Accept-Language` header Chrome itself
+  builds for that language (for example `vi-VN,vi,fr-FR,fr,en-US,en`, or
+  `es-PE,es-419,es` for Peruvian Spanish) instead of one fixed English tail. Ported
+  from ProxyShard/ShardBrowser (MIT). Existing profiles with a fixed language keep
+  the list stored in them, also when other settings of the profile are edited; the
+  list is rebuilt only when the language itself is changed. `navigator.language` is
+  always the first entry of that list.
+- Fixed: existing Windows profiles now gain the WebGPU features the Chrome 158 engine
+  reports for their GPU (`subgroup-size-control` and `texture-compression-unaligned`),
+  copied once at the next start from the profile's library template for the same GPU.
+  A profile that claims Windows 10 does not take the two that only Windows 11 reports.
+  The list takes the template's order (then any feature only the profile has), like a
+  new profile's. Only `webgpu.features` is touched. Ported from
+  ProxyShard/ShardBrowser (MIT).
+- Added: an optional "Lighter browser windows" setting (Settings, off by default). When
+  on, every browser window starts with the engine's `--shardx-lean` switch, which uses
+  less memory per window and adds up across many open profiles. It applies the next
+  time a profile starts and never to headless starts. Ported from
+  ProxyShard/ShardBrowser v2.1.9 (MIT).
+- Fixed: restoring an encrypted profile backup on another Windows machine or user now
+  brings back everything Chromium sealed with the profile's key, not only the cookies,
+  saved passwords and cards the launcher re-keys itself (for example extension cookies
+  and sign-in tokens). The backup carries the profile's os_crypt key inside its
+  encrypted payload and the restore wraps it again for the new user; the key is never
+  written in the clear or logged. Backups made before this change still restore as
+  before. Because the key travels, a backup file together with its passphrase now opens
+  everything the profile sealed with that key, and restoring a backup from someone else
+  gives the profile a key its author knows: restore only backups you made. Idea from
+  CarterLeeAlt/ShardBrowser (MIT), reimplemented.
+- Fixed: importing an extension now refuses an archive that is too large instead of
+  trusting the sizes it declares: the file, each entry and the unpacked total are
+  capped (256 MB, 128 MB and 512 MB), and so are a download and a .crx header.
+- Changed: the geo lookup behind launches, the real-IP guard and the proxy Test button
+  now asks ipwho.is (or ipapi.co, as chosen in Settings) over HTTPS and falls back to the
+  other one when it fails or is slow, all through the same proxy. The launcher no longer
+  uses plain-HTTP ip-api.com (a saved choice of it counts as the default; the SDKs still do),
+  so a proxy cannot forge the
+  exit IP the guard reads; an answer with no usable IP counts as a failure.
+- Changed: while the launcher window is hidden (closed to the tray or minimised), its
+  running-profile poll slows from 2 s to 15 s, the helper watcher from 1.5 s to 4 s, the
+  sync and helper panels likewise, and the profile-row uptime ticker pauses; they catch up
+  as soon as the window is shown again.
 
 ## v2.15.0
 

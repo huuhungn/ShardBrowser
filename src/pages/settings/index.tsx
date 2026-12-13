@@ -39,7 +39,7 @@ export function SettingsPage() {
   const [s, setS] = useState<Settings>({
     browser_path: null,
     theme: "dark",
-    geo_checker: "ip-api.com",
+    geo_checker: "ipwho.is",
     screen_resolution_mode: "fingerprint",
     helper_enabled: true,
     helper_triggers: [],
@@ -303,10 +303,10 @@ export function SettingsPage() {
           <Select
             label={t("settings.geo.label")}
             size="small"
-            value={s.geo_checker ?? "ip-api.com"}
+            // A saved ip-api.com (plain HTTP, retired) reads as the default.
+            value={s.geo_checker === "ipapi.co" ? "ipapi.co" : "ipwho.is"}
             onChange={(v) => setS({ ...s, geo_checker: v })}
             options={[
-              { value: "ip-api.com", label: "ip-api.com (45 req/min, HTTP)" },
               { value: "ipapi.co", label: "ipapi.co (1k/day, HTTPS)" },
               { value: "ipwho.is", label: "ipwho.is (10k/month, HTTPS)" },
             ]}
@@ -401,6 +401,17 @@ export function SettingsPage() {
           label={t("settings.profileName.show")}
           checked={s.show_profile_name ?? true}
           onChange={(checked) => setS({ ...s, show_profile_name: checked })}
+        />
+      </SettingsCard>
+
+      <SettingsCard title={t("settings.lean.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+          {t("settings.lean.help")}
+        </p>
+        <Switch
+          label={t("settings.lean.toggle")}
+          checked={s.lean_windows ?? false}
+          onChange={(checked) => setS({ ...s, lean_windows: checked })}
         />
       </SettingsCard>
 
