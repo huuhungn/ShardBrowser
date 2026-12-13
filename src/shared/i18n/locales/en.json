@@ -207,6 +207,7 @@
   "extensions.addedMany": "Added {n} extensions",
   "extensions.addedNamed": "Added “{name}”",
   "extensions.addedOne": "Added {n} extension",
+  "extensions.archiveTooLarge": "This extension is too large to import (limit: 256 MB packed, 512 MB unpacked)",
   "extensions.changeCount": "Change · {picked} of {total}",
   "extensions.crxHeaderTruncated": "This crx file is damaged: its header runs past the end of the file",
   "extensions.crxVersionUnsupported": "This crx file uses version {v}, which is not supported",

@@ -207,6 +207,7 @@
   "extensions.addedMany": "Đã thêm {n} tiện ích",
   "extensions.addedNamed": "Đã thêm “{name}”",
   "extensions.addedOne": "Đã thêm {n} tiện ích",
+  "extensions.archiveTooLarge": "Tiện ích này quá lớn để nhập (giới hạn: 256 MB khi nén, 512 MB khi giải nén)",
   "extensions.changeCount": "Đổi · {picked}/{total}",
   "extensions.crxHeaderTruncated": "Tệp crx này bị hỏng: phần đầu tệp vượt quá kích thước thật",
   "extensions.crxVersionUnsupported": "Tệp crx này dùng phiên bản {v}, chưa được hỗ trợ",

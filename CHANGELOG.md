@@ -5,6 +5,9 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: importing an extension now refuses an archive that is too large instead of
+  trusting the sizes it declares: the file, each entry and the unpacked total are
+  capped (256 MB, 128 MB and 512 MB), and so are a download and a .crx header.
 
 ## v2.15.0
 

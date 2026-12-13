@@ -256,7 +256,15 @@ pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
     let resp = resp
         .error_for_status()
         .with_context(|| format!("fetch {url}"))?;
-    let bytes = resp.bytes().await?;
+    // The cap holds while streaming: a missing or false Content-Length proves nothing.
+    let mut resp = resp;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if (bytes.len() + chunk.len()) as u64 > MAX_ARCHIVE_BYTES {
+            anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     if bytes.len() < 4 {
         anyhow::bail!("{}", errcode::code("extensions.emptyDownload"));
     }
@@ -316,12 +324,37 @@ pub fn delete(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Limits on what an imported extension may take: the declared sizes in an
+/// archive are the sender's word, so nothing is allocated from them and every
+/// byte actually written is counted.
+const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
+const MAX_ENTRY_BYTES: u64 = 128 << 20;
+const MAX_UNPACKED_BYTES: u64 = 512 << 20;
+/// Real CRX headers (a few signatures and a public key) are well under this.
+const MAX_CRX_HEADER_BYTES: usize = 1 << 20;
+
 /// A .crx is a header followed by a plain zip; strip the header and unzip.
 fn unpack_archive(src: &Path, dst: &Path) -> Result<()> {
+    let size = fs::metadata(src)
+        .with_context(|| format!("read {}", src.display()))?
+        .len();
+    if size > MAX_ARCHIVE_BYTES {
+        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+    }
     let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
     let zip_start = crx_payload_offset(&bytes)?;
-    let cursor = std::io::Cursor::new(&bytes[zip_start..]);
+    unpack_zip(
+        &bytes[zip_start..],
+        dst,
+        MAX_ENTRY_BYTES,
+        MAX_UNPACKED_BYTES,
+    )
+}
+
+fn unpack_zip(zip_bytes: &[u8], dst: &Path, max_entry: u64, max_total: u64) -> Result<()> {
+    let cursor = std::io::Cursor::new(zip_bytes);
     let mut zip = zip::ZipArchive::new(cursor).context(errcode::code("extensions.notAnArchive"))?;
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
         let Some(rel) = f.enclosed_name() else {
@@ -335,9 +368,14 @@ fn unpack_archive(src: &Path, dst: &Path) -> Result<()> {
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf)?;
-        fs::write(&out, buf)?;
+        // One byte past the allowance is enough to tell the entry overran it.
+        let allowance = max_entry.min(max_total - total);
+        let mut file = fs::File::create(&out)?;
+        let written = std::io::copy(&mut f.by_ref().take(allowance + 1), &mut file)?;
+        if written > allowance {
+            anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+        }
+        total += written;
     }
     Ok(())
 }
@@ -350,18 +388,21 @@ fn crx_payload_offset(bytes: &[u8]) -> Result<usize> {
     let u32_at = |i: usize| -> u32 {
         u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
     };
-    let offset = match u32_at(4) {
-        2 => 16 + u32_at(8) as usize + u32_at(12) as usize,
-        3 => 12 + u32_at(8) as usize,
+    let (fixed, declared) = match u32_at(4) {
+        2 => (16, u64::from(u32_at(8)) + u64::from(u32_at(12))),
+        3 => (12, u64::from(u32_at(8))),
         v => anyhow::bail!(
             "{}",
             errcode::code_with("extensions.crxVersionUnsupported", &[("v", &v.to_string())])
         ),
     };
-    if offset >= bytes.len() {
+    if fixed + declared >= bytes.len() as u64 {
         anyhow::bail!("{}", errcode::code("extensions.crxHeaderTruncated"));
     }
-    Ok(offset)
+    if declared > MAX_CRX_HEADER_BYTES as u64 {
+        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+    }
+    Ok((fixed + declared) as usize)
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
@@ -397,6 +438,89 @@ mod tests {
             assert!(u.starts_with("https://clients2.google.com/service/update2/crx?"), "{u}");
             assert!(u.ends_with(&format!("x=id%3D{id}%26uc")), "{u}");
         }
+    }
+
+    fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            w.start_file(*name, opts).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    fn crx3(header_len: u32, payload: &[u8]) -> Vec<u8> {
+        let mut v = b"Cr24".to_vec();
+        v.extend_from_slice(&3u32.to_le_bytes());
+        v.extend_from_slice(&header_len.to_le_bytes());
+        v.resize(12 + header_len as usize, 0);
+        v.extend_from_slice(payload);
+        v
+    }
+
+    /// A few KB of zip can declare and inflate to gigabytes; the cap has to
+    /// hold on what is written, not on what the archive says.
+    #[test]
+    fn unpack_refuses_an_entry_that_inflates_past_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let bomb = zip_of(&[("big.bin", vec![0u8; 4 << 20])]);
+        assert!(bomb.len() < 64 << 10);
+        let err = super::unpack_zip(&bomb, dir.path(), 1 << 20, 8 << 20).unwrap_err();
+        assert!(
+            crate::errcode::has_code(&format!("{err:#}"), "extensions.archiveTooLarge"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn unpack_refuses_a_total_past_the_cap_and_accepts_within_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = zip_of(&[
+            ("manifest.json", b"{}".to_vec()),
+            ("a.bin", vec![1u8; 600 << 10]),
+            ("b.bin", vec![2u8; 600 << 10]),
+        ]);
+        super::unpack_zip(&zip, dir.path(), 1 << 20, 2 << 20).unwrap();
+        assert_eq!(
+            std::fs::metadata(dir.path().join("b.bin")).unwrap().len(),
+            600 << 10
+        );
+        let err = super::unpack_zip(&zip, dir.path(), 1 << 20, 1 << 20).unwrap_err();
+        assert!(
+            crate::errcode::has_code(&format!("{err:#}"), "extensions.archiveTooLarge"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn crx_header_beyond_the_sane_limit_is_refused() {
+        let zip = zip_of(&[("manifest.json", b"{}".to_vec())]);
+        // Fits inside the file but is far larger than any real header.
+        let big = super::MAX_CRX_HEADER_BYTES as u32 + 1;
+        let err = super::crx_payload_offset(&crx3(big, &zip)).unwrap_err();
+        assert!(
+            crate::errcode::has_code(&format!("{err:#}"), "extensions.archiveTooLarge"),
+            "{err:#}"
+        );
+        // A length that runs past the end of the file stays "truncated".
+        let err = super::crx_payload_offset(&crx3(8, &zip)[..20]).unwrap_err();
+        assert!(
+            crate::errcode::has_code(&format!("{err:#}"), "extensions.crxHeaderTruncated"),
+            "{err:#}"
+        );
+        let mut lying = crx3(8, &zip);
+        lying[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        let err = super::crx_payload_offset(&lying).unwrap_err();
+        assert!(
+            crate::errcode::has_code(&format!("{err:#}"), "extensions.crxHeaderTruncated"),
+            "{err:#}"
+        );
+        // A normal header gives the zip start.
+        let ok = crx3(300, &zip);
+        assert_eq!(super::crx_payload_offset(&ok).unwrap(), 312);
     }
 
     #[test]
