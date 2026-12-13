@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// End-to-end check that the Rust lifecycle and Node's browser cache get along:
-//   1. run_automation_project (Rust) starts the profile and holds in its run,
-//   2. browser_navigate (Node) connects to that browser meanwhile and caches the connection,
-//   3. the run returns and Rust stops the profile it started,
-//   4. browser_navigate (Node) again: its cached browser is gone, so it must reconnect
-//      (index.js browserFor/pageFor) to a fresh start instead of failing.
-// The launcher is a mock on a free port that starts a throwaway Chromium (its own
-// --user-data-dir, headless); no Launcher profile and no :40325 is touched.
+// End-to-end check that the run lifecycle and the browser tools' connection cache get along:
+//   1. run_automation_project starts the profile and holds in its run,
+//   2. browser_navigate connects to that browser meanwhile and caches the connection,
+//   3. the run returns and the lifecycle stops the profile it started,
+//   4. browser_navigate again: its cached browser is gone, so it must reconnect to a fresh
+//      start instead of failing.
+// The launcher is a mock on a free port that starts a throwaway Chromium (chromium-revision.txt,
+// its own --user-data-dir, headless); no Launcher profile and no :40325 is touched.
 //
+//   npm ci --prefix rust/mcp-record/contract
 //   node rust/mcp-record/e2e-reconnect.mjs [path/to/shardx-mcp] [path/to/chrome]
 
 import { execFileSync, spawn } from "node:child_process";
@@ -17,21 +18,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { chromiumPath } from "./chromium.mjs";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
-const sdk = (p) => import(new URL(`../../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/${p}`, import.meta.url));
+const sdk = (p) => import(new URL(`contract/node_modules/@modelcontextprotocol/sdk/dist/esm/${p}`, import.meta.url));
 const { Client } = await sdk("client/index.js");
 const { StdioClientTransport } = await sdk("client/stdio.js");
 
 const exe = process.platform === "win32" ? "shardx-mcp.exe" : "shardx-mcp";
 const server = path.resolve(process.argv[2] ?? path.join(repo, "rust", "app", "target", "release", exe));
-const revision = "1243";
-const chrome =
-  process.argv[3] ??
-  process.env.SHARDX_E2E_CHROME ??
-  (process.platform === "win32"
-    ? `D:\\dev-cache\\ms-playwright\\chromium-${revision}\\chrome-win64\\chrome.exe`
-    : path.join(os.homedir(), ".cache", "ms-playwright", `chromium-${revision}`, "chrome-linux64", "chrome"));
+const chrome = process.argv[3] ?? chromiumPath();
 for (const p of [server, chrome]) if (!fs.existsSync(p)) throw new Error(`missing ${p}`);
 
 const PROFILE = "e2e-reconnect";
@@ -52,8 +49,10 @@ async function startChromium() {
     { stdio: "ignore", windowsHide: true },
   );
   const portFile = path.join(dir, "DevToolsActivePort");
-  for (let i = 0; i < 200 && !fs.existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 50));
-  const [port, wsPath] = fs.readFileSync(portFile, "utf8").split("\n");
+  // Chromium may create the file before it writes both lines.
+  const lines = () => (fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").split("\n") : []);
+  for (let i = 0; i < 200 && !lines()[1]?.trim(); i++) await new Promise((r) => setTimeout(r, 50));
+  const [port, wsPath] = lines();
   starts++;
   return {
     child,
@@ -78,7 +77,15 @@ async function stopChromium() {
     it.child.kill("SIGKILL");
   }
   await exited;
-  fs.rmSync(it.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // On Linux, Chromium's helper processes outlive a SIGKILL of the browser for a moment and keep
+  // writing to the profile: retry as browser-harness.mjs and e2e.test.js do.
+  for (let i = 0; i < 40 && fs.existsSync(it.dir); i++) {
+    try {
+      fs.rmSync(it.dir, { recursive: true, force: true });
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
 }
 
 const running = () =>
@@ -128,8 +135,7 @@ const api = http.createServer((req, res) => {
 await new Promise((r) => api.listen(0, "127.0.0.1", r));
 const apiUrl = `http://127.0.0.1:${api.address().port}`;
 
-// The Node browser path is what this checks: the binary serves browser tools in Rust by default.
-const env = { ...process.env, SHARDX_API: apiUrl, SHARDX_TOKEN: TOKEN, SHARDX_MCP_BROWSER: "node" };
+const env = { ...process.env, SHARDX_API: apiUrl, SHARDX_TOKEN: TOKEN };
 delete env.MCP_HTTP_PORT;
 const client = new Client({ name: "shardx-e2e", version: "1.0.0" });
 await client.connect(new StdioClientTransport({ command: server, args: [], env, cwd: repo, stderr: "inherit" }));
@@ -150,16 +156,16 @@ try {
   const run = call("run_automation_project", { project_id: "e2e", profile_id: PROFILE, headless: true });
   await runStarted;
   const first = await call("browser_navigate", { profile_id: PROFILE, url: pageUrl });
-  check("Node navigates the profile Rust started", first.title === "e2e page" && starts === 1, `${first.url} "${first.title}", starts=${starts}`);
+  check("browser_navigate uses the profile the run started", first.title === "e2e page" && starts === 1, `${first.url} "${first.title}", starts=${starts}`);
   releaseRun();
   const result = await run;
   check(
-    "Rust stops the profile it started",
+    "the run stops the profile it started",
     result.lifecycle?.started_by_helper && result.lifecycle?.stopped_by_helper && result.lifecycle?.restoration_confirmed && !instance,
     JSON.stringify(result.lifecycle),
   );
   const second = await call("browser_navigate", { profile_id: PROFILE, url: `${pageUrl}?again=1` });
-  check("Node reconnects after Rust stopped it", second.title === "e2e page" && starts === 2 && !!instance, `${second.url} "${second.title}", starts=${starts}`);
+  check("browser_navigate reconnects after the run stopped it", second.title === "e2e page" && starts === 2 && !!instance, `${second.url} "${second.title}", starts=${starts}`);
   await call("stop_profile", { id: PROFILE });
   check("stop_profile cleans up", !instance);
 } catch (e) {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.14.1
 
 - Engine: the launcher now knows Chromium 159.0.8154.58 (upstream v2.1.9) as
   the engine it installs. The manifest moves in a separate change, after the
@@ -17,11 +17,32 @@
 - Action needed before the engine 159 manifest lands: launchers 2.11.1 and
   older should update first. They migrate profiles to 159 fingerprints while
   still running engine 158.
-- MCP: `shardx-mcp` now serves the 76 browser tools itself in Rust, so every
-  tool call runs in the native binary. `tools/list` keeps the same 118 tools
-  in the same order. Set `SHARDX_MCP_BROWSER=node` in the MCP client's `env`
-  to send the browser tools back to `index.js`, which stays in the package as
-  the kill switch until the Node server is removed.
+
+## v2.14.0
+
+The MCP server is Rust only: `shardx-mcp` serves all 118 tools itself, and the
+Node.js server it used to start beside it is gone from the package.
+
+- MCP: `shardx-mcp` serves the 76 browser tools in Rust as well as the API
+  tools, so no tool call needs Node.js. `tools/list` keeps the same 118 tools
+  in the same order. The `SHARDX_MCP_BROWSER=node` kill switch is removed, and
+  a tool name the server does not know returns "Tool X not found".
+- Package: `ShardX-MCP.tar.gz` now holds only `package.json`, `README.md`,
+  `THIRD_PARTY_NOTICES` and the `shardx-mcp` / `shardx-mcp.exe` binaries. No
+  `index.js`, no `package-lock.json`, nothing to `npm ci`.
+  `THIRD_PARTY_NOTICES` now also lists the Rust crates compiled into
+  `shardx-mcp` with their license texts.
+- Launcher: Settings no longer asks for `npm ci` or `npm install`. An MCP
+  folder is the `shardx-mcp` package.json beside the server binary; a folder
+  repaired from v2.13 keeps its old `index.js`, helper scripts,
+  `node_modules` and `package-lock.json`: the launcher no longer reads them,
+  and a download never deletes them.
+- Action needed: none for clients already registered with `shardx-mcp` as the
+  command. An entry that still runs `node index.js` from a folder repaired
+  from v2.13 silently starts the stale v2.13 Node server, with the browser
+  tools only: register `shardx-mcp` instead, then delete the old Node files.
+  The launcher flags such Codex and Hermes entries; check every other client
+  (Claude Code, Claude Desktop, Cursor, your own config) yourself.
 
 ## v2.13.1
 

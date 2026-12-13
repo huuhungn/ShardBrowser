@@ -1,0 +1,16 @@
+{
+  "name": "shardx-mcp-contract",
+  "private": true,
+  "type": "module",
+  "description": "Contract tests for the shardx-mcp binary (SHARDX_MCP_BIN). Not part of the MCP release package.",
+  "scripts": {
+    "test": "node --test contract.test.js",
+    "e2e": "node --test e2e.test.js"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1"
+  },
+  "overrides": {
+    "hono": "^4.13.5"
+  }
+}

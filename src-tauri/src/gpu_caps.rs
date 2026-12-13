@@ -52,6 +52,11 @@ pub struct HostGlCaps {
     /// machine that was asked and has no adapter, which is a real answer.
     #[serde(default)]
     pub webgpu: Option<Vec<String>>,
+    /// GPUAdapterInfo.subgroupMinSize/MaxSize of the host. `None` means never
+    /// probed (a cache from before this field); `[0, 0]` means the engine did
+    /// not say. Either way it is no evidence, and nothing is judged on it.
+    #[serde(default)]
+    pub subgroup_sizes: Option<[u32; 2]>,
     /// Engine build the probe ran against; a mismatch re-probes.
     pub engine_version: String,
 }
@@ -68,6 +73,12 @@ pub struct Compat {
     /// runs — it just reports a shorter list than the device it names would.
     #[serde(default)]
     pub missing_webgpu: Vec<String>,
+    /// The profile's declared subgroup size range, when it does not cover this
+    /// GPU's real one. Unlike a feature, the engine cannot narrow this: WGSL
+    /// `@builtin(subgroup_size)` reads the real size, outside the range the
+    /// adapter claims (upstream #236).
+    #[serde(default)]
+    pub subgroup_mismatch: Option<[u32; 2]>,
     /// The profile's own GPU string, so the UI can say "this is a Mali profile
     /// on an Apple GPU" without a second lookup.
     pub profile_renderer: String,
@@ -94,6 +105,10 @@ pub fn cached() -> Option<HostGlCaps> {
     match caps.webgpu.as_ref() {
         None => return None,
         Some(v) if v.is_empty() => return None,
+        Some(v) if v.iter().any(|f| f == "subgroups") && caps.subgroup_sizes.is_none() => {
+            // Written before the subgroup probe: ask once more.
+            return None;
+        }
         Some(_) => {}
     }
     // A bump can move ANGLE under us; a stale list would start rejecting
@@ -123,9 +138,14 @@ const PROBE_JS: &str = r#"(async () => {
   // is an empty list, which reads as "warn about nothing" rather than as
   // "warn about everything".
   let webgpu = [];
+  let subgroups = [0, 0];
   try {
     const a = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
-    if (a) webgpu = [...a.features].sort();
+    if (a) {
+      webgpu = [...a.features].sort();
+      const i = a.info || {};
+      subgroups = [i.subgroupMinSize | 0, i.subgroupMaxSize | 0];
+    }
   } catch (e) {}
   return JSON.stringify({
     renderer: name(c2) || name(c1),
@@ -133,6 +153,7 @@ const PROBE_JS: &str = r#"(async () => {
     webgl1: c1 ? c1.getSupportedExtensions() : [],
     webgl2: c2 ? c2.getSupportedExtensions() : [],
     webgpu,
+    subgroups,
   });
 })()"#;
 
@@ -210,10 +231,6 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         }
     }
     let binary = runtime::binary_path().context(crate::errcode::code("gpu.engineNotInstalled"))?;
-    let scratch = std::env::temp_dir().join(format!("shardx-glcaps-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch)?;
-
     // A free port from the OS rather than a fixed one: the user may well have
     // profiles running, and a collision here would read their browser instead
     // of ours.
@@ -221,6 +238,11 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         let l = std::net::TcpListener::bind("127.0.0.1:0")?;
         l.local_addr()?.port()
     };
+    // Per port too: the UI asks for caps and compat at once, and two probes
+    // sharing one dir would delete each other's user data dir.
+    let scratch = std::env::temp_dir().join(format!("shardx-glcaps-{}-{port}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch)?;
 
     // A page, not about:blank.  WebGPU is [SecureContext] and about:blank is
     // an opaque origin, so navigator.gpu is simply not there and the probe
@@ -274,6 +296,7 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         webgl1: list("webgl1"),
         webgl2: list("webgl2"),
         webgpu: Some(list("webgpu")),
+        subgroup_sizes: Some([0, 1].map(|i| parsed["subgroups"][i].as_u64().unwrap_or(0) as u32)),
         engine_version: runtime::engine_version().unwrap_or_default(),
     };
     if caps.webgl1.is_empty() {
@@ -329,13 +352,38 @@ pub fn compat(payload: &Value, caps: &HostGlCaps) -> Compat {
                 .unwrap_or_default()
         }
     };
+    // Only a profile that exposes `subgroups`, on a host that has it, lets a
+    // shader read the size; an unknown or inverted size is no evidence.
+    let declares_subgroups = payload["webgpu"]["features"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|f| f == "subgroups"))
+        && caps
+            .webgpu
+            .as_ref()
+            .is_some_and(|w| w.iter().any(|f| f == "subgroups"));
+    let declared_size = |key: &str| payload["webgpu"][key].as_f64().unwrap_or(0.0) as u32;
+    let subgroup_mismatch = match caps.subgroup_sizes {
+        Some([host_min, host_max]) if declares_subgroups && host_min > 0 && host_max > 0 => {
+            let range = [
+                declared_size("subgroupMinSize"),
+                declared_size("subgroupMaxSize"),
+            ];
+            (range[0] > 0
+                && range[0] <= range[1]
+                && !(range[0] <= host_min && host_max <= range[1]))
+                .then_some(range)
+        }
+        _ => None,
+    };
     Compat {
         compatible: missing_webgl1.is_empty()
             && missing_webgl2.is_empty()
-            && missing_webgpu.is_empty(),
+            && missing_webgpu.is_empty()
+            && subgroup_mismatch.is_none(),
         missing_webgl1,
         missing_webgl2,
         missing_webgpu,
+        subgroup_mismatch,
         profile_renderer: payload["webgl"]["renderer"]
             .as_str()
             .unwrap_or_default()
@@ -358,6 +406,7 @@ mod tests {
                 "texture-compression-bc".into(),
                 "shader-f16".into(),
             ]),
+            subgroup_sizes: Some([32, 32]),
             engine_version: String::new(),
         }
     }
@@ -427,6 +476,81 @@ mod tests {
         let out = compat(&payload, &c);
         assert!(out.missing_webgpu.is_empty());
         assert!(out.compatible);
+    }
+
+    /// The test host with `subgroups` too, sized like an RTX 2060 (32..32).
+    fn subgroup_host() -> HostGlCaps {
+        let mut c = caps();
+        c.webgpu.as_mut().unwrap().push("subgroups".into());
+        c
+    }
+
+    fn subgroup_profile(min: u32, max: u32) -> Value {
+        serde_json::json!({
+            "webgpu": {
+                "features": ["subgroups", "shader-f16"],
+                "subgroupMinSize": min,
+                "subgroupMaxSize": max,
+            }
+        })
+    }
+
+    /// A range that covers the host's real subgroup size (32 here) is fine: a
+    /// shader reads a size the adapter says can happen.
+    #[test]
+    fn a_subgroup_range_that_covers_the_host_passes() {
+        for (min, max) in [(32, 32), (32, 64), (4, 128)] {
+            let c = compat(&subgroup_profile(min, max), &subgroup_host());
+            assert_eq!(c.subgroup_mismatch, None, "{min}..{max}");
+            assert!(c.compatible, "{min}..{max}");
+        }
+    }
+
+    /// A range that leaves the host's size out is caught (upstream #236): the
+    /// shader would read 32 from an adapter claiming 64..64 or 8..16.
+    #[test]
+    fn a_subgroup_range_without_the_host_size_is_named() {
+        for (min, max) in [(64, 64), (8, 16), (16, 16)] {
+            let c = compat(&subgroup_profile(min, max), &subgroup_host());
+            assert_eq!(c.subgroup_mismatch, Some([min, max]));
+            assert!(!c.compatible, "{min}..{max}");
+            assert!(c.missing_webgpu.is_empty(), "the features themselves fit");
+        }
+        // A host whose own size varies must fit inside the profile's range whole.
+        let mut wide = subgroup_host();
+        wide.subgroup_sizes = Some([16, 32]);
+        assert_eq!(
+            compat(&subgroup_profile(32, 64), &wide).subgroup_mismatch,
+            Some([32, 64])
+        );
+    }
+
+    /// No verdict without evidence: an unknown host size (an old cache, or an
+    /// engine that did not say), an undeclared range, or a profile that does
+    /// not expose `subgroups` at all changes nothing.
+    #[test]
+    fn an_unknown_subgroup_size_changes_nothing() {
+        for host in [None, Some([0, 0])] {
+            let mut c = subgroup_host();
+            c.subgroup_sizes = host;
+            let out = compat(&subgroup_profile(64, 64), &c);
+            assert_eq!(out.subgroup_mismatch, None, "{host:?}");
+            assert!(out.compatible, "{host:?}");
+        }
+        for (min, max) in [(0, 0), (64, 32)] {
+            let c = compat(&subgroup_profile(min, max), &subgroup_host());
+            assert_eq!(c.subgroup_mismatch, None, "{min}..{max}");
+        }
+        // A host without `subgroups` already gets a missing feature, not a size.
+        let c = compat(&subgroup_profile(64, 64), &caps());
+        assert_eq!(c.subgroup_mismatch, None);
+        assert_eq!(c.missing_webgpu, vec!["subgroups"]);
+        let no_feature = serde_json::json!({
+            "webgpu": { "features": ["shader-f16"], "subgroupMinSize": 64, "subgroupMaxSize": 64 }
+        });
+        let c = compat(&no_feature, &subgroup_host());
+        assert_eq!(c.subgroup_mismatch, None);
+        assert!(c.compatible);
     }
 
     /// And such a cache is not used at all: the launcher re-asks rather than

@@ -3,12 +3,13 @@
 // server against that recording. rust-anything's app cases are one stdio run each; HTTP needs
 // a session (mcp-session-id) across requests, so this drives whole sessions instead.
 //
-//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js -> rust/app-cases-http/
+//   node rust/mcp-record/http-harness.mjs record              # original mcp/index.js (from git) -> rust/app-cases-http/
 //   node rust/mcp-record/http-harness.mjs replay <cmd> [args] # compare <cmd> with the recording
 //
 // Each scenario starts the server once with a fake token against a mock launcher API that
 // answers like rust-anything's sink in record.sh (same routes, same fixtures).
 
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -210,6 +211,24 @@ function sortEvents(body) {
     : body;
 }
 
+// SSE comment lines (": keepalive") carry nothing a client reads, and the keepalive can land
+// before a slow tool's event, so replay compares SSE bodies without them.
+function dropSseComments(body) {
+  return body
+    .split(/(?<=\n\n)/)
+    .map((e) => e.split("\n").filter((l) => !l.startsWith(":")).join("\n"))
+    .filter((e) => e.trim() !== "")
+    .join("");
+}
+const EVENTS = "event: message\ndata: 1\n\nevent: message\ndata: 2\n\n";
+assert.equal(sortEvents(dropSseComments(`: keepalive\n\nevent: message\ndata: 2\n\n: keepalive\n\nevent: message\ndata: 1\n\n`)), EVENTS);
+assert.equal(dropSseComments(EVENTS), EVENTS);
+
+function comparable(step) {
+  if (!step?.response?.headers?.["content-type"]?.startsWith("text/event-stream")) return step;
+  return { ...step, response: { ...step.response, body: sortEvents(dropSseComments(step.response.body)) } };
+}
+
 function freePort() {
   return new Promise((resolve) => {
     const s = net.createServer();
@@ -392,27 +411,31 @@ function firstDifference(a, b, at = "") {
 const [mode, ...command] = process.argv.slice(2);
 if (mode === "record") {
   fs.mkdirSync(casesDir, { recursive: true });
-  // The recording is the original's: index.js as of the last commit with the API tools in JS
-  // (as in record.sh), beside the current one so its relative imports resolve and nothing tracked is overwritten.
-  const original = path.join("mcp", ".index-original.js");
-  fs.writeFileSync(
-    path.join(repo, original),
-    execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/index.js`], { cwd: repo }),
-  );
+  // The recording is the original's: mcp/ as of the last commit with the API tools in JS (as in
+  // record.sh), taken from git into a temp dir and installed from its own lockfile, since the Node
+  // server is gone from the tree.
+  const original = path.join(repo, "rust", "mcp-record", ".cache", `http-${ORIGINAL_COMMIT}`); // ignored, user-owned: not a shared temp dir
+  fs.rmSync(original, { recursive: true, force: true });
+  fs.mkdirSync(original, { recursive: true });
+  for (const f of ["index.js", "challenge.js", "safe-open-lifecycle.js", "verification-checkpoint.js", "package.json", "package-lock.json"]) {
+    fs.writeFileSync(path.join(original, f), execFileSync("git", ["show", `${ORIGINAL_COMMIT}:mcp/${f}`], { cwd: repo }));
+  }
+  execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--loglevel=error"], {
+    cwd: original,
+    stdio: ["ignore", "ignore", "inherit"],
+    shell: process.platform === "win32",
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1" },
+  });
   let bad = 0;
-  try {
-    for (const scenario of scenarios) {
-      const result = await runScenario(["node", original], scenario);
-      const problems = checkAgainstStdio(result);
-      if (problems.length) {
-        bad += problems.length;
-        console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
-      }
-      fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
-      console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
+  for (const scenario of scenarios) {
+    const result = await runScenario(["node", path.join(original, "index.js")], scenario);
+    const problems = checkAgainstStdio(result);
+    if (problems.length) {
+      bad += problems.length;
+      console.error(`${scenario.name}: differs from the stdio recording: ${problems.join(", ")}`);
     }
-  } finally {
-    fs.rmSync(path.join(repo, original), { force: true });
+    fs.writeFileSync(path.join(casesDir, `${scenario.name}.json`), `${JSON.stringify(result, null, 2)}\n`);
+    console.log(`${scenario.name}: ${result.steps.length} steps recorded`);
   }
   process.exit(bad ? 1 : 0);
 } else if (mode === "replay" && command.length) {
@@ -423,7 +446,7 @@ if (mode === "record") {
     const want = JSON.parse(fs.readFileSync(path.join(casesDir, `${scenario.name}.json`), "utf8"));
     const got = await runScenario(command, scenario);
     const units = [
-      ...want.steps.map((s, i) => [`${scenario.name}/${s.name}`, s, got.steps[i]]),
+      ...want.steps.map((s, i) => [`${scenario.name}/${s.name}`, comparable(s), comparable(got.steps[i])]),
       [`${scenario.name}/exit`, want.exit, got.exit],
       [`${scenario.name}/stderr`, want.stderr, got.stderr],
       [`${scenario.name}/stdout`, want.stdout, got.stdout],
