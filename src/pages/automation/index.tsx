@@ -60,7 +60,7 @@ const PARAMS: Record<string, ParamSpec[]> = {
     { key: "value", labelKey: "automation.param.value", placeholder: "US" },
   ],
   pressKey: [
-    { key: "key", labelKey: "automation.param.key", placeholder: "", placeholderKey: "automation.enterKey" },
+    { key: "key", labelKey: "automation.param.key", placeholder: "Enter" },
     { key: "selector", labelKey: "automation.param.selector", placeholder: "input[name=q]" },
   ],
   setVariable: [

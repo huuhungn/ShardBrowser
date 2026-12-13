@@ -27,8 +27,45 @@ const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Runner fixture
 <div id="hostile">'; window.__pwned = 'yes'; '</div>
 <input id="name">
 <button id="go" onclick="document.getElementById('title').textContent = 'hello ' + document.getElementById('name').value">go</button>
+<!-- A dropdown whose change event is observable, so selectOption proves it set
+     the value AND fired change rather than only not erroring. -->
+<select id="fruit" onchange="document.getElementById('fruitEcho').textContent = this.value">
+  <option value="">pick</option>
+  <option value="apple">Apple</option>
+  <option value="banana">Banana</option>
+</select>
+<div id="fruitEcho"></div>
+<!-- A single-field form: pressing Enter inside it submits implicitly, which is
+     the exact behaviour that needs the keyDown to carry its text. onsubmit
+     returns false so a file:// page does not navigate away. -->
+<form id="form" onsubmit="document.getElementById('submitState').textContent = 'submitted'; return false">
+  <input id="q">
+</form>
+<div id="submitState"></div>
+<!-- A dependent dropdown whose only real option arrives late, so selectOption
+     has to poll rather than fail the moment the <select> exists. -->
+<select id="dep" onchange="document.getElementById('depEcho').textContent = this.value">
+  <option value="">pick</option>
+</select>
+<div id="depEcho"></div>
+<!-- A plain div cannot take keyboard focus, so pressKey must refuse it rather
+     than send the key to the body. -->
+<div id="wrap">no focus here</div>
+<!-- A tall spacer and a target far below it, so scrollIntoView has somewhere to
+     scroll to. -->
+<div style="height:3000px"></div>
+<div id="bottom">bottom</div>
 <div id="late"></div>
-<script>setTimeout(() => { document.getElementById('late').textContent = 'arrived'; }, 400);</script>
+<script>
+  setTimeout(() => { document.getElementById('late').textContent = 'arrived'; }, 400);
+  setTimeout(() => {
+    const dep = document.getElementById('dep');
+    const o = document.createElement('option');
+    o.value = 'late';
+    o.textContent = 'Late';
+    dep.appendChild(o);
+  }, 300);
+</script>
 "#;
 
 struct Engine {
@@ -215,6 +252,171 @@ async fn the_minimal_blocks_really_drive_a_real_page() {
         Some("hello ann"),
         "the page should show what the run typed and clicked: {:?}",
         report.variables
+    );
+}
+
+/// The new primitives against a real page: choose a dropdown option, press
+/// Enter inside a form, and scroll an element into view. Each is proven by the
+/// page's own reaction -- the change event's echo, the form's submit handler --
+/// rather than by the step merely not erroring. Enter in particular is the
+/// behaviour the review found broken when the keyDown carried no text.
+#[tokio::test]
+async fn the_new_blocks_select_submit_and_scroll_on_a_real_page() {
+    let (_fixture_dir, url) = fixture_url();
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+
+    let profile_id = "it-runner-primitives";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+
+    let p = project(vec![
+        block("nav", "navigate", json!({ "url": url })),
+        // Choosing an option must fire change: the page copies the value into
+        // #fruitEcho only from its onchange handler.
+        block(
+            "pick",
+            "selectOption",
+            json!({ "selector": "#fruit", "value": "banana" }),
+        ),
+        block(
+            "readFruit",
+            "readText",
+            json!({ "selector": "#fruitEcho", "into": "fruit" }),
+        ),
+        // Enter inside the single-field form submits it; the handler writes
+        // "submitted". Without the text on the keyDown, nothing happens here.
+        block(
+            "enter",
+            "pressKey",
+            json!({ "selector": "#q", "key": "Enter" }),
+        ),
+        block(
+            "readSubmit",
+            "readText",
+            json!({ "selector": "#submitState", "into": "submit" }),
+        ),
+        // Scroll a far-below element into view: it only has to reach the page
+        // without error, so a following read confirms the run carried on.
+        block("scroll", "scrollIntoView", json!({ "selector": "#bottom" })),
+        block(
+            "readBottom",
+            "readText",
+            json!({ "selector": "#bottom", "into": "bottom" }),
+        ),
+    ]);
+
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+
+    cdp::detach(profile_id);
+
+    for step in &report.steps {
+        assert_eq!(
+            step.outcome,
+            runner::StepOutcome::Ok,
+            "step {} ({}) failed: {:?}",
+            step.block_id,
+            step.kind,
+            step.error
+        );
+    }
+    assert!(report.ok, "the run should succeed: {report:?}");
+
+    assert_eq!(
+        report.variables.get("fruit").map(String::as_str),
+        Some("banana"),
+        "selectOption must set the value and fire change: {:?}",
+        report.variables
+    );
+    assert_eq!(
+        report.variables.get("submit").map(String::as_str),
+        Some("submitted"),
+        "pressKey Enter must submit the form: {:?}",
+        report.variables
+    );
+    assert_eq!(
+        report.variables.get("bottom").map(String::as_str),
+        Some("bottom"),
+        "scrollIntoView must reach the page and let the run carry on: {:?}",
+        report.variables
+    );
+}
+
+/// selectOption waits for an option that loads late (a dependent dropdown), and
+/// pressKey refuses a target that cannot take focus instead of sending the key
+/// to the body. Both are the review's MEDIUM findings, proven on a real page.
+#[tokio::test]
+async fn select_polls_for_a_late_option_and_presskey_refuses_an_unfocusable_target() {
+    let (_fixture_dir, url) = fixture_url();
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+
+    let profile_id = "it-runner-medium";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+
+    let p = project(vec![
+        block("nav", "navigate", json!({ "url": url })),
+        // #dep has only an empty option at load; its real one is appended ~300ms
+        // later. Without the poll this fails immediately with "no option".
+        block(
+            "dep",
+            "selectOption",
+            json!({ "selector": "#dep", "value": "late" }),
+        ),
+        block(
+            "readDep",
+            "readText",
+            json!({ "selector": "#depEcho", "into": "dep" }),
+        ),
+        // A plain <div> cannot hold focus; the key must be refused. Carry on so
+        // the report can be inspected afterwards.
+        block_continuing(
+            "nofocus",
+            "pressKey",
+            json!({ "selector": "#wrap", "key": "Enter" }),
+        ),
+    ]);
+
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+
+    cdp::detach(profile_id);
+
+    assert_eq!(
+        report.variables.get("dep").map(String::as_str),
+        Some("late"),
+        "selectOption must wait for the late option and then choose it: {:?}",
+        report.variables
+    );
+
+    let refused = report
+        .steps
+        .iter()
+        .find(|s| s.block_id == "nofocus")
+        .expect("the pressKey step should appear in the report");
+    assert_eq!(
+        refused.outcome,
+        runner::StepOutcome::Failed,
+        "pressing a key at an unfocusable element must fail"
+    );
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("pressKeyNoFocus"),
+        "the error should say focus could not be taken: {:?}",
+        refused.error
     );
 }
 
