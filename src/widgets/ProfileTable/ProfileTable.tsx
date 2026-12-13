@@ -16,6 +16,7 @@ import {
 } from "../../features/manage-profiles";
 import { ProfileRow } from "./ProfileRow";
 import { useT } from "../../shared/i18n";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 const PAGE_SIZE = 20;
 
@@ -50,8 +51,8 @@ export function ProfileTable() {
   const [, setUptimeTick] = useState(0);
   useEffect(() => {
     if (Object.keys(running).length === 0) return;
-    const h = setInterval(() => setUptimeTick((t) => t + 1), 1000);
-    return () => clearInterval(h);
+    // Nobody reads the label while hidden; the first tick back catches it up.
+    return pollWhileVisible(() => setUptimeTick((t) => t + 1), 1000, null);
   }, [running]);
 
   // Scroll the expanded editor into view after the expand animation.

@@ -13,6 +13,10 @@
   other one when it fails or is slow, all through the same proxy. Plain-HTTP ip-api.com is
   no longer used (a saved choice of it counts as the default), so a proxy cannot forge the
   exit IP the guard reads; an answer with no usable IP counts as a failure.
+- Changed: while the launcher window is hidden (closed to the tray or minimised), its
+  running-profile poll slows from 2 s to 15 s, the helper watcher from 1.5 s to 4 s, the
+  sync and helper panels likewise, and the profile-row uptime ticker pauses; they catch up
+  as soon as the window is shown again.
 
 ## v2.15.0
 

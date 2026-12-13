@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { helperProfiles, helperShow, helperClose } from "../../entities/profile/model/api";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 /**
  * Opens and closes the Shard Helper panel as pages come and go. Renders nothing;
@@ -24,8 +25,9 @@ export function HelperWatcher() {
       } catch { /* the bus may not be up yet */ }
     };
     void tick();
-    const id = setInterval(tick, 1500);
-    return () => { alive = false; clearInterval(id); };
+    // Hidden in the tray the panel still has to appear, so only a little slower.
+    const stop = pollWhileVisible(() => void tick(), 1500, 4000);
+    return () => { alive = false; stop(); };
   }, []);
 
   return null;
