@@ -81,6 +81,12 @@ fn wants_real_screen(
     mode == Some("real") && !crate::runtime::claims_mobile(config)
 }
 
+/// Whether a start gets `--shardx-lean`: the "Lighter browser windows" setting, for a window
+/// only. A headless start has no window to lighten.
+fn wants_lean(lean_windows: bool, headless: bool) -> bool {
+    lean_windows && !headless
+}
+
 /// A window to go with the claimed screen (#67). Without one the engine passes
 /// no --window-size and Chromium uses the REAL monitor's work area, so a
 /// profile claiming 1920x1080 opened in a window sized for the host and sitting
@@ -569,6 +575,9 @@ pub async fn launch_profile_synced(
 
     if headless {
         cmd.arg("--headless=new");
+    }
+    if wants_lean(s.lean_windows, headless) {
+        cmd.arg("--shardx-lean");
     }
 
     // Operator's own switches, last so they win a repeat.
@@ -1532,8 +1541,16 @@ mod launch_option_tests {
 
 #[cfg(test)]
 mod real_screen_and_widevine_hint_tests {
-    use super::{wants_real_screen, write_widevine_hint};
+    use super::{wants_lean, wants_real_screen, write_widevine_hint};
     use serde_json::json;
+
+    #[test]
+    fn lean_windows_are_passed_only_when_asked_for_and_never_to_headless() {
+        assert!(wants_lean(true, false));
+        assert!(!wants_lean(false, false), "off by default");
+        assert!(!wants_lean(true, true), "headless has no window");
+        assert!(!wants_lean(false, true));
+    }
 
     fn obj(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().unwrap().clone()

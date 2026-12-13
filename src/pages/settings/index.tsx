@@ -353,6 +353,17 @@ export function SettingsPage() {
         />
       </SettingsCard>
 
+      <SettingsCard title={t("settings.lean.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+          {t("settings.lean.help")}
+        </p>
+        <Switch
+          label={t("settings.lean.toggle")}
+          checked={s.lean_windows ?? false}
+          onChange={(checked) => setS({ ...s, lean_windows: checked })}
+        />
+      </SettingsCard>
+
       <SettingsCard title={t("settings.dataRoot.title")}>
         <DataRootCard />
       </SettingsCard>

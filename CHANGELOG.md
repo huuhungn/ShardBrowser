@@ -17,6 +17,11 @@
   A profile that claims Windows 10 does not take the two that only Windows 11 reports.
   Only `webgpu.features` is touched, and only by adding. Ported from
   ProxyShard/ShardBrowser (MIT).
+- Added: an optional "Lighter browser windows" setting (Settings, off by default). When
+  on, every browser window starts with the engine's `--shardx-lean` switch, which uses
+  less memory per window and adds up across many open profiles. It applies the next
+  time a profile starts and never to headless starts. Ported from
+  ProxyShard/ShardBrowser v2.1.9 (MIT).
 
 ## v2.15.0
 
