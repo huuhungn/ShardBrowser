@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.15.1
+
+Reliable startup settings, a clearer Settings page, safer profile backups and extension imports, and a smaller, more capable MCP tool interface.
 
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
@@ -134,7 +136,6 @@ Launcher network through a saved proxy, a real-IP guard and location warning for
   has the secrets in its URLs masked. patchright 1.66 has no incremental
   snapshot, so the server compares the two snapshots itself.
 
-||||||| 9094d643
 - Resolved values: every launch now records what it settled for the profile:
   timezone, language and locale, the local speech voices, the geolocation
   (rounded to two decimals), the proxy exit IP and country, and where the auto
