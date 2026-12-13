@@ -11,6 +11,7 @@ export function ProfileInlineEditor() {
   const saveDraft = useProfile((s) => s.saveDraft);
   const cancelEdit = useProfile((s) => s.cancelEdit);
   const draftError = useProfile((s) => s.draftError);
+  const lastLaunch = useProfile((s) => s.profiles.find((p) => p.id === s.draft?.id)?.last_launch);
 
   if (!draft) return null;
 
@@ -23,6 +24,7 @@ export function ProfileInlineEditor() {
       onSave={saveDraft}
       onCancel={cancelEdit}
       error={draftError}
+      lastLaunch={lastLaunch}
     />
   );
 }
