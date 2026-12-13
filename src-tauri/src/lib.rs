@@ -135,6 +135,8 @@ async fn automation_api_reachable() -> bool {
         return false;
     }
     let Ok(client) = reqwest::Client::builder()
+        // Loopback only (own API, the profile's CDP): never through an env or system proxy.
+        .no_proxy()
         .timeout(std::time::Duration::from_millis(750))
         .build()
     else {
@@ -1377,6 +1379,8 @@ async fn devtools_context(profile_id: String) -> Result<Value, String> {
         .cdp(&profile_id)
         .ok_or_else(|| crate::errcode::code("profile.runningWithoutCdp"))?;
     let client = reqwest::Client::builder()
+        // Loopback only (own API, the profile's CDP): never through an env or system proxy.
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(2))
         .build()
         .map_err(|e| e.to_string())?;
@@ -1430,6 +1434,8 @@ async fn devtools_activate(profile_id: String) -> Result<Value, String> {
     activate_url.set_query(None);
 
     reqwest::Client::builder()
+        // Loopback only (own API, the profile's CDP): never through an env or system proxy.
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(2))
         .build()
         .map_err(|e| e.to_string())?
