@@ -124,6 +124,8 @@ fn launcher_user_data_root() -> String {
 /// settings fall back to the default.
 fn user_data_root_from(config: &str, settings: Option<&str>) -> String {
     settings
+        .map(|text| text.strip_prefix('\u{feff}').unwrap_or(text))
+        // shortcut: UTF-16 settings.json (hand-edited by PowerShell) falls back to the default dir; read bytes and decode if that ever matters.
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .and_then(|v| {
             v.get("data_root")?
@@ -451,6 +453,17 @@ mod tests {
             user_data_dir(&root(Some(r#"{"data_root":"D:\\Data"}"#)), "p-1", true),
             "d:/data/user-data/p-1"
         );
+        // The launcher's decode_text drops a UTF-8 BOM.
+        assert_eq!(
+            root(Some("\u{feff}{\"data_root\":\"/mnt/x\"}")),
+            "/mnt/x/user-data"
+        );
+        for (settings, want) in [
+            (r#"{"data_root":"D:\\Data\\"}"#, "d:/data/user-data/p-1"),
+            (r#"{"data_root":"/mnt/x/"}"#, "/mnt/x/user-data/p-1"),
+        ] {
+            assert_eq!(user_data_dir(&root(Some(settings)), "p-1", true), want);
+        }
         assert_eq!(
             user_data_root_from("/c", Some(r#"{"data_root":"/mnt/big/sx","x":1}"#)),
             "/mnt/big/sx/user-data"
