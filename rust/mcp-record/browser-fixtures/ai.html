@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harness AI</title>
+<style>body{margin:0;font:16px/20px monospace}input,select,button{display:block;margin:4px 0;width:240px;height:28px;box-sizing:border-box}</style>
+</head>
+<body>
+<h1>AI snapshot</h1>
+<label for="who">Who</label><input id="who">
+<button id="add" onclick="n++; const li = document.createElement('li'); li.textContent = 'item ' + n; list.append(li); out.textContent = 'added ' + n">Add item</button>
+<button id="rm" onclick="this.remove()">Remove me</button>
+<label><input id="ok" type="checkbox" style="display:inline;width:auto;height:auto"> Agree</label>
+<label for="pick">Pick</label><select id="pick"><option value="a">Alpha</option><option value="b">Beta</option></select>
+<label for="file">Upload</label><input id="file" type="file" onchange="out.textContent = 'file ' + this.files[0].name">
+<button id="da">Drag A</button>
+<button id="db">Drop B</button>
+<a id="away" href="/form.html">Go to form</a>
+<a id="token" href="http://example.invalid/away?token=SECRET123&amp;page=2">Token link</a>
+<p id="out" role="status">ready</p>
+<ul id="list"></ul>
+<ul id="rows"></ul>
+<script>
+var n = 0;
+for (let i = 1; i <= 40; i++) rows.append(Object.assign(document.createElement('li'), { textContent: 'row ' + i }));
+</script>
+</body>
+</html>

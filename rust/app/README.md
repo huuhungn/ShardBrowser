@@ -15,3 +15,8 @@ node rust/mcp-record/regen-tools-list.mjs rust/app/target/release/shardx-mcp
 This rewrites the `tools/list` reply in `rust/app-cases/tools-list.stdout` and the copy of it in
 `rust/app-cases-http/session.json`; review that diff by hand, then check with
 `node rust/mcp-record/http-harness.mjs replay rust/app/target/release/shardx-mcp`.
+
+The AI snapshot arguments (`ref`, `diff`, `snapshot_after`) have no recording, since the Node server
+never had them. `node rust/mcp-record/browser-harness.mjs check rust/app/target/release/shardx-mcp`
+runs the cases of `rust/mcp-record/ai-snapshot-cases.mjs` against the fixture page `ai.html`: each one
+drives the tools itself and asserts on the answers.

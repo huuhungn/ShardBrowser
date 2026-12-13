@@ -225,7 +225,7 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_switch_tab(index)`, `browser_close_tab(index?)`
 - Frames: `browser_frames`, `browser_frame_evaluate(frame, expression)`
 - Scrape / a11y: `browser_get_texts(selector, max_chars?, filename?)`, `browser_input_value(selector)`,
-  `browser_insert_text(text)`, `browser_aria_snapshot(selector?, depth?, max_chars?, filename?)`
+  `browser_insert_text(text)`, `browser_aria_snapshot(selector?, mode?, diff?, depth?, max_chars?, filename?)`
 - Network: `browser_wait_for_response(url_pattern, timeout_ms?)`,
   `browser_capture_start` / `browser_capture_stop` (request log),
   `browser_mock(url_pattern, status?, body?, content_type?)` / `browser_unmock(url_pattern?)`,
@@ -234,7 +234,9 @@ headless) if it isn't running; actions target the profile's *active* tab:
 - Keyboard: `browser_press_on(selector, key)`
 - Downloads: `browser_wait_for_download(dir, timeout_ms?)`
 
-(All take `profile_id` as the first argument.)
+(All take `profile_id` as the first argument. Every tool above that takes a
+`selector` also takes `ref`, and `browser_drag` takes `from_ref` and `to_ref`:
+see "AI snapshots" below.)
 
 **Big pages.** The six tools that return page content (`browser_content`,
 `browser_text`, `browser_get_html`, `browser_get_texts`, `browser_links`,
@@ -250,6 +252,39 @@ folder, and `filename` must be a plain relative name or sub-path such as
 `COM1`, and any symlink on the way are refused. Missing sub-folders are
 created and the named file is replaced. `browser_aria_snapshot` also takes
 `depth` to render only the top levels of the tree.
+
+**AI snapshots: refs, diffs and `snapshot_after`.** `browser_aria_snapshot` with
+`mode: "ai"` marks every element a client can act on with `[ref=e12]`.
+Pass that `e12` as `ref` to any element tool (`browser_click`, `browser_fill`,
+`browser_type`, `browser_hover`, `browser_select_option`, `browser_set_checkbox`,
+`browser_get_text`, `browser_set_files`, `browser_scroll`, `browser_element_screenshot`,
+`browser_wait_for_selector`, `human_click`, ...) instead of a `selector`; give exactly
+one of the two, otherwise the call fails and says so. A ref belongs to the page's latest
+`mode: "ai"` snapshot of its main frame (it does not reach into iframes) and works as the selector
+`aria-ref=e12` there. It stops working, with an error that asks for a new snapshot,
+once the page loaded another document, after a plain (`mode: "default"`) snapshot or a
+snapshot of another element took its place, or when the element left the page
+(`browser_exists`, `browser_count`, `browser_element_state` and waiting for a ref to go
+`detached` or `hidden` just answer that it is gone). Refs of unchanged elements stay the
+same from one snapshot to the next.
+
+`diff: true` (it implies `mode: "ai"`) returns only what changed since the previous
+`mode: "ai"` snapshot of the same tab and scope: `- ` lines that went, `+ ` lines that came, two
+unchanged lines of context around each change (`...` where more are left out), or
+`no changes since the previous snapshot`. The first one of a tab, a new document or
+another `selector` has nothing to compare with and returns the whole snapshot, headed by a
+note. The server keeps the last snapshot of each tab in memory only.
+
+`snapshot_after: "diff" | "full"` on `browser_navigate`, `browser_click`,
+`browser_double_click`, `browser_right_click`, `browser_hover`, `browser_fill`,
+`browser_type`, `browser_press`, `browser_press_on`, `browser_select_option` and
+`browser_set_checkbox` appends the page's AI snapshot, taken as the action returns, to the
+result: `diff` as `diff: true` would give it (the whole snapshot when there is none to compare with),
+`full` the whole of it. A text result gets `Snapshot after (diff|full):` and the snapshot
+below it; an object result (`browser_navigate`, `browser_select_option`) gets
+`snapshot_kind` and `snapshot` fields. It is cut at 50000 characters like page content and
+has the secrets in its URLs masked as below; when it can not be taken the action still
+succeeds and the result says so. Without these arguments nothing changes.
 
 **Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,
 `browser_list_tabs`, `browser_links`, `browser_capture_stop`, `safe_open_url`,

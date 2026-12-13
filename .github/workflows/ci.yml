@@ -456,6 +456,12 @@ jobs:
         shell: bash
         run: node rust/mcp-record/browser-harness.mjs gate rust/app/target/release/shardx-mcp --shard ${{ matrix.shard }}/3 2>&1 | tee -a mcp-browser-replay.txt
 
+      # AI snapshot refs, diffs and snapshot_after exist in the Rust server only: no golden.
+      - name: Port-only browser cases (AI snapshot)
+        if: matrix.shard == 1
+        shell: bash
+        run: node rust/mcp-record/browser-harness.mjs check rust/app/target/release/shardx-mcp 2>&1 | tee -a mcp-browser-replay.txt
+
       - name: End-to-end MCP SDK test over stdio and one HTTP session
         if: matrix.shard == 1
         run: |

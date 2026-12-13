@@ -6,6 +6,7 @@
 //   node rust/mcp-record/browser-harness.mjs record                      # original -> rust/app-cases-browser/<os>/
 //   node rust/mcp-record/browser-harness.mjs replay  <cmd> [args]        # <cmd> against this OS's goldens
 //   node rust/mcp-record/browser-harness.mjs compare <cmd> [args]        # original and <cmd> in the same run
+//   node rust/mcp-record/browser-harness.mjs check   <cmd> [args]        # port-only cases (ai-snapshot-cases.mjs)
 //   node rust/mcp-record/browser-harness.mjs gate    <cmd> [--engine]    # stealth gate (plan section 6)
 //   node rust/mcp-record/browser-harness.mjs gate original --write-baseline   # stealth-baseline.json + cdp-allowlist.json
 //
@@ -40,6 +41,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { cases as portCases } from "./ai-snapshot-cases.mjs";
 import { cases as allCases, stealth } from "./browser-cases.mjs";
 import { chromiumPath, revision } from "./chromium.mjs";
 
@@ -100,8 +102,8 @@ while (argv.length) {
     opts.sources[tool] = commit;
   } else command.push(a);
 }
-if (!["record", "replay", "compare", "gate"].includes(mode) || (mode !== "record" && !command.length)) {
-  console.error("usage: browser-harness.mjs record | replay <cmd> | compare <cmd> | gate <cmd> [--engine] [--write-baseline]");
+if (!["record", "replay", "compare", "check", "gate"].includes(mode) || (mode !== "record" && !command.length)) {
+  console.error("usage: browser-harness.mjs record | replay <cmd> | compare <cmd> | check <cmd> | gate <cmd> [--engine] [--write-baseline]");
   process.exit(2);
 }
 const isOriginal = (cmd) => cmd.length === 1 && cmd[0] === "original";
@@ -656,7 +658,18 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
       }
       return out;
     };
-    for (const step of kase.steps) {
+    // A port-only case (mode `check`) drives the calls itself, since what it calls next depends on
+    // what an earlier call answered (a ref). `call` gives the answer as { isError, text }.
+    if (kase.script) {
+      const answer = (o) => ({
+        isError: !!o.result?.isError,
+        text: (o.result?.content ?? []).map((x) => x.text ?? JSON.stringify(x.json ?? x)).join("\n"),
+        rpcError: o.rpcError,
+      });
+      rec.step = "script";
+      await kase.script(async (tool, args = {}) => answer(await call({ call: tool, args })));
+    }
+    for (const step of kase.steps ?? []) {
       rec.step = toolsOf(step).join("+");
       if (step.parallel) {
         const outs = [];
@@ -933,6 +946,22 @@ if (mode === "record") {
   }
   console.log(`${ok}/${cases.length} browser cases match (${mode}; ${flaky} flaky)`);
   exit = ok === cases.length ? 0 : 1;
+} else if (mode === "check") {
+  // Cases for what the original server never had (AI snapshot refs and diffs): there is no golden
+  // to replay, each case asserts on the answers itself and fails with the message it threw. What
+  // they send to the browser must stay clear of the stealth gate's forbidden CDP methods.
+  const list = select(portCases, (k) => k.name);
+  const results = await pool(list, async (kase) => {
+    const got = await runCase(command, kase);
+    if (got.harness_error) return `FAIL ${kase.name}: ${got.harness_error.split(/\r?\n/).slice(0, 12).join(" | ")}`;
+    const sent = Object.values(got.cdp ?? {}).flatMap((kinds) => Object.values(kinds).flat());
+    const bad = sent.filter((m) => FORBIDDEN.includes(m));
+    return bad.length ? `FAIL ${kase.name}: forbidden CDP methods ${[...new Set(bad)].join(", ")}` : null;
+  });
+  for (const r of results) if (r) console.log(r);
+  const ok = results.filter((r) => !r).length;
+  console.log(`${ok}/${list.length} port-only browser cases pass`);
+  exit = ok === list.length ? 0 : 1;
 } else if (mode === "gate") {
   const tools = select(Object.keys(stealth), (t) => t);
   const S = `${F}/stealth/index.html`;
