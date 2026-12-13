@@ -22,7 +22,6 @@ import { toast } from "../../shared/model/toast";
 import { withUtm } from "../../shared/lib/utils";
 import type { Section } from "../../shared/types";
 import { useNav } from "../../shared/model/navigation";
-import { DownloadMcp } from "../../features/DownloadMcp";
 import { ThemeSwitch } from "../../features/ThemeSwitch";
 import { UpdaterPill } from "../UpdaterPill";
 import { useT } from "../../shared/i18n";
@@ -31,6 +30,7 @@ export function Sidebar() {
   const t = useT();
   const section = useNav((s) => s.section);
   const setSection = useNav((s) => s.setSection);
+  const goTo = useNav((s) => s.goTo);
 
   const sections: { label: string; items: { id: Section; label: string; svg: ReactNode }[] }[] = [
     {
@@ -125,7 +125,15 @@ export function Sidebar() {
           ) : (
             <div className="text-paragraph-xs text-text-soft-400">{t("sidebar.apiOffEnableInSettings")}</div>
           )}
-          <DownloadMcp />
+          <Button
+            variant="neutral"
+            mode="ghost"
+            size="xsmall"
+            className="w-full"
+            onClick={() => goTo("settings", "settings-mcp")}
+          >
+            {t("sidebar.setUpMcp")}
+          </Button>
           <Button
             variant="neutral"
             mode="ghost"

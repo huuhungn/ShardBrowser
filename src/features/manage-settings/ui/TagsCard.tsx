@@ -93,14 +93,14 @@ export function TagsCard() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-paragraph-xs text-text-soft-400">{t("settings.tags.help")}</p>
+      <p className="m-0 text-paragraph-xs text-text-sub-600">{t("settings.tags.help")}</p>
       {deleted && (
         <div role="status" className="flex items-center justify-between gap-2 rounded-8 bg-bg-weak-50 px-3 py-2 text-paragraph-xs">
           <span>{t("tag.deletedShort", { name: deleted.name })}</span>
           <Button variant="neutral" mode="stroke" size="2xsmall" onClick={() => undo(deleted)}>{t("tag.undo")}</Button>
         </div>
       )}
-      {tags.length === 0 && <p className="m-0 text-paragraph-xs text-text-soft-400">{t("tag.noTags")}</p>}
+      {tags.length === 0 && <p className="m-0 text-paragraph-xs text-text-sub-600">{t("tag.noTags")}</p>}
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0" aria-label={t("settings.tags.title")}>
         {tags.map((x) => (
           <li key={x.name} className="flex flex-wrap items-center gap-2" data-testid="tag-row">
@@ -121,7 +121,7 @@ export function TagsCard() {
             ) : (
               <TagChip name={x.name} />
             )}
-            <span className="text-paragraph-xs text-text-soft-400">{t("tag.profileCount", { n: x.count })}</span>
+            <span className="text-paragraph-xs text-text-sub-600">{t("tag.profileCount", { n: x.count })}</span>
             <span className="flex items-center gap-1">
               {TAG_COLORS.map((c) => (
                 <button

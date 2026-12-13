@@ -1,6 +1,22 @@
 import { Button, Switch } from "@proxyshard/shardx-ui-kit";
 import type { Settings, StartupStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
+import type { CardStatus } from "./SettingsCard";
+
+/// The card's header chip: what the OS actually did, not what was asked for.
+export function startupChip(
+  t: ReturnType<typeof useT>,
+  status: StartupStatus | null,
+  error: string | null,
+): CardStatus {
+  if (status?.registered) return { tone: "success", label: t("settings.startupEntryRegistered") };
+  if (error) return { tone: "error", label: t("settings.startupStatusUnavailable"), live: "alert" };
+  if (!status) return { tone: "gray", label: t("busy.checking") };
+  return {
+    tone: status.configured ? "warning" : "gray",
+    label: t("settings.startupEntryNotRegistered"),
+  };
+}
 
 /// Sign-in startup, and whether the OS actually registered it.
 ///
@@ -41,29 +57,20 @@ export function StartupCard({
         onChange={(checked) => onChange({ ...settings, start_minimized: checked })}
       />
 
-      <div
-        role={error ? "alert" : "status"}
-        className="flex flex-col gap-0.5 rounded-lg bg-bg-weak-50 px-3 py-2"
-      >
-        <strong className="text-label-xs text-text-strong-950">
-          {status?.registered
-            ? t("settings.startupEntryRegistered")
-            : error
-              ? t("settings.startupStatusUnavailable")
-              : !status
-                ? t("busy.checking")
-                : t("settings.startupEntryNotRegistered")}
-        </strong>
-        <span className="text-paragraph-xs text-text-sub-600">
+      <div className="flex flex-col gap-2 rounded-lg bg-bg-weak-50 px-3 py-2">
+        <p
+          role={error ? "alert" : undefined}
+          className="m-0 text-paragraph-xs text-text-sub-600"
+        >
           {error ??
             (status?.registered
               ? t("settings.launcherAndAutomationAPIWillStartAtDes")
               : disabledByOs
                 ? t("settings.startupEntryDisabledByOs")
                 : t("settings.enableThisOptionAndSaveSettingsToReg"))}
-        </span>
+        </p>
         {disabledByOs && (
-          <div className="mt-1.5">
+          <div>
             <Button variant="neutral" mode="stroke" size="xsmall" onClick={onReregister}>
               {t("settings.startupReregister")}
             </Button>

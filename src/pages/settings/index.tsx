@@ -13,7 +13,11 @@ import { proxyList } from "../../entities/proxy";
 import type { ProxyEntry } from "../../entities/proxy";
 import { settingsGet, settingsLoadError, settingsSave, apiInfo, apiRegenerateToken, mcpDownload, mcpSetPath,
   startupStatus, startupReregister, mcpStatus as mcpStatusGet, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
-import { StartupCard, McpCard, TagsCard } from "../../features/manage-settings";
+import {
+  StartupCard, McpCard, TagsCard, SettingsCard, SettingsNav, jumpToCard, startupChip, mcpChip,
+} from "../../features/manage-settings";
+import type { CardStatus } from "../../features/manage-settings";
+import { useNav } from "../../shared/model/navigation";
 import { DataRootCard } from "../../features/manage-profiles/ui/DataRootCard";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { LANG_OPTIONS, useLang, useT } from "../../shared/i18n";
@@ -22,15 +26,6 @@ import { Rich } from "../../shared/i18n/Rich";
 // Key order must not decide whether the form has unsaved changes.
 const canon = (o: object) => JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 const validPort = (text: string) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
-
-function SettingsCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3.5 rounded-lg bg-bg-white-0 p-[18px] shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
-      <h3 className="m-0 mb-1.5 text-label-sm text-text-strong-950">{title}</h3>
-      {children}
-    </div>
-  );
-}
 
 export function SettingsPage() {
   const t = useT();
@@ -63,6 +58,9 @@ export function SettingsPage() {
   // What is typed in the port box. null = show the saved value; a half-typed or
   // out-of-range entry stays visible (and blocks Save) instead of snapping back.
   const [portDraft, setPortDraft] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const anchor = useNav((v) => v.anchor);
+  const clearAnchor = useNav((v) => v.clearAnchor);
   // null until the list has loaded (or when it failed), so a slow or failed load
   // is not read as "proxy deleted".
   const [proxies, setProxies] = useState<ProxyEntry[] | null>(null);
@@ -182,15 +180,45 @@ export function SettingsPage() {
   const portInvalid = portDraft !== null && !validPort(portDraft);
   // `restart_required` outlives the save: the listener keeps its old port until
   // the app restarts, however many times the form is saved.
+  const apiChip: CardStatus | null = !api
+    ? null
+    : api.error
+      ? { tone: "error", label: t("mcp.bindFailed"), live: "alert" }
+      : api.enabled
+        ? { tone: "success", label: t("settings.chip.on") }
+        : { tone: "gray", label: t("settings.chip.off") };
+  const navItems = [
+    { id: "settings-startup", label: t("settings.nav.startup") },
+    { id: "settings-language", label: t("settings.nav.language") },
+    { id: "settings-network", label: t("settings.nav.network") },
+    { id: "settings-mcp", label: t("settings.nav.mcp") },
+    { id: "settings-api", label: t("settings.nav.api") },
+    { id: "settings-profiles", label: t("settings.nav.profiles") },
+    { id: "settings-data", label: t("settings.nav.data") },
+    { id: "settings-advanced", label: t("settings.nav.advanced") },
+  ];
+  // The Advanced group is closed until asked for, so a jump opens it first.
+  const jump = (id: string) => {
+    if (id === "settings-advanced") setAdvancedOpen(true);
+    requestAnimationFrame(() => jumpToCard(id));
+  };
+  // Another page can point at a card here (the sidebar's MCP shortcut).
+  useEffect(() => {
+    if (!anchor) return;
+    jump(anchor);
+    clearAnchor();
+  }, [anchor]);
   const restartPending =
     !!api && (!!api.restart_required ||
       (s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
   return (
     <section className="flex flex-col">
       <Topbar crumbs={[t("settings.crumb.system"), t("settings.crumb.settings")]} />
-      <div className="mb-3.5 flex items-end justify-between gap-4">
+      <div className="mb-3 flex items-end justify-between gap-4">
         <h1 className="m-0 text-title-h5 text-text-strong-950">{t("settings.title")}</h1>
       </div>
+
+      <SettingsNav items={navItems} label={t("settings.nav.label")} onJump={jump} />
 
       {loadError && (
         <p
@@ -201,63 +229,12 @@ export function SettingsPage() {
         </p>
       )}
 
-      <SettingsCard title={t("settings.startup.title")}>
+      <SettingsCard id="settings-startup" title={t("settings.startup.title")} status={startupChip(t, startup, startupError)}>
         <StartupCard settings={s} onChange={setS} status={startup} error={startupError} onReregister={reregisterStartup} />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.mcp.title")}>
-        <McpCard
-          status={mcp}
-          statusError={mcpError}
-          codex={codex}
-          codexError={codexError}
-          hermes={hermes}
-          hermesError={hermesError}
-          api={api}
-          onRefresh={async () => { await refreshMcp(); await checkCodex(); await checkHermes(); }}
-          onCheckCodex={checkCodex}
-          onCheckHermes={checkHermes}
-        />
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.mcp.help")} />
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="neutral"
-            mode="stroke"
-            size="small"
-            leftIcon={<DownloadIcon className="size-4" />}
-            onClick={downloadMcp}
-            disabled={mcpBusy}
-            isLoading={mcpBusy}
-          >
-            {mcpBusy ? t("settings.mcp.downloading") : t("settings.mcp.download")}
-          </Button>
-          <Button
-            variant="neutral"
-            mode="stroke"
-            size="small"
-            onClick={useExistingMcp}
-            disabled={mcpBusy}
-          >
-            {t("settings.mcp.useExisting")}
-          </Button>
-        </div>
-        {mcp?.path && (
-          <p className="m-0 mt-2 text-paragraph-xs text-text-sub-600">
-            {t("settings.mcp.currentFolder")} <code>{mcp.path}</code>
-          </p>
-        )}
-      </SettingsCard>
-
-      <SettingsCard title={t("settings.tags.title")}>
-        <TagsCard />
-      </SettingsCard>
-
-      <SettingsCard title={t("settings.language.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          {t("settings.language.help")}
-        </p>
+      <SettingsCard id="settings-language" title={t("settings.language.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">{t("settings.language.help")}</p>
         <div className="max-w-[420px]">
           <Select
             label={t("settings.language.label")}
@@ -269,10 +246,8 @@ export function SettingsPage() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title={t("settings.network.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          {t("settings.network.help")}
-        </p>
+      <SettingsCard id="settings-network" title={t("settings.network.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">{t("settings.network.help")}</p>
         <div className="max-w-[420px]">
           <Select
             label={t("settings.network.label")}
@@ -295,45 +270,108 @@ export function SettingsPage() {
         )}
       </SettingsCard>
 
-      <SettingsCard title={t("settings.geo.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.geo.help")} />
+      <SettingsCard id="settings-mcp" title={t("settings.mcp.title")} status={mcpChip(t, mcp, mcpError)}>
+        <McpCard
+          status={mcp}
+          statusError={mcpError}
+          codex={codex}
+          codexError={codexError}
+          hermes={hermes}
+          hermesError={hermesError}
+          api={api}
+          onRefresh={async () => { await refreshMcp(); await checkCodex(); await checkHermes(); }}
+          onCheckCodex={checkCodex}
+          onCheckHermes={checkHermes}
+          actions={
+            <>
+              <Button
+                variant="neutral"
+                mode="stroke"
+                size="xsmall"
+                leftIcon={<DownloadIcon className="size-4" />}
+                onClick={downloadMcp}
+                disabled={mcpBusy}
+                isLoading={mcpBusy}
+              >
+                {mcpBusy ? t("settings.mcp.downloading") : t("settings.mcp.download")}
+              </Button>
+              <Button variant="neutral" mode="stroke" size="xsmall" onClick={useExistingMcp} disabled={mcpBusy}>
+                {t("settings.mcp.useExisting")}
+              </Button>
+            </>
+          }
+          footer={
+            <p className="m-0 text-paragraph-xs text-text-sub-600">
+              <Rich text={t("settings.mcp.help")} />
+            </p>
+          }
+        />
+      </SettingsCard>
+
+      <SettingsCard id="settings-api" title={t("settings.api.title")} status={apiChip}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
+          <Rich text={t("settings.api.help")} />{" "}
+          <a
+            href="#"
+            className="text-primary-base hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base"
+            onClick={(e) => {
+              e.preventDefault();
+              openUrl(withUtm("https://docs.proxyshard.com/eng/shardx-launcher-api/binding-and-lifecycle?fallback=true")).catch(() => {});
+            }}
+          >
+            {t("settings.api.reference")}
+          </a>
         </p>
-        <div className="max-w-[420px]">
-          <Select
-            label={t("settings.geo.label")}
-            size="small"
-            value={s.geo_checker ?? "ip-api.com"}
-            onChange={(v) => setS({ ...s, geo_checker: v })}
-            options={[
-              { value: "ip-api.com", label: "ip-api.com (45 req/min, HTTP)" },
-              { value: "ipapi.co", label: "ipapi.co (1k/day, HTTPS)" },
-              { value: "ipwho.is", label: "ipwho.is (10k/month, HTTPS)" },
-            ]}
+        <div className="flex flex-col gap-3">
+          <Switch
+            label={t("settings.api.enable")}
+            checked={s.api_enabled ?? true}
+            onChange={(checked) => setS({ ...s, api_enabled: checked })}
           />
+          <div className="max-w-[420px]">
+            <Input
+              label={t("settings.api.port")}
+              inputSize="small"
+              type="number"
+              value={portDraft ?? s.api_port ?? 40325}
+              error={portInvalid ? t("settings.api.portInvalid") : undefined}
+              onChange={(e) => {
+                const text = e.target.value;
+                setPortDraft(text);
+                if (validPort(text)) setS({ ...s, api_port: Number(text) });
+              }}
+            />
+          </div>
+          {api && (
+            <>
+              <label className="flex max-w-[420px] flex-col gap-1.5">
+                <span className="text-label-xs text-text-sub-600">{t("settings.api.baseUrl")}</span>
+                <CopyField value={api.base_url} />
+              </label>
+              <label className="flex max-w-[420px] flex-col gap-1.5">
+                <span className="text-label-xs text-text-sub-600">{t("settings.api.token")}</span>
+                <CopyField value={api.token} secret />
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button variant="neutral" mode="stroke" size="small" onClick={regenToken}>
+                  {t("settings.api.regenerate")}
+                </Button>
+                <span className="text-paragraph-xs text-text-sub-600">{t("settings.api.regenerateHelp")}</span>
+              </div>
+              <p className="m-0 text-paragraph-xs text-text-sub-600">
+                <Rich text={t("settings.api.tokenHelp")} />
+              </p>
+            </>
+          )}
         </div>
       </SettingsCard>
 
-      <SettingsCard title={t("settings.screen.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.screen.help")} />
-        </p>
-        <div className="max-w-[420px]">
-          <Select
-            label={t("settings.screen.label")}
-            size="small"
-            value={s.screen_resolution_mode ?? "fingerprint"}
-            onChange={(v) => setS({ ...s, screen_resolution_mode: v })}
-            options={[
-              { value: "fingerprint", label: t("settings.screen.fingerprint") },
-              { value: "real", label: t("settings.screen.real") },
-            ]}
-          />
-        </div>
+      <SettingsCard id="settings-profiles" title={t("settings.tags.title")}>
+        <TagsCard />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.helper.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+      <SettingsCard id="settings-helper" title={t("settings.helper.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
           <Rich text={t("settings.helper.help")} />
         </p>
         <div className="flex flex-col gap-3">
@@ -344,10 +382,10 @@ export function SettingsPage() {
           />
           {(s.helper_enabled ?? true) && (
             <div>
-              <div className="mb-1.5 text-label-xs text-text-sub-600">
+              <div className="mb-1 text-label-xs text-text-sub-600">
                 {t("settings.helper.reactTo")}
               </div>
-              <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+              <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
                 {t("settings.helper.triggersHelp")}
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -357,6 +395,7 @@ export function SettingsPage() {
                     <button
                       key={k.value}
                       type="button"
+                      aria-pressed={picked}
                       onClick={() => {
                         const cur = s.helper_triggers ?? [];
                         setS({
@@ -366,7 +405,7 @@ export function SettingsPage() {
                             : [...cur, k.value],
                         });
                       }}
-                      className={`rounded-6 px-2 py-1 text-paragraph-xs ring-1 ring-inset transition-colors ${
+                      className={`min-h-7 cursor-pointer rounded-6 px-2 py-1 text-paragraph-xs ring-1 ring-inset transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base ${
                         picked
                           ? "bg-primary-alpha-10 text-primary-base ring-primary-alpha-24"
                           : "text-text-sub-600 ring-stroke-soft-200 hover:bg-bg-weak-50"
@@ -382,8 +421,8 @@ export function SettingsPage() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title={t("settings.camera.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+      <SettingsCard id="settings-camera" title={t("settings.camera.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
           <Rich text={t("settings.camera.help")} />
         </p>
         <Switch
@@ -393,8 +432,8 @@ export function SettingsPage() {
         />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.profileName.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+      <SettingsCard id="settings-profile-name" title={t("settings.profileName.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
           {t("settings.profileName.help")}
         </p>
         <Switch
@@ -404,85 +443,81 @@ export function SettingsPage() {
         />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.dataRoot.title")}>
+      <SettingsCard id="settings-data" title={t("settings.dataRoot.title")}>
         <DataRootCard />
       </SettingsCard>
 
-      <SettingsCard title={t("settings.args.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.args.help")} />
-        </p>
-        <Textarea
-          rows={3}
-          className="mono"
-          value={s.extra_args ?? ""}
-          onChange={(e) => setS({ ...s, extra_args: e.target.value })}
-          placeholder={"--disable-background-timer-throttling\n--window-size=1280,800"}
-        />
-      </SettingsCard>
+      <details
+        id="settings-advanced"
+        className="group mb-3 scroll-mt-4"
+        open={advancedOpen}
+        onToggle={(e) => setAdvancedOpen((e.target as HTMLDetailsElement).open)}
+      >
+        <summary
+          id="settings-advanced-title"
+          className="flex cursor-pointer list-none items-center gap-2 rounded-lg bg-bg-white-0 px-[18px] py-3 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base [&::-webkit-details-marker]:hidden"
+        >
+          <span aria-hidden className="text-text-sub-600 transition-transform duration-150 group-open:rotate-90">›</span>
+          <span className="text-label-sm text-text-strong-950">{t("settings.advanced.title")}</span>
+          <span className="text-paragraph-xs text-text-sub-600">{t("settings.advanced.hint")}</span>
+        </summary>
+        <div className="mt-3">
+          <SettingsCard id="settings-geo" title={t("settings.geo.title")}>
+            <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
+              <Rich text={t("settings.geo.help")} />
+            </p>
+            <div className="max-w-[420px]">
+              <Select
+                label={t("settings.geo.label")}
+                size="small"
+                value={s.geo_checker ?? "ip-api.com"}
+                onChange={(v) => setS({ ...s, geo_checker: v })}
+                options={[
+                  { value: "ip-api.com", label: "ip-api.com (45 req/min, HTTP)" },
+                  { value: "ipapi.co", label: "ipapi.co (1k/day, HTTPS)" },
+                  { value: "ipwho.is", label: "ipwho.is (10k/month, HTTPS)" },
+                ]}
+              />
+            </div>
+          </SettingsCard>
 
-      <SettingsCard title={t("settings.api.title")}>
-        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
-          <Rich text={t("settings.api.help")} />{" "}
-          <a
-            href="#"
-            className="text-primary-base hover:underline"
-            onClick={(e) => {
-              e.preventDefault();
-              openUrl(withUtm("https://docs.proxyshard.com/eng/shardx-launcher-api/binding-and-lifecycle?fallback=true")).catch(() => {});
-            }}
-          >
-            {t("settings.api.reference")}
-          </a>
-        </p>
-        <div className="flex flex-col gap-3">
-          <Switch
-            label={t("settings.api.enable")}
-            checked={s.api_enabled ?? true}
-            onChange={(checked) => setS({ ...s, api_enabled: checked })}
-          />
-          <Input
-            label={t("settings.api.port")}
-            inputSize="small"
-            type="number"
-            value={portDraft ?? s.api_port ?? 40325}
-            error={portInvalid ? t("settings.api.portInvalid") : undefined}
-            onChange={(e) => {
-              const text = e.target.value;
-              setPortDraft(text);
-              if (validPort(text)) setS({ ...s, api_port: Number(text) });
-            }}
-          />
-          {api && (
-            <>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label-xs text-text-sub-600">{t("settings.api.baseUrl")}</span>
-                <CopyField value={api.base_url} />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label-xs text-text-sub-600">{t("settings.api.token")}</span>
-                <CopyField value={api.token} secret />
-              </label>
-              <div className="mt-1 flex items-center gap-2.5">
-                <Button variant="neutral" mode="stroke" size="small" onClick={regenToken}>
-                  {t("settings.api.regenerate")}
-                </Button>
-                <span className="text-paragraph-xs text-text-soft-400">{t("settings.api.regenerateHelp")}</span>
-              </div>
-              <p className="m-0 text-paragraph-xs text-text-soft-400">
-                <Rich text={t("settings.api.tokenHelp")} />
-              </p>
-            </>
-          )}
+          <SettingsCard id="settings-screen" title={t("settings.screen.title")}>
+            <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
+              <Rich text={t("settings.screen.help")} />
+            </p>
+            <div className="max-w-[420px]">
+              <Select
+                label={t("settings.screen.label")}
+                size="small"
+                value={s.screen_resolution_mode ?? "fingerprint"}
+                onChange={(v) => setS({ ...s, screen_resolution_mode: v })}
+                options={[
+                  { value: "fingerprint", label: t("settings.screen.fingerprint") },
+                  { value: "real", label: t("settings.screen.real") },
+                ]}
+              />
+            </div>
+          </SettingsCard>
+
+          <SettingsCard id="settings-args" title={t("settings.args.title")}>
+            <p className="m-0 mb-2 text-paragraph-xs text-text-sub-600">
+              <Rich text={t("settings.args.help")} />
+            </p>
+            <Textarea
+              rows={3}
+              className="mono"
+              value={s.extra_args ?? ""}
+              onChange={(e) => setS({ ...s, extra_args: e.target.value })}
+              placeholder={"--disable-background-timer-throttling\n--window-size=1280,800"}
+            />
+          </SettingsCard>
         </div>
-      </SettingsCard>
-
-
+      </details>
 
       <div
         role="region"
         aria-label={t("settings.save.region")}
-        className="sticky bottom-0 z-10 mt-2 flex items-center justify-between gap-3 rounded-lg bg-bg-white-0 px-4 py-3 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200"
+        className="sticky -bottom-6 z-10 -mx-7 -mb-6 mt-2 flex items-center justify-between gap-3 border-t border-stroke-soft-200 bg-bg-white-0 px-7 py-3"
       >
         <div className="flex flex-col gap-0.5">
           <strong className="text-label-xs text-text-strong-950">
@@ -496,6 +531,6 @@ export function SettingsPage() {
         </div>
         <Button size="xsmall" onClick={save} disabled={!dirty || portInvalid}>{t("settings.save.button")}</Button>
       </div>
-</section>
+    </section>
   );
 }
