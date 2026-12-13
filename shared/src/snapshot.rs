@@ -148,6 +148,8 @@ fn pack_inner(udd: &Path, with_os_crypt_key: bool) -> Result<Vec<u8>> {
         web_secrets,
         os_crypt: with_os_crypt_key.then(|| crypt.portable_key()).flatten(),
     };
+    // Wiped when dropped. Best-effort: the serializer may grow the buffer, and a freed
+    // earlier allocation is not wiped.
     let state_json = zeroize::Zeroizing::new(serde_json::to_vec(&state)?);
 
     let gz = GzEncoder::new(Vec::new(), Compression::default());
@@ -425,8 +427,9 @@ fn build_staging(
             if size > MAX_PORTABLE_BYTES {
                 bail!("snapshot portable state exceeds {MAX_PORTABLE_BYTES} bytes — refusing");
             }
-            // May hold the os_crypt key as decimal digits: wiped when dropped.
-            let mut s = zeroize::Zeroizing::new(String::new());
+            // May hold the os_crypt key as decimal digits: wiped when dropped. Sized up front
+            // (size is capped above) so a growing buffer never leaves an unwiped copy behind.
+            let mut s = zeroize::Zeroizing::new(String::with_capacity(size as usize));
             e.read_to_string(&mut s)?;
             // A corrupt portable blob must fail loudly — treating it as empty
             // would rebuild an EMPTY cookie DB, silently wiping the login state.
@@ -704,6 +707,68 @@ mod tests {
         assert!(!holds(&dst, &serde_json::to_vec(&key).unwrap()));
         assert!(!dst.join(PORTABLE_FILE).exists());
         let _ = std::fs::remove_dir_all(src.parent().unwrap());
+    }
+
+    /// The restored cookies and logins must open with the adopted key. They are written after
+    /// the key is adopted; sealing them first with the destination's own key would leave them
+    /// unreadable once the carried key replaces it.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cookies_and_logins_are_sealed_with_the_adopted_key_not_the_destinations_own() {
+        let base = std::env::temp_dir().join(format!("shardx-snap-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        std::fs::create_dir_all(src.join("Default")).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let scrypt = LocalCrypt::open(&src).unwrap();
+        cookies::write(
+            &cookies::cookies_db_path(&src),
+            &scrypt,
+            &[PortableCookie {
+                domain: ".example.com".into(),
+                name: "sid".into(),
+                value: "SRC-COOKIE".into(),
+                path: "/".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        {
+            let conn = rusqlite::Connection::open(logins::login_data_path(&src)).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE logins (origin_url TEXT, username_value TEXT, \
+                 password_value BLOB, signon_realm TEXT);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO logins VALUES ('https://site.test/', 'alice', ?1, 'https://site.test/')",
+                rusqlite::params![scrypt.encrypt_secret(b"SRC-PASSWORD")],
+            )
+            .unwrap();
+        }
+        // The destination already has a key of its own, different from the source's.
+        let own = LocalCrypt::open(&dst)
+            .unwrap()
+            .portable_key()
+            .unwrap()
+            .key
+            .clone();
+        let bytes = pack_with_os_crypt_key(&src).unwrap();
+        unpack_with_os_crypt_key(&bytes, &dst).unwrap();
+
+        let after = LocalCrypt::open(&dst).unwrap();
+        assert_ne!(
+            after.portable_key().unwrap().key,
+            own,
+            "the key was adopted"
+        );
+        let cookies = cookies::read(&cookies::cookies_db_path(&dst), &after).unwrap();
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0].value, "SRC-COOKIE");
+        let logins = logins::read(&logins::login_data_path(&dst), &after).unwrap();
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].password_value, b"SRC-PASSWORD");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -40,7 +40,11 @@ fn seed_profile(root: &Path) {
     .unwrap();
     fs::write(root.join("Default/empty.txt"), b"").unwrap();
     fs::write(root.join("Default/tiếng-việt.txt"), "nội dung".as_bytes()).unwrap();
-    fs::write(root.join("Local State"), br#"{"os_crypt":{}}"#).unwrap();
+    fs::write(
+        root.join("Local State"),
+        br#"{"os_crypt":{},"src_marker":1}"#,
+    )
+    .unwrap();
 }
 
 /// Every file under `root`, relative path -> bytes, for exact comparison.
@@ -115,10 +119,12 @@ fn a_profile_survives_backup_and_restore_byte_for_byte() {
     // The source's `Local State` file is never copied into the backup: unpack carries over the
     // live file, and on Windows mints one and wraps the profile's key into it for this user,
     // so the bytes always differ. (The key itself travels, but only inside the sealed payload.)
+    // The marker only the source file has proves the file itself did not travel; comparing
+    // bytes would pass on Windows regardless, since the key is re-wrapped with fresh randomness.
     if dst.join("Local State").exists() {
-        assert_ne!(
-            fs::read(dst.join("Local State")).unwrap(),
-            fs::read(src.join("Local State")).unwrap(),
+        let ls = fs::read_to_string(dst.join("Local State")).unwrap();
+        assert!(
+            !ls.contains("src_marker"),
             "the source machine's Local State file must not travel in a backup"
         );
     }

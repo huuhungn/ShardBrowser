@@ -111,7 +111,8 @@ fn seal_with_fkek(
     let plaintext = zeroize::Zeroizing::new(
         snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?,
     );
-    let fkek = *fkek;
+    // A copy of the passphrase-derived key must not outlive this call.
+    let fkek = zeroize::Zeroizing::new(*fkek);
 
     // Per-backup secrets, all from the OS CSPRNG. None of these are reused
     // across backups, so a repeated passphrase never repeats a keystream.
@@ -192,7 +193,9 @@ pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
     // Recover into memory. See the module note: `open` can emit plaintext
     // before it detects truncation, so nothing may touch the profile until
     // this returns Ok.
-    let mut plaintext = zeroize::Zeroizing::new(Vec::new());
+    // The body is never smaller than the plaintext it seals, so sizing to it avoids
+    // reallocation copies that would leave unwiped plaintext on the heap.
+    let mut plaintext = zeroize::Zeroizing::new(Vec::with_capacity(body.len()));
     backup::open(
         &mut Cursor::new(body),
         &mut *plaintext,
