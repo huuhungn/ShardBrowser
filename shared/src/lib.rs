@@ -24,4 +24,4 @@ pub mod volume;
 pub mod webdata;
 
 pub use oscrypt::LocalCrypt;
-pub use portable::{PortableCookie, PortableLogin, PortableSecret, PortableState};
+pub use portable::{PortableCookie, PortableLogin, PortableOsCrypt, PortableSecret, PortableState};

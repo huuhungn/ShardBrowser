@@ -5,6 +5,16 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: restoring an encrypted profile backup on another Windows machine or user now
+  brings back everything Chromium sealed with the profile's key, not only the cookies,
+  saved passwords and cards the launcher re-keys itself (for example extension cookies
+  and sign-in tokens). The backup carries the profile's os_crypt key inside its
+  encrypted payload and the restore wraps it again for the new user; the key is never
+  written in the clear or logged. Backups made before this change still restore as
+  before. Because the key travels, a backup file together with its passphrase now opens
+  everything the profile sealed with that key, and restoring a backup from someone else
+  gives the profile a key its author knows: restore only backups you made. Idea from
+  CarterLeeAlt/ShardBrowser (MIT), reimplemented.
 - Fixed: importing an extension now refuses an archive that is too large instead of
   trusting the sizes it declares: the file, each entry and the unpacked total are
   capped (256 MB, 128 MB and 512 MB), and so are a download and a .crx header.

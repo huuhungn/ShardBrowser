@@ -114,6 +114,53 @@ impl std::fmt::Debug for PortableSecret {
     }
 }
 
+/// What `PortableOsCrypt::version` says of the layout of this struct.
+pub const OS_CRYPT_KEY_VERSION: u32 = 1;
+
+/// `PortableOsCrypt::os` of a key a Windows profile wrote: 32 bytes, AES-256-GCM.
+pub const OS_CRYPT_OS_WINDOWS: &str = "windows";
+
+/// The profile's raw os_crypt key, carried so that data Chromium sealed with it and that no
+/// snapshot step re-keys (extension cookies, sign-in tokens, a column a later engine adds)
+/// still opens after a restore. The restore wraps it again with the destination user's own
+/// machine key. It only ever lives inside the sealed backup payload and in memory: the
+/// archive's `Local State` is never copied, the key is wiped on drop and never printed.
+/// A restore that does not know the `version` or the `os` ignores it and re-keys as before.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PortableOsCrypt {
+    pub version: u32,
+    pub os: String,
+    pub key: Vec<u8>,
+}
+
+impl PortableOsCrypt {
+    /// A Windows key, in the layout `OS_CRYPT_KEY_VERSION` names.
+    pub fn windows(key: Vec<u8>) -> Self {
+        Self {
+            version: OS_CRYPT_KEY_VERSION,
+            os: OS_CRYPT_OS_WINDOWS.to_string(),
+            key,
+        }
+    }
+}
+
+impl Drop for PortableOsCrypt {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
+}
+
+// Hand-written so the key never lands in a log line.
+impl std::fmt::Debug for PortableOsCrypt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PortableOsCrypt")
+            .field("version", &self.version)
+            .field("os", &self.os)
+            .field("key", &format_args!("<{} bytes redacted>", self.key.len()))
+            .finish()
+    }
+}
+
 /// The plaintext, portable slice of a profile's state embedded in a snapshot
 /// (everything that is machine-bound-encrypted on disk).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -126,7 +173,44 @@ pub struct PortableState {
     /// travels with the snapshot; only its encrypted columns need rekeying).
     #[serde(default)]
     pub web_secrets: Vec<PortableSecret>,
+    /// The os_crypt key, only in a backup that asked for it (`pack_with_os_crypt_key`) and
+    /// only from a platform whose key is per profile. Absent in every older snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_crypt: Option<PortableOsCrypt>,
 }
 
 /// Filename of the portable state blob inside a snapshot archive.
 pub const PORTABLE_FILE: &str = "shardx-portable.json";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_state_written_before_the_key_travelled_still_reads_and_stays_that_way() {
+        let old: PortableState =
+            serde_json::from_str(r#"{"cookies":[],"logins":[],"web_secrets":[]}"#).unwrap();
+        assert!(old.os_crypt.is_none());
+        // No key, no field: such a snapshot is byte-for-byte what an older build writes.
+        assert!(!serde_json::to_string(&old).unwrap().contains("os_crypt"));
+    }
+
+    #[test]
+    fn the_key_round_trips_and_never_reaches_a_log_line() {
+        let state = PortableState {
+            os_crypt: Some(PortableOsCrypt::windows(vec![0xAB; 32])),
+            ..Default::default()
+        };
+        let back: PortableState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        let key = back.os_crypt.as_ref().unwrap();
+        assert_eq!(
+            (key.version, key.os.as_str(), key.key.len()),
+            (1, "windows", 32)
+        );
+        assert_eq!(key.key, vec![0xAB; 32]);
+        let shown = format!("{state:?} {key:?}");
+        assert!(shown.contains("redacted"), "{shown}");
+        assert!(!shown.contains("171"), "the key leaked: {shown}");
+    }
+}
