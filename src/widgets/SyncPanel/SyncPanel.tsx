@@ -6,6 +6,7 @@ import {
 import { PlayIcon, PauseIcon, SyncIcon, StopIcon } from "../../shared/icons";
 import { dragWindowOnMouseDown } from "../../shared/lib/dragWindow";
 import { useT } from "../../shared/i18n";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 /**
  * One floating control surface for the whole group. Every window is equal —
@@ -31,8 +32,8 @@ export function SyncPanel({ group }: { group: string }) {
       } catch { /* the group may not exist yet */ }
     };
     void tick();
-    const id = setInterval(tick, 1000);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollWhileVisible(() => void tick(), 1000);
+    return () => { alive = false; stop(); };
   }, [group]);
 
   const paused = status?.paused ?? false;
