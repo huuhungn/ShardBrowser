@@ -454,6 +454,8 @@ fn index_key(k: &str) -> Option<u32> {
         .filter(|n| *n != u32::MAX && n.to_string() == k)
 }
 
+// shortcut: only arrays and objects are numbered and walked; `m`/`s` (Map/Set, sent only with
+// `extendedSerialization`) are not handled. Add them with the first caller that turns that option on.
 /// A serialized array (`["a", item...]`) or object (`["o", key, value, ...]`): its tag and the rest.
 fn tagged(v: &Value) -> Option<(&str, &[Value])> {
     let Value::Array(items) = v else { return None };
@@ -663,6 +665,13 @@ mod tests {
         assert_eq!(
             t(json!({"fn": "f00000000000000000000000000000000"})),
             "undefined"
+        );
+        // Numbers run in pre-order over every array and object, the empty object standing for a
+        // toJSON function included: 1 outer, 2 and 3 the first sibling, 4 and 5 the toJSON one.
+        let sibling = json!(["a", ["o", "x", ["o"]], ["o", "toJSON", ["o"]], {"ref": 3}, {"ref": 4}, {"ref": 5}]);
+        assert_eq!(
+            js::stringify(&to_json(&sibling).unwrap().unwrap(), false),
+            r#"[{"x":{}},{"toJSON":{}},{},{"toJSON":{}},{}]"#
         );
         let selfref = json!(["a", {"ref": 1}]);
         assert_eq!(
