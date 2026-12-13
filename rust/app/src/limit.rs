@@ -130,9 +130,21 @@ fn cut_list(items: &[Value], max_chars: usize, total_chars: usize) -> Value {
     Value::Array(kept)
 }
 
-/// The one folder `filename` is resolved under (as the download artifacts, in the OS temp folder).
+/// The one folder `filename` is resolved under, in the OS temp folder: `shardx-mcp/output`, and on
+/// unix `shardx-mcp-<uid>/output`, so that another user cannot claim the shared name first.
 fn output_dir() -> PathBuf {
-    std::env::temp_dir().join("shardx-mcp").join("output")
+    std::env::temp_dir().join(app_dir()).join("output")
+}
+
+#[cfg(unix)]
+fn app_dir() -> String {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    format!("shardx-mcp-{}", unsafe { libc::geteuid() })
+}
+
+#[cfg(not(unix))]
+fn app_dir() -> String {
+    "shardx-mcp".to_owned()
 }
 
 /// Writes `text` to `name` under `base`. `name` is a plain relative name or sub-path: nothing
@@ -245,10 +257,13 @@ fn reserved(part: &str) -> bool {
 }
 
 /// `base` and the `shardx-mcp` folder above it, which this server makes: not the OS temp folder
-/// (it may be a link, or shared).
+/// (it may be a link, or shared). A `base` elsewhere (tests) has no such folder above it.
 fn ours(base: &Path) -> impl Iterator<Item = &Path> {
     base.parent()
-        .filter(|p| p.file_name().is_some_and(|n| n == "shardx-mcp"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("shardx-mcp"))
+        })
         .into_iter()
         .chain([base])
 }
@@ -280,26 +295,31 @@ fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The output folders, made private to this user (0700) when they are new, and refused when
-/// another user owns one: anyone could have planted it in the shared temp folder.
+/// The output folders, made private to this user (0700) and refused when another user owns one:
+/// anyone could have planted it in the shared temp folder. A folder an older version made with
+/// the default mode is tightened too.
 #[cfg(unix)]
 fn own_dir(base: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(base)
         .map_err(|e| format!("filename: cannot create the folder {}: {e}", base.display()))?;
     for dir in ours(base) {
-        let owner = std::fs::symlink_metadata(dir)
-            .map_err(|e| format!("filename: cannot use the folder {}: {e}", dir.display()))?
-            .uid();
+        let cannot =
+            |e: std::io::Error| format!("filename: cannot use the folder {}: {e}", dir.display());
+        let meta = std::fs::symlink_metadata(dir).map_err(cannot)?;
         // SAFETY: geteuid has no preconditions and cannot fail.
-        if owner != unsafe { libc::geteuid() } {
+        if meta.uid() != unsafe { libc::geteuid() } {
             return Err(format!(
                 "filename: {} is owned by another user; refusing to write there",
                 dir.display()
             ));
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(cannot)?;
         }
     }
     Ok(())
@@ -519,6 +539,41 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700);
         std::fs::remove_dir_all(&base).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_output_folder_of_an_older_version_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = scratch();
+        let base = top.join("shardx-mcp-old").join("output");
+        std::fs::create_dir_all(&base).unwrap();
+        for dir in [&base, base.parent().unwrap()] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write(&base, "new.txt", "x").unwrap();
+        for dir in [&base, base.parent().unwrap()] {
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_output_folder_name_holds_the_user_id() {
+        let name = output_dir();
+        let parent = name
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            parent.starts_with("shardx-mcp-") && parent[11..].parse::<u32>().is_ok(),
+            "{parent}"
+        );
     }
 
     #[test]

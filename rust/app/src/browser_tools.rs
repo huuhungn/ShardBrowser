@@ -1476,12 +1476,13 @@ fn picture(shot: String, format: media::Format, filename: Option<&str>) -> Resul
 
 /// The longest `query` of `browser_find`, and the compiled size a regex may have.
 const FIND_QUERY_MAX: usize = 500;
-const FIND_REGEX_SIZE: usize = 1 << 20;
+const FIND_REGEX_SIZE: usize = 1 << 16;
 
 type LineMatcher = Box<dyn Fn(&str) -> bool + Send>;
 
-/// What tells a matching line for `browser_find`: the text as it is (or lower-cased on both sides,
-/// for every script), or a regex (Unicode case folding when `ignore_case`; it runs in linear time).
+/// What tells a matching line for `browser_find`: a regex (Unicode case folding when `ignore_case`),
+/// or the text as it is, through the same engine so that both fold case alike. The compiled size
+/// is capped: without it a pattern like `(?:.?){1,1000}x` costs seconds on a big snapshot.
 fn matcher(query: &str, regex: bool, ignore_case: bool) -> Result<LineMatcher, String> {
     if query.is_empty() {
         return Err("browser_find: query is empty".to_owned());
@@ -1491,16 +1492,12 @@ fn matcher(query: &str, regex: bool, ignore_case: bool) -> Result<LineMatcher, S
             "browser_find: query is longer than {FIND_QUERY_MAX} characters"
         ));
     }
-    if !regex {
-        return Ok(if ignore_case {
-            let query = query.to_lowercase();
-            Box::new(move |line| line.to_lowercase().contains(&query))
-        } else {
-            let query = query.to_owned();
-            Box::new(move |line| line.contains(&query))
-        });
-    }
-    let re = RegexBuilder::new(query)
+    let pattern = if regex {
+        query.to_owned()
+    } else {
+        regex::escape(query)
+    };
+    let re = RegexBuilder::new(&pattern)
         .case_insensitive(ignore_case)
         .size_limit(FIND_REGEX_SIZE)
         .build()
@@ -1528,7 +1525,13 @@ async fn find(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
             "new snapshot",
         ),
     };
-    let (count, lines) = snapshot::find(&text, is_match, context);
+    // A regex over a big snapshot is CPU work: not on the async worker.
+    let (text, count, lines) = tokio::task::spawn_blocking(move || {
+        let (count, lines) = snapshot::find(&text, is_match, context);
+        (text, count, lines)
+    })
+    .await
+    .map_err(|e| format!("browser_find: {e}"))?;
     let total = text.lines().count();
     let head = if count == 0 {
         format!("No line of the AI snapshot ({total} lines, {source}) matches {query:?}.")
@@ -2625,6 +2628,10 @@ mod tests {
         let plain = matcher("\u{111}\u{103}ng nh\u{1ead}p", false, true).unwrap();
         assert!(plain("button \"\u{110}\u{102}NG NH\u{1eac}P\""));
         assert!(plain("button \"\u{110}\u{103}ng nh\u{1ead}p\""));
+        // Plain text folds like a regex does: final sigma, and the long s.
+        let sigma = matcher("\u{3c3}", false, true).unwrap();
+        assert!(sigma("\u{3c2}") && sigma("\u{3a3}"));
+        assert!(matcher("s", false, true).unwrap()("\u{17f}"));
         let sharp = matcher("Gr\u{f6}\u{df}e", false, true).unwrap();
         assert!(sharp("gr\u{d6}\u{df}e"));
         let re = matcher("^\\s*- button \"\u{111}\u{103}ng", true, true).unwrap();
@@ -2636,6 +2643,12 @@ mod tests {
     #[test]
     fn find_refuses_an_empty_a_long_or_a_huge_query() {
         assert!(matcher("", false, true).err().unwrap().contains("empty"));
+        // Compiled size: this one took ~33 s on a big snapshot before the size cap.
+        let slow = matcher("(?:.?){1,1000}zz", true, true).err().unwrap();
+        assert!(slow.contains("not a valid regex"), "{slow}");
+        // 500 characters of plain text, the longest query, still compile.
+        assert!(matcher(&"\u{110}".repeat(FIND_QUERY_MAX), false, true).is_ok());
+        assert!(matcher(&"a".repeat(FIND_QUERY_MAX), true, true).is_ok());
         let long = "a".repeat(FIND_QUERY_MAX + 1);
         assert!(
             matcher(&long, false, true)

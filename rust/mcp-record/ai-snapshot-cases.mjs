@@ -359,6 +359,17 @@ export const cases = [
     assert.equal((await state()).who, "Fay");
   }),
 
+  t("human-fill-with-clear-empties-a-multi-line-field", async (call) => {
+    await open(call);
+    const note = async () => ok(await call("browser_evaluate", { expression: "document.getElementById('note').value" }), "note");
+    assert.match(await note(), /line one\nline two\nline three/);
+    ok(await call("browser_focus", { selector: "#note" }), "focus");
+    // The harness's Chromium has no real Motion typing, but the clearing is the page's own selection
+    // and key: a triple click would only have selected one line.
+    ok(await call("human_fill", { selector: "#note", text: "x", clear: true }), "human_fill clear");
+    assert.doesNotMatch(await note(), /line/);
+  }),
+
   t("screenshot-and-pdf-go-to-a-file-and-evaluate-is-capped", async (call, { tmp }) => {
     await open(call);
     const tree = await snapshot(call);

@@ -104,8 +104,8 @@
   their `[ref=eN]` and some context,
   so a client need not read the whole tree; new `browser_fill_form` fills several
   text, checkbox and select fields in one call (optionally with human typing) and
-  checks every field before it fills any, and stops at the first one that fails,
-  naming it. The tools of its fields must be offered by `SHARDX_MCP_TOOLSETS` too. The server now has 120 tools.
+  checks the shape of every field before it fills any (a ref or selector is resolved
+  while filling), and stops at the first one that fails, naming it. The tools of its fields must be offered by `SHARDX_MCP_TOOLSETS` too. The server now has 120 tools.
 
 ## v2.15.0
 

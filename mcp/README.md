@@ -299,7 +299,7 @@ see "AI snapshots" below.)
 and ends with a marker element. Raise `max_chars`, or pass `filename` to save
 the whole output and get back its absolute `path`, `bytes` and `chars` instead
 of the content. Files go under one folder, `shardx-mcp/output` in the OS temp
-folder, and `filename` must be a plain relative name or sub-path such as
+folder (`shardx-mcp-<uid>/output` on Linux and macOS, made private to the user), and `filename` must be a plain relative name or sub-path such as
 `page.html` or `run1/page.html`: absolute paths, drive or share prefixes
 (`C:x`, `\\host\share`), `..`, `:` (streams), device names such as `NUL` or
 `COM1`, and any symlink on the way are refused. Missing sub-folders are
@@ -362,7 +362,7 @@ matches case (by default letter case is ignored in every script, so a Vietnamese
 several fields in one call, in order: each field is `{ ref | selector, value, type?, by? }` with
 `type` `text` (the default, `browser_fill`), `checkbox` (`value` true or false) or `select`
 (`value`, `by` `value` or `label`). `human: true` types the text fields with `human_fill`.
-Every field is checked before any is filled. It stops at the first field that fails, names it and says how many were filled before it;
+The shape of every field is checked before any is filled (a `ref` or `selector` is resolved when its turn comes). It stops at the first field that fails, names it and says how many were filled before it;
 those stay filled, and `snapshot_after` still shows the page as it is. With `SHARDX_MCP_TOOLSETS` or `SHARDX_MCP_TOOLS`, the tools of its fields
 (`browser_fill` or `human_fill`, `browser_set_checkbox`, `browser_select_option`) must be offered too. `snapshot_after` works as on `browser_fill`.
 
