@@ -1439,7 +1439,14 @@ async fn ai_snapshot(
         )
         .await?;
     let text = js::string(r.as_ref());
+    // A document that changed meanwhile may be the one the tree was read from: none of its refs
+    // can be trusted.
+    let moved = c.browser.doc_key(&c.page) != doc;
     let before = snapshot::record(c.key(), doc, scope.to_owned(), &text);
+    if moved {
+        snapshot::drop_refs(&c.key());
+    }
+    snapshot::prune(&c.profile, |page| !c.browser.is_closed(page));
     Ok((text, before))
 }
 
@@ -1468,6 +1475,16 @@ async fn aria_snapshot(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String>
         // This tree has no refs and takes the page's place of the last one that had.
         snapshot::drop_refs(&c.key());
         return Ok(r.unwrap_or_default());
+    }
+    // The refs are looked up in the main frame, so a tree of a frame's elements has none to give.
+    if scope
+        .as_deref()
+        .is_some_and(|sel| sel.contains("enter-frame"))
+    {
+        return Err(
+            "mode \"ai\" refs cover the main frame only: the selector enters a frame. Snapshot the frame element in the main frame instead."
+                .to_owned(),
+        );
     }
     let (text, before) = ai_snapshot(c, scope.as_deref().unwrap_or(""), &locator, depth).await?;
     let shown = match (diff, before) {
@@ -1795,6 +1812,7 @@ async fn context_tool(
                 })
                 .await;
             }
+            snapshot::forget_page(&(profile.to_owned(), page));
             b.with(|s| s.active = None);
             Ok(json!("closed tab"))
         }

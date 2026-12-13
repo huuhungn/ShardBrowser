@@ -951,6 +951,10 @@ if (mode === "record") {
   // to replay, each case asserts on the answers itself and fails with the message it threw. What
   // they send to the browser must stay clear of the stealth gate's forbidden CDP methods.
   const list = select(portCases, (k) => k.name);
+  if (!list.length) {
+    console.error("no port-only case selected");
+    process.exit(1);
+  }
   const results = await pool(list, async (kase) => {
     const got = await runCase(command, kase);
     if (got.harness_error) return `FAIL ${kase.name}: ${got.harness_error.split(/\r?\n/).slice(0, 12).join(" | ")}`;

@@ -261,11 +261,13 @@ Pass that `e12` as `ref` to any element tool (`browser_click`, `browser_fill`,
 `browser_wait_for_selector`, `human_click`, ...) instead of a `selector`; give exactly
 one of the two, otherwise the call fails and says so. A ref belongs to the page's latest
 `mode: "ai"` snapshot of its main frame (it does not reach into iframes) and works as the selector
-`aria-ref=e12` there. It stops working, with an error that asks for a new snapshot,
+`aria-ref=e12` there; refs are per tab, so after switching tabs take a new
+snapshot, and a selector that enters a frame (`internal:control=enter-frame`) is refused
+with `mode: "ai"`. It stops working, with an error that asks for a new snapshot,
 once the page loaded another document, after a plain (`mode: "default"`) snapshot or a
 snapshot of another element took its place, or when the element left the page
 (`browser_exists`, `browser_count`, `browser_element_state` and waiting for a ref to go
-`detached` or `hidden` just answer that it is gone). Refs of unchanged elements stay the
+`detached` or `hidden` just answer that it is gone, an unknown ref counting as gone). Refs of unchanged elements stay the
 same from one snapshot to the next.
 
 `diff: true` (it implies `mode: "ai"`) returns only what changed since the previous
@@ -273,7 +275,9 @@ same from one snapshot to the next.
 unchanged lines of context around each change (`...` where more are left out), or
 `no changes since the previous snapshot`. The first one of a tab, a new document or
 another `selector` has nothing to compare with and returns the whole snapshot, headed by a
-note. The server keeps the last snapshot of each tab in memory only.
+note, as does a change too big to compare line by line. The server keeps the last
+snapshot of each tab in memory only (at most 64 tabs, nothing over 2 MB as a diff base,
+and a closed tab's is dropped).
 
 `snapshot_after: "diff" | "full"` on `browser_navigate`, `browser_click`,
 `browser_double_click`, `browser_right_click`, `browser_hover`, `browser_fill`,
@@ -283,7 +287,8 @@ result: `diff` as `diff: true` would give it (the whole snapshot when there is n
 `full` the whole of it. A text result gets `Snapshot after (diff|full):` and the snapshot
 below it; an object result (`browser_navigate`, `browser_select_option`) gets
 `snapshot_kind` and `snapshot` fields. It is cut at 50000 characters like page content and
-has the secrets in its URLs masked as below; when it can not be taken the action still
+has the secrets in its URLs masked as below (the plain `mode: "default"` snapshot
+does not mask URLs); when it can not be taken the action still
 succeeds and the result says so. Without these arguments nothing changes.
 
 **Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,

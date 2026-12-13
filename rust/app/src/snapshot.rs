@@ -33,19 +33,26 @@ pub fn gone(r: &str) -> String {
     )
 }
 
+/// Snapshots kept in all: the oldest is dropped past this.
+const MAX_ENTRIES: usize = 64;
+/// A snapshot text longer than this (bytes) is not kept as the base of a diff; its refs still are.
+const MAX_TEXT: usize = 2_000_000;
+
 struct Entry {
     /// The document the snapshot was taken of (see `Browser::doc_key`).
     doc: String,
     /// The selector the snapshot was rooted at, empty for the whole page.
     scope: String,
-    text: String,
+    text: Option<String>,
     /// The refs the page can resolve: those of the latest snapshot.
     refs: HashSet<String>,
+    /// When it was taken, to drop the oldest.
+    seq: u64,
 }
 
 /// The latest `mode: "ai"` snapshot of each (profile, page).
 #[derive(Default)]
-pub struct Memory(HashMap<(String, String), Entry>);
+pub struct Memory(HashMap<(String, String), Entry>, u64);
 
 impl Memory {
     /// Remembers a snapshot and returns the text of the one it replaces, when that was taken of
@@ -58,16 +65,27 @@ impl Memory {
         text: &str,
     ) -> Option<String> {
         let refs = REF.captures_iter(text).map(|c| c[1].to_owned()).collect();
+        self.1 += 1;
         let entry = Entry {
             doc: doc.clone(),
             scope: scope.clone(),
-            text: text.to_owned(),
+            text: (text.len() <= MAX_TEXT).then(|| text.to_owned()),
             refs,
+            seq: self.1,
         };
-        self.0
-            .insert(key, entry)
+        let before = self.0.insert(key, entry);
+        if self.0.len() > MAX_ENTRIES
+            && let Some(oldest) = self
+                .0
+                .iter()
+                .min_by_key(|(_, e)| e.seq)
+                .map(|(k, _)| k.clone())
+        {
+            self.0.remove(&oldest);
+        }
+        before
             .filter(|b| b.doc == doc && b.scope == scope)
-            .map(|b| b.text)
+            .and_then(|b| b.text)
     }
 
     /// `Ok` when `r` is a ref of the latest snapshot of the page's current document.
@@ -101,6 +119,16 @@ impl Memory {
     pub fn forget(&mut self, profile: &str) {
         self.0.retain(|(p, _), _| p != profile);
     }
+
+    /// A closed tab keeps nothing.
+    pub fn forget_page(&mut self, key: &(String, String)) {
+        self.0.remove(key);
+    }
+
+    /// Drops the profile's snapshots of pages `live` says are gone (a tab the page closed itself).
+    pub fn prune(&mut self, profile: &str, live: impl Fn(&str) -> bool) {
+        self.0.retain(|(p, page), _| p != profile || live(page));
+    }
 }
 
 static MEMORY: LazyLock<Mutex<Memory>> = LazyLock::new(Mutex::default);
@@ -121,6 +149,14 @@ pub fn forget(profile: &str) {
     MEMORY.lock().unwrap().forget(profile);
 }
 
+pub fn forget_page(key: &(String, String)) {
+    MEMORY.lock().unwrap().forget_page(key);
+}
+
+pub fn prune(profile: &str, live: impl Fn(&str) -> bool) {
+    MEMORY.lock().unwrap().prune(profile, live);
+}
+
 /// Lines of unchanged text shown around each change.
 const CONTEXT: usize = 2;
 /// The most cells of the line-by-line comparison table (16 MB of `u32`).
@@ -135,10 +171,12 @@ enum Op<'a> {
 
 /// The lines that differ between two snapshots, each with up to two unchanged lines around it:
 /// `- ` marks a line that went, `+ ` one that came, two spaces one that stayed, `...` the
-/// unchanged lines left out.
+/// unchanged lines left out. When too much changed to compare, the whole new snapshot, noted.
 pub fn diff(old: &str, new: &str) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let ops = line_ops(&a, &b);
+    let Some(ops) = line_ops(&a, &b) else {
+        return format!("[diff too large, full snapshot follows]\n{new}");
+    };
     let changed = |op: &Op| !matches!(op, Op::Same(_));
     if !ops.iter().any(changed) {
         return "no changes since the previous snapshot".to_owned();
@@ -179,8 +217,8 @@ pub fn diff(old: &str, new: &str) -> String {
 }
 
 /// The edit script from `a` to `b`: the common head and tail as they are, a longest common
-/// subsequence of what lies between.
-fn line_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<Op<'a>> {
+/// subsequence of what lies between. `None` when that is more than `MAX_CELLS` to compare.
+fn line_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Option<Vec<Op<'a>>> {
     let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let tail = a[head..]
         .iter()
@@ -190,41 +228,38 @@ fn line_ops<'a>(a: &[&'a str], b: &[&'a str]) -> Vec<Op<'a>> {
         .count();
     let (ma, mb) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
     let mut ops: Vec<Op> = a[..head].iter().map(|l| Op::Same(l)).collect();
-    // shortcut: past MAX_CELLS the middle is reported as one block removed and one added,
-    // which is right but longer than a minimal diff; upgrade to Myers if that ever shows.
+    // shortcut: a quadratic table, so a big rewrite gets no diff; upgrade to Myers if that shows.
     if ma.len().saturating_mul(mb.len()) > MAX_CELLS {
-        ops.extend(ma.iter().map(|l| Op::Del(l)));
-        ops.extend(mb.iter().map(|l| Op::Add(l)));
-    } else {
-        let w = mb.len() + 1;
-        let mut table = vec![0u32; (ma.len() + 1) * w];
-        for i in (0..ma.len()).rev() {
-            for j in (0..mb.len()).rev() {
-                table[i * w + j] = if ma[i] == mb[j] {
-                    table[(i + 1) * w + j + 1] + 1
-                } else {
-                    table[(i + 1) * w + j].max(table[i * w + j + 1])
-                };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < ma.len() && j < mb.len() {
-            if ma[i] == mb[j] {
-                ops.push(Op::Same(ma[i]));
-                (i, j) = (i + 1, j + 1);
-            } else if table[(i + 1) * w + j] >= table[i * w + j + 1] {
-                ops.push(Op::Del(ma[i]));
-                i += 1;
-            } else {
-                ops.push(Op::Add(mb[j]));
-                j += 1;
-            }
-        }
-        ops.extend(ma[i..].iter().map(|l| Op::Del(l)));
-        ops.extend(mb[j..].iter().map(|l| Op::Add(l)));
+        return None;
     }
+    let w = mb.len() + 1;
+    let mut table = vec![0u32; (ma.len() + 1) * w];
+    for i in (0..ma.len()).rev() {
+        for j in (0..mb.len()).rev() {
+            table[i * w + j] = if ma[i] == mb[j] {
+                table[(i + 1) * w + j + 1] + 1
+            } else {
+                table[(i + 1) * w + j].max(table[i * w + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < ma.len() && j < mb.len() {
+        if ma[i] == mb[j] {
+            ops.push(Op::Same(ma[i]));
+            (i, j) = (i + 1, j + 1);
+        } else if table[(i + 1) * w + j] >= table[i * w + j + 1] {
+            ops.push(Op::Del(ma[i]));
+            i += 1;
+        } else {
+            ops.push(Op::Add(mb[j]));
+            j += 1;
+        }
+    }
+    ops.extend(ma[i..].iter().map(|l| Op::Del(l)));
+    ops.extend(mb[j..].iter().map(|l| Op::Add(l)));
     ops.extend(a[a.len() - tail..].iter().map(|l| Op::Same(l)));
-    ops
+    Some(ops)
 }
 
 #[cfg(test)]
@@ -268,11 +303,52 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_change_falls_back_to_a_block() {
+    fn a_huge_change_returns_the_new_snapshot_whole() {
         let old: String = (0..2500).map(|i| format!("old {i}\n")).collect();
         let new: String = (0..2500).map(|i| format!("new {i}\n")).collect();
         let d = diff(&old, &new);
-        assert!(d.starts_with("snapshot diff: 2500 lines added, 2500 removed"));
+        assert_eq!(d, format!("[diff too large, full snapshot follows]\n{new}"));
+    }
+
+    #[test]
+    fn the_memory_is_bounded() {
+        let mut m = Memory::default();
+        for i in 0..MAX_ENTRIES + 10 {
+            m.record(
+                ("p".into(), format!("page{i}")),
+                "d".into(),
+                String::new(),
+                TREE,
+            );
+        }
+        assert_eq!(m.0.len(), MAX_ENTRIES);
+        // The oldest went, the newest stayed.
+        assert!(
+            m.check_ref(&("p".into(), "page0".into()), "d", "e1")
+                .is_err()
+        );
+        let newest = ("p".into(), format!("page{}", MAX_ENTRIES + 9));
+        assert_eq!(m.check_ref(&newest, "d", "e1"), Ok(()));
+        // A text too big to diff against is not kept, its refs are.
+        let big = format!("{TREE}\n{}", "x".repeat(MAX_TEXT));
+        assert_eq!(m.record(key(), "d".into(), String::new(), &big), None);
+        assert_eq!(m.record(key(), "d".into(), String::new(), TREE), None);
+        assert_eq!(m.check_ref(&key(), "d", "e1"), Ok(()));
+    }
+
+    #[test]
+    fn closed_tabs_are_dropped() {
+        let mut m = Memory::default();
+        let other = ("p".to_owned(), "other".to_owned());
+        let elsewhere = ("q".to_owned(), "page".to_owned());
+        for k in [key(), other.clone(), elsewhere.clone()] {
+            m.record(k, "d".into(), String::new(), TREE);
+        }
+        m.forget_page(&key());
+        assert!(m.check_ref(&key(), "d", "e1").is_err());
+        m.prune("p", |page| page != "other");
+        assert!(m.check_ref(&other, "d", "e1").is_err());
+        assert_eq!(m.check_ref(&elsewhere, "d", "e1"), Ok(()));
     }
 
     #[test]

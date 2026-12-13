@@ -107,6 +107,9 @@ export const cases = [
     assert.match(ok(await call("browser_exists", { ref: remove }), "exists"), /"exists":\s*false/);
     assert.match(ok(await call("browser_count", { ref: remove }), "count"), /"count":\s*0/);
     ok(await call("browser_wait_for_selector", { ref: remove, state: "detached", timeout_ms: 5000 }), "wait for it to go");
+    // An unknown ref counts as gone; a malformed one is refused.
+    ok(await call("browser_wait_for_selector", { ref: "e999", state: "detached", timeout_ms: 5000 }), "wait for an unknown ref to go");
+    fails(await call("browser_wait_for_selector", { ref: "e1 >> nth=0", state: "detached" }), /is not a ref/, "malformed ref");
 
     // A snapshot of another kind takes the page's refs away.
     const add = refOf(tree, /button "Add item"/);
@@ -153,6 +156,20 @@ export const cases = [
     assert.match(ok(await call("browser_aria_snapshot", { diff: true }), "diff after navigating"), /no earlier snapshot/);
     ok(await call("browser_reload"), "reload");
     assert.match(ok(await call("browser_aria_snapshot", { diff: true }), "diff after a reload"), /no earlier snapshot/);
+  }),
+
+  t("refs-cover-the-main-frame-only", async (call) => {
+    ok(await call("browser_navigate", { url: "{F}/ai-frame.html" }), "navigate");
+    const inFrame = "#kid >> internal:control=enter-frame >> body";
+    // The plain tree of a frame still works.
+    ok(await call("browser_aria_snapshot", { selector: inFrame }), "plain snapshot of the frame");
+    // Refs of a frame's elements would resolve in the main frame: refused.
+    fails(await call("browser_aria_snapshot", { mode: "ai", selector: inFrame }), /main frame only/, "ai snapshot of a frame");
+    fails(await call("browser_aria_snapshot", { diff: true, selector: inFrame }), /main frame only/, "diff of a frame");
+    // The main frame's own ref still works, and the iframe element is in it.
+    const tree = await snapshot(call);
+    ok(await call("browser_click", { ref: refOf(tree, /button "Top button"/) }), "click in the main frame");
+    assert.equal(ok(await call("browser_get_text", { selector: "#out" }), "out"), "top clicked");
   }),
 
   t("each-tab-keeps-its-own-snapshot", async (call) => {
