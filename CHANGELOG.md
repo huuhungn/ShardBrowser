@@ -48,6 +48,17 @@
   running-profile poll slows from 2 s to 15 s, the helper watcher from 1.5 s to 4 s, the
   sync and helper panels likewise, and the profile-row uptime ticker pauses; they catch up
   as soon as the window is shown again.
+- MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
+  instance offers, so a client that needs a few does not carry all 118 tool
+  descriptions in its context. Toolsets are `profiles`, `verification`,
+  `resources`, `core`, `dom`, `input`, `tabs`, `media`, `network`, `storage`,
+  `human` and `automation`; `SHARDX_MCP_TOOLS` adds single tools and drops others
+  with `-name`. `tools/list` and `tools/call` agree: a tool that is not offered
+  fails with an error naming the variables. With neither set, all tools are
+  offered as before.
+- MCP server: shorter tool descriptions. The explanation every element tool
+  repeated (refs, `snapshot_after`, `max_chars`, `filename`) now sits once in the
+  `instructions` of the initialize reply, and the tool list shrinks by about a fifth.
 
 ## v2.15.0
 

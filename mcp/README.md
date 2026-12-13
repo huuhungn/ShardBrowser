@@ -121,6 +121,58 @@ start in this mode without `SHARDX_TOKEN`.
 | `SHARDX_API`    | `http://127.0.0.1:40325` | Launcher API base URL.                              |
 | `SHARDX_TOKEN`  | —                        | Bearer token (Settings). Required.                  |
 | `MCP_HTTP_PORT` | — (stdio)                | When set, serve HTTP at `127.0.0.1:<port>/mcp` (Bearer `SHARDX_TOKEN`). |
+| `SHARDX_MCP_TOOLSETS` | all             | Comma list of toolsets to offer (see below). |
+| `SHARDX_MCP_TOOLS` | —                        | Comma list of single tools to add; `-name` drops one. |
+
+### Offering fewer tools
+
+All 118 tools cost about 17k tokens of tool descriptions in every conversation. A client that
+needs a few of them can say so, and `tools/list` and `tools/call` then agree: a tool that is not
+offered is not listed, and calling it fails with an error naming `SHARDX_MCP_TOOLSETS` /
+`SHARDX_MCP_TOOLS`. With neither variable set, all tools are offered. An unknown toolset or tool name
+stops the server at start with a message on stderr.
+
+| Toolset        | Tools |
+| -------------- | ----- |
+| `profiles`     | health, startup, create/edit/start/stop/delete profiles, `list_running`, `safe_open_url`, fingerprints, trash (22) |
+| `verification` | `challenge_status`, `verification_checkpoint`, `wait_for_human_verification` (3) |
+| `resources`    | tags, folders, proxies, extensions, bookmarks (16) |
+| `core`         | navigate, back/forward/reload, snapshot, click, fill, type, press, hover, select, scroll, waits, `browser_evaluate`, `browser_content`, `browser_text`, dialogs (24) |
+| `dom`          | `browser_get_*`, exists, count, links, element state, bounding box, input value, frames (12) |
+| `input`        | double/right click, drag, mouse click, press on, focus, insert text, set files (8) |
+| `tabs`         | list, open, switch, close tab (4) |
+| `media`        | screenshot, element screenshot, PDF, viewport (4) |
+| `network`      | capture, mock, intercept, network conditions, headers, resource blocking, response and download waits, `record_profile_traffic` (11) |
+| `storage`      | cookies and localStorage (6) |
+| `human`        | `human_*` pointer and typing tools (5) |
+| `automation`   | saved automation projects (3) |
+
+`SHARDX_MCP_TOOLSETS` takes toolset names or `all`. `SHARDX_MCP_TOOLS` adds single tools to them,
+and `-name` removes one. Naming only tools, with no toolsets, offers exactly those:
+
+```bash
+# Open a profile, read and act on pages, nothing else (66 tools)
+SHARDX_MCP_TOOLSETS=profiles,core,dom,tabs,media
+# Everything except the destructive cleanup tools
+SHARDX_MCP_TOOLS=-purge_profile,-delete_profile
+# Exactly these three
+SHARDX_MCP_TOOLS=health_check,browser_navigate,browser_aria_snapshot
+```
+
+Claude Code: `claude mcp add shardx -e SHARDX_API=http://127.0.0.1:40325 -e SHARDX_MCP_TOOLSETS=profiles,core,tabs -- /ABSOLUTE/PATH/mcp/shardx-mcp`
+
+Hermes: `hermes mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" "SHARDX_MCP_TOOLSETS=profiles,core,tabs" --command "C:\absolute\path\to\mcp\shardx-mcp.exe"`
+
+Codex can also filter on its own side, in `~/.codex/config.toml`; `enabled_tools` keeps the
+others out of the model's context without any server setting:
+
+```toml
+[mcp_servers.shardbrowser]
+command = 'C:\absolute\path\to\mcp\shardx-mcp.exe'
+env = { SHARDX_API = "http://127.0.0.1:40325", SHARDX_MCP_TOOLSETS = "profiles,core,tabs" }
+# or, instead of the toolsets: a list of tool names
+enabled_tools = ["health_check", "ensure_profile_started", "browser_navigate", "browser_aria_snapshot", "browser_click", "browser_fill"]
+```
 
 ## Tools
 
