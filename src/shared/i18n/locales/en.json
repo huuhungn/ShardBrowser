@@ -801,7 +801,7 @@
   "proxy.udpRelayWorks": "UDP relay works ({ms} ms)",
   "proxy.udpRelayWorksDocs": "UDP relay works ({ms} ms) — QUIC enabled at launch. Click for docs.",
   "proxy.udpReplyBadAtyp": "The UDP reply used an address type this app cannot read",
-  "proxy.udpReplyTooShort": "The UDP reply was too short to read",
+  "proxy.udpReplyNotStun": "UDP came back from the proxy, but not as an answer to the STUN request",
   "proxy.udpTimeout": "No UDP reply came back, so this proxy does not relay UDP",
   "proxy.withoutAProxy": "Without a proxy",
   "proxyTable.active": "Active",

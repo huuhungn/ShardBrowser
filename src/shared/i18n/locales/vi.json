@@ -801,7 +801,7 @@
   "proxy.udpRelayWorks": "Chuyển tiếp UDP hoạt động ({ms} ms)",
   "proxy.udpRelayWorksDocs": "Chuyển tiếp UDP hoạt động ({ms} ms) — QUIC được bật khi khởi động. Bấm để xem tài liệu.",
   "proxy.udpReplyBadAtyp": "Phản hồi UDP dùng kiểu địa chỉ mà ứng dụng không đọc được",
-  "proxy.udpReplyTooShort": "Phản hồi UDP quá ngắn để đọc",
+  "proxy.udpReplyNotStun": "Có gói UDP trả về từ máy chủ trung gian, nhưng không phải là trả lời cho yêu cầu STUN",
   "proxy.udpTimeout": "Không có phản hồi UDP, nên máy chủ trung gian này không chuyển tiếp UDP",
   "proxy.withoutAProxy": "Không dùng proxy",
   "proxyTable.active": "Hoạt động",
