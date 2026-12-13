@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.15.1
+
+One launcher fix: calls to this computer stay off any proxy.
 
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
