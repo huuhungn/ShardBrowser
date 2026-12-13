@@ -8,7 +8,9 @@ mod checkpoint;
 mod http;
 mod js;
 mod lifecycle;
+mod limit;
 mod procs;
+mod redact;
 mod tools;
 
 use serde_json::{Map, Value, json};
@@ -19,7 +21,7 @@ use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 
 /// The whole tools/list as the Node server answered it, each tool with its index there
-/// (regenerate with `node rust/app/freeze-tools.mjs`).
+/// (edited by hand since the Node server went: annotations, new arguments).
 static FROZEN_TOOLS: LazyLock<Vec<(usize, Value)>> = LazyLock::new(|| {
     let list: Vec<Value> =
         serde_json::from_str(include_str!("../tools.json")).expect("tools.json is valid JSON");
@@ -185,10 +187,19 @@ impl Router {
             let key = key.clone();
             async move {
                 let result = match tools::validate(&name, &args) {
-                    Ok(args) if tools::RUST_TOOLS.contains(&name.as_str()) => {
-                        api.run(&name, args).await
+                    Ok(args) => {
+                        let limit = limit::Limit::of(&name, &args);
+                        let result = if tools::RUST_TOOLS.contains(&name.as_str()) {
+                            api.run(&name, args).await
+                        } else {
+                            browser_tools::run(&api, &name, args).await
+                        };
+                        let result = redact::result(&name, result);
+                        match limit {
+                            Some(limit) => limit.apply(result),
+                            None => result,
+                        }
                     }
-                    Ok(args) => browser_tools::run(&api, &name, args).await,
                     Err(e) => Err(e),
                 };
                 calls.lock().unwrap().remove(&key);
@@ -351,6 +362,150 @@ mod tests {
         // The other 76 are the browser tools.
         assert_eq!(names.len() - tools::RUST_TOOLS.len(), 76);
         assert!(!VERSION.is_empty());
+    }
+
+    fn annotations(name: &str) -> Value {
+        let (_, tool) = FROZEN_TOOLS
+            .iter()
+            .find(|(_, t)| t["name"] == name)
+            .unwrap_or_else(|| panic!("no tool {name}"));
+        tool["annotations"].clone()
+    }
+
+    #[test]
+    fn every_tool_is_annotated_honestly() {
+        for (_, tool) in FROZEN_TOOLS.iter() {
+            let name = tool["name"].as_str().unwrap();
+            let a = &tool["annotations"];
+            assert!(
+                a["title"].as_str().is_some_and(|t| !t.is_empty()),
+                "{name}: title"
+            );
+            for hint in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(a[hint].is_boolean(), "{name}: {hint}");
+            }
+            // A read-only tool destroys nothing; whatever deletes or purges is destructive.
+            if a["readOnlyHint"] == true {
+                assert_eq!(a["destructiveHint"], false, "{name}");
+            }
+            if name.contains("delete") || name.contains("purge") {
+                assert_eq!(a["destructiveHint"], true, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn known_reads_are_read_only_and_known_deletes_are_destructive() {
+        let reads = [
+            "health_check",
+            "startup_status",
+            "list_profiles",
+            "find_profile_by_name",
+            "get_profile",
+            "list_running",
+            "list_tags",
+            "list_folders",
+            "list_proxies",
+            "list_extensions",
+            "list_bookmarks",
+            "list_trash",
+            "export_cookies",
+            "list_automation_projects",
+            "get_automation_project",
+            "verification_checkpoint",
+            "browser_content",
+            "browser_text",
+            "browser_get_html",
+            "browser_get_text",
+            "browser_get_texts",
+            "browser_links",
+            "browser_current_url",
+            "browser_list_tabs",
+            "browser_aria_snapshot",
+            "browser_screenshot",
+            "browser_count",
+            "browser_exists",
+        ];
+        for name in reads {
+            assert_eq!(annotations(name)["readOnlyHint"], true, "{name}");
+        }
+        let writes = [
+            "configure_startup",
+            "create_profile",
+            "edit_profile",
+            "start_profile",
+            "stop_profile",
+            "add_proxy",
+            "save_tag",
+            "import_cookies",
+            "safe_open_url",
+            "run_automation_project",
+            "browser_navigate",
+            "browser_click",
+            "browser_fill",
+            "browser_evaluate",
+            "browser_set_cookies",
+            "browser_wait_for_download",
+            // They write and delete verification checkpoint files.
+            "challenge_status",
+            "wait_for_human_verification",
+        ];
+        for name in writes {
+            assert_eq!(annotations(name)["readOnlyHint"], false, "{name}");
+        }
+        let deletes = [
+            "delete_profile",
+            "delete_tag",
+            "delete_folder",
+            "delete_proxy",
+            "delete_extension",
+            "delete_bookmark",
+            "purge_profile",
+            "browser_clear_cookies",
+            // Overwrites a cookie of the same name.
+            "browser_set_cookies",
+        ];
+        for name in deletes {
+            assert_eq!(annotations(name)["destructiveHint"], true, "{name}");
+        }
+        // Fetching a page and talking to the launcher are told apart.
+        assert_eq!(annotations("browser_content")["openWorldHint"], true);
+        assert_eq!(annotations("list_profiles")["openWorldHint"], false);
+    }
+
+    #[test]
+    fn the_content_tools_advertise_their_caps() {
+        for name in [
+            "browser_content",
+            "browser_text",
+            "browser_links",
+            "browser_get_html",
+            "browser_get_texts",
+            "browser_aria_snapshot",
+        ] {
+            let (_, tool) = FROZEN_TOOLS
+                .iter()
+                .find(|(_, t)| t["name"] == name)
+                .unwrap();
+            let props = &tool["inputSchema"]["properties"];
+            assert_eq!(props["max_chars"]["type"], "integer", "{name}");
+            assert_eq!(props["filename"]["type"], "string", "{name}");
+            let required = tool["inputSchema"]["required"].as_array().unwrap();
+            assert!(!required.iter().any(|r| r == "max_chars" || r == "filename"));
+        }
+        let (_, aria) = FROZEN_TOOLS
+            .iter()
+            .find(|(_, t)| t["name"] == "browser_aria_snapshot")
+            .unwrap();
+        assert_eq!(
+            aria["inputSchema"]["properties"]["depth"]["type"],
+            "integer"
+        );
     }
 
     #[test]

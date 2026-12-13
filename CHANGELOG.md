@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- MCP: every tool now carries `annotations` (`title`, `readOnlyHint`,
+  `destructiveHint`, `idempotentHint`, `openWorldHint`), so a client can tell
+  reads from writes, deletes and page actions.
+- MCP: `browser_content`, `browser_text`, `browser_links`, `browser_get_html`,
+  `browser_get_texts` and `browser_aria_snapshot` take optional `max_chars` and
+  `filename` (save the whole output under `shardx-mcp/output` in the OS temp
+  folder and return its path and size); `browser_aria_snapshot` also takes
+  `depth`.
+- MCP behaviour change: those tools now cut output longer than 50000
+  characters (default `max_chars`) and end it with a marker giving the total
+  size; pass a larger `max_chars` or `filename` to get everything.
+- MCP: URLs echoed in tool results (tabs, links, navigation, network capture,
+  `safe_open_url`, ...) have the values of secret-looking query, fragment and
+  path parameters, and `user:password@` passwords, replaced by `REDACTED`. Set
+  `SHARDX_MCP_REDACT_URLS=0` to turn this off.
+
 ## v2.14.1
 
 Engine 159 support with a temporary block for Linux profiles behind a proxy, plus five launcher fixes ported or adapted from upstream v2.1.9.

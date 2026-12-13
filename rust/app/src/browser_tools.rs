@@ -83,8 +83,7 @@ const LOCAL_STORAGE: &str = r#"({ action, key, value }) => {
       }"#;
 const CHECK_VISIBLE_STABLE: &str =
     r#"function(node) { return this.checkElementStates(node, ["visible", "stable"]); }"#;
-const ARIA_SNAPSHOT: &str =
-    r#"(injected, elements) => injected.ariaSnapshot(elements[0], { mode: "default" })"#;
+const ARIA_SNAPSHOT: &str = r#"(injected, elements, depth) => injected.ariaSnapshot(elements[0], depth ? { mode: "default", depth } : { mode: "default" })"#;
 
 struct Ctx {
     profile: String,
@@ -961,7 +960,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
                     &selector,
                     Search::Wait(DEFAULT_TIMEOUT),
                     ARIA_SNAPSHOT,
-                    Value::Null,
+                    a.get("depth").cloned().unwrap_or(Value::Null),
                 )
                 .await?;
             Ok(r.unwrap_or_default())
