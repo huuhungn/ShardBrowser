@@ -10,7 +10,6 @@ export type Settings = {
   screen_resolution_mode?: string | null;
   api_enabled?: boolean;
   api_port?: number;
-  api_secret?: string;
   /** Shard Helper: offer to fill forms a generated identity fits. */
   helper_enabled?: boolean;
   /** Start ShardX when the user signs in. */

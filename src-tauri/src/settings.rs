@@ -253,9 +253,10 @@ pub fn keep_backend_owned(value: &mut Settings, current: Settings) {
     value.data_root = current.data_root;
     // Adopted, downloaded or discovered by the MCP card, never typed into the form.
     value.mcp_path = current.mcp_path;
-    if value.api_secret.is_empty() {
-        value.api_secret = current.api_secret;
-    }
+    // Rotated by "Regenerate token", never by the form. A page opened before the
+    // rotation still holds the old secret; writing it back would revive a token
+    // the running API has already rejected.
+    value.api_secret = current.api_secret;
     // Startup registration is a desktop-integration fact, not a form field.
     // A client that omits these (an older UI, or a save that did not touch
     // them) must not silently unregister the launcher from login.
@@ -263,6 +264,13 @@ pub fn keep_backend_owned(value: &mut Settings, current: Settings) {
         value.launch_at_login = current.launch_at_login;
         value.start_minimized = current.start_minimized;
     }
+}
+
+/// What the webview may see: nothing in the UI needs the signing key (the token
+/// shown comes from `api_info`), so it does not leave the backend.
+pub fn for_ui(mut s: Settings) -> Settings {
+    s.api_secret.clear();
+    s
 }
 
 pub fn save(s: &Settings) -> Result<()> {
@@ -326,6 +334,24 @@ mod tests {
         assert_eq!(form.mcp_path.as_deref(), Some("C:\\MCP\\adopted"));
         assert_eq!(form.data_root.as_deref(), Some("D:\\data"));
         assert_eq!(form.api_secret, "disk-secret");
+    }
+
+    /// "Regenerate token" rotated the secret after the form was opened; the form
+    /// still carries the old one.
+    #[test]
+    fn a_form_save_never_brings_back_a_revoked_api_secret() {
+        let mut form = Settings {
+            api_secret: "revoked-secret".into(),
+            ..Default::default()
+        };
+        keep_backend_owned(&mut form, on_disk());
+        assert_eq!(form.api_secret, "disk-secret");
+    }
+
+    #[test]
+    fn the_webview_copy_of_settings_has_no_signing_key() {
+        assert!(for_ui(on_disk()).api_secret.is_empty());
+        assert_eq!(for_ui(on_disk()).data_root.as_deref(), Some("D:\\data"));
     }
 
     #[test]

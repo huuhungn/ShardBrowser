@@ -1849,7 +1849,9 @@ fn cookies_import(profile_id: String, text: String) -> Result<cookie_import::Imp
 
 #[tauri::command]
 fn settings_get() -> Result<settings::Settings, String> {
-    settings::load().map_err(|e| e.to_string())
+    settings::load()
+        .map(settings::for_ui)
+        .map_err(|e| e.to_string())
 }
 
 /// Why the settings file could not be read, for the Settings banner.
@@ -1871,6 +1873,17 @@ fn settings_save(app: tauri::AppHandle, mut value: settings::Settings) -> Result
 
 #[tauri::command]
 fn startup_status(app: tauri::AppHandle) -> Result<startup::StartupStatus, String> {
+    startup::status(&app)
+}
+
+/// Put the login entry back when the system switched it off while Settings still
+/// says it is on. Same call as the REST `PUT /startup`; a normal save does not
+/// re-register an entry whose setting did not change.
+#[tauri::command]
+fn startup_reregister(app: tauri::AppHandle) -> Result<startup::StartupStatus, String> {
+    let configured = settings::load().map_err(|e| e.to_string())?;
+    startup::configure(&app, &configured)?;
+    notify_store_changed("settings");
     startup::status(&app)
 }
 
@@ -2383,6 +2396,7 @@ pub fn run() {
             launch_cancel,
             settings_save,
             startup_status,
+            startup_reregister,
             api_info,
             api_regenerate_token,
             ps_get_key,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Input, Select, Switch, Textarea } from "@proxyshard/shardx-ui-kit";
@@ -12,12 +12,15 @@ import { helperKinds } from "../../entities/settings";
 import { proxyList } from "../../entities/proxy";
 import type { ProxyEntry } from "../../entities/proxy";
 import { settingsGet, settingsLoadError, settingsSave, apiInfo, apiRegenerateToken, mcpDownload, mcpSetPath,
-  startupStatus, mcpStatus as mcpStatusGet, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
+  startupStatus, startupReregister, mcpStatus as mcpStatusGet, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
 import { StartupCard, McpCard, TagsCard } from "../../features/manage-settings";
 import { DataRootCard } from "../../features/manage-profiles/ui/DataRootCard";
+import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { LANG_OPTIONS, useLang, useT } from "../../shared/i18n";
 import { Rich } from "../../shared/i18n/Rich";
 
+// Key order must not decide whether the form has unsaved changes.
+const canon = (o: object) => JSON.stringify(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 const validPort = (text: string) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
 
 function SettingsCard({ title, children }: { title: string; children: React.ReactNode }) {
@@ -47,6 +50,7 @@ export function SettingsPage() {
   const [api, setApi] = useState<ApiInfo | null>(null);
   // The saved copy, so "unsaved changes" is a fact rather than a guess.
   const [baseline, setBaseline] = useState<Settings | null>(null);
+  const baselineRef = useRef<Settings | null>(null);
   const [startup, setStartup] = useState<StartupStatus | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
@@ -80,8 +84,31 @@ export function SettingsPage() {
       .catch((e) => setHermesError(safeUiError(e)));
 
 
+  // Take what is on disk without losing what is being typed: a field the form
+  // has not touched follows the file, an edited one stays as typed. The file
+  // changes behind the page (REST /startup, the MCP card, another save).
+  const adopt = (fresh: Settings) => {
+    const base = baselineRef.current as Record<string, unknown> | null;
+    setS((cur) => {
+      if (!base) return fresh;
+      const next = { ...cur } as Record<string, unknown>;
+      for (const [k, v] of Object.entries(fresh)) {
+        const c = cur as Record<string, unknown>;
+        if (JSON.stringify(c[k]) === JSON.stringify(base[k])) next[k] = v;
+      }
+      return next as Settings;
+    });
+    baselineRef.current = fresh;
+    setBaseline(fresh);
+  };
+  useStoreChanged(() => {
+    settingsGet().then(adopt).catch(() => {});
+    void refreshStartup();
+    void refreshApi();
+  });
+
   useEffect(() => {
-    settingsGet().then((v) => { setS(v); setBaseline(v); }).catch((e) => toast.err(safeUiError(e)));
+    settingsGet().then(adopt).catch((e) => toast.err(safeUiError(e)));
     settingsLoadError().then(setLoadError).catch(() => {});
     proxyList().then(setProxies).catch((e) => { setProxiesFailed(true); toast.err(safeUiError(e)); });
     void refreshApi();
@@ -121,6 +148,10 @@ export function SettingsPage() {
     } catch (e) { toast.err(safeUiError(e)); }
     finally { setMcpBusy(false); }
   };
+  const reregisterStartup = async () => {
+    try { setStartup(await startupReregister()); setStartupError(null); toast.ok(t("settings.startupEntryRegistered")); }
+    catch (e) { toast.err(safeUiError(e)); }
+  };
   const save = async () => {
     try {
       // The backend ignores the startup fields unless told they were chosen, so
@@ -129,7 +160,10 @@ export function SettingsPage() {
         ((s.launch_at_login ?? false) !== (baseline.launch_at_login ?? false) ||
          (s.start_minimized ?? true) !== (baseline.start_minimized ?? true));
       await settingsSave({ ...s, startup_fields_present: startupChanged });
-      setBaseline({ ...s });
+      // What was just saved is the baseline; fields the backend kept (the login
+      // entry when this save did not carry it) then follow the file.
+      baselineRef.current = { ...s };
+      adopt(await settingsGet());
       setPortDraft(null);
       // Saving is what registers the startup entry, so re-read the truth.
       await Promise.all([refreshApi(), refreshStartup()]);
@@ -144,7 +178,7 @@ export function SettingsPage() {
   const launcherProxyStatus = proxiesFailed
     ? t("settings.network.unavailable")
     : proxies ? t("settings.network.missing") : t("settings.network.loading");
-  const dirty = !!baseline && JSON.stringify(s) !== JSON.stringify(baseline);
+  const dirty = !!baseline && canon(s) !== canon(baseline);
   const portInvalid = portDraft !== null && !validPort(portDraft);
   // `restart_required` outlives the save: the listener keeps its old port until
   // the app restarts, however many times the form is saved.
@@ -168,7 +202,7 @@ export function SettingsPage() {
       )}
 
       <SettingsCard title={t("settings.startup.title")}>
-        <StartupCard settings={s} onChange={setS} status={startup} error={startupError} />
+        <StartupCard settings={s} onChange={setS} status={startup} error={startupError} onReregister={reregisterStartup} />
       </SettingsCard>
 
       <SettingsCard title={t("settings.mcp.title")}>

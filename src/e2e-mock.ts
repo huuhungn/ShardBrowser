@@ -253,6 +253,20 @@ const settings = {
   ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) ?? "{}"),
 };
 const persistSettings = () => sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+let loginEntryRestored = false;
+const startupStatus = () => ({
+  supported: true,
+  configured: settings.launch_at_login,
+  // "startup-disabled-by-os": the login entry was switched off in Task Manager,
+  // and only an explicit re-register brings it back.
+  registered: settings.launch_at_login && (scenario !== "startup-disabled-by-os" || loginEntryRestored),
+  matches_configuration: true,
+  start_minimized: settings.start_minimized,
+  launched_for_autostart: false,
+  api_enabled: settings.api_enabled,
+  api_mode: "launcher_embedded",
+  mcp_mode: "client_spawned",
+});
 
 // "fingerprints": a library where two of three cards claim a GPU this machine lacks.
 const fingerprints = scenario === "fingerprints" ? [
@@ -540,18 +554,16 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return null;
     }
     case "startup_status":
-      return {
-        supported: true,
-        configured: settings.launch_at_login,
-        // "startup-disabled-by-os": the login entry was switched off in Task Manager.
-        registered: settings.launch_at_login && scenario !== "startup-disabled-by-os",
-        matches_configuration: true,
-        start_minimized: settings.start_minimized,
-        launched_for_autostart: false,
-        api_enabled: settings.api_enabled,
-        api_mode: "launcher_embedded",
-        mcp_mode: "client_spawned",
-      };
+      return startupStatus();
+    // The same call as the REST PUT /startup: registers the entry again.
+    case "startup_reregister":
+      loginEntryRestored = true;
+      return startupStatus();
+    // A test changing the settings file behind the page, as the REST API does.
+    case "e2e_settings_patch":
+      Object.assign(settings, payload);
+      persistSettings();
+      return null;
     case "api_info":
       return {
         enabled: true,

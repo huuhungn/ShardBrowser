@@ -418,6 +418,52 @@ test("a startup entry the system disabled is explained, not shown as a fresh ins
   await expect(page.getByText("Startup entry not registered")).toBeVisible();
   await expect(page.getByText(/the system has the entry disabled or missing/)).toBeVisible();
   await expect(page.getByText(/Enable this option and save settings/)).toHaveCount(0);
+
+  // Toggling the switch off and on cannot fix it (the form ends up clean and
+  // Save stays disabled), so the card offers the one action that does.
+  await expect(page.getByRole("button", { name: "Save settings" })).toBeDisabled();
+  await page.getByRole("button", { name: "Re-register" }).click();
+  await expect(page.getByText("Startup entry registered", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Re-register" })).toHaveCount(0);
+});
+
+test("a startup change made behind the page is adopted and survives an unrelated save", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const login = page.getByLabel("Start ShardX Launcher when I sign in");
+  await expect(login).not.toBeChecked();
+
+  // The REST API switched sign-in startup on and the tray option off.
+  await page.evaluate(async () => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    await internals.invoke("e2e_settings_patch", { launch_at_login: true, start_minimized: false });
+    await internals.invoke("plugin:event|emit", { event: "store-changed", payload: "settings" });
+  });
+  await expect(login).toBeChecked();
+  await expect(page.getByLabel("Start in the system tray")).not.toBeChecked();
+
+  // An unrelated save must not put the old values back.
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByLabel("Start ShardX Launcher when I sign in")).toBeChecked();
+  await expect(page.getByLabel("Start in the system tray")).not.toBeChecked();
+});
+
+test("a field being edited keeps its value when the file changes behind the page", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.evaluate(async () => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    await internals.invoke("e2e_settings_patch", { launch_at_login: true });
+    await internals.invoke("plugin:event|emit", { event: "store-changed", payload: "settings" });
+  });
+  await expect(page.getByLabel("Start ShardX Launcher when I sign in")).toBeChecked();
+  await expect(page.getByLabel("Enable Shard Helper")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
 });
 
 test("Settings exposes one honest Codex repair action", async ({ page }) => {
