@@ -346,6 +346,8 @@
   "incompatibleNotice.pickAnother": "Chọn vân tay khác",
   "incompatibleNotice.profileClaims": "Hồ sơ khai",
   "incompatibleNotice.reportsListNote": "Trình duyệt báo đúng danh sách tiện ích của hồ sơ, nhưng nó không thể làm cho tiện ích chạy được. Nên một trang web sẽ đọc ra thế này:",
+  "incompatibleNotice.subgroupNote": "Hồ sơ báo cỡ subgroup WebGPU là {profile}, nhưng GPU này thực ra là {host}. Shader đọc ra cỡ thật, nên trang web thấy một con số mà bộ điều hợp nói là không thể có.",
+  "incompatibleNotice.subgroupPart": " một cỡ subgroup WebGPU",
   "incompatibleNotice.thisMachineHas": "Máy này có",
   "incompatibleNotice.unknownRenderer": "không rõ",
   "incompatibleNotice.useAnyway": "Vẫn dùng",

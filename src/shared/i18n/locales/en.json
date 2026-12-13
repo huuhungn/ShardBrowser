@@ -346,6 +346,8 @@
   "incompatibleNotice.pickAnother": "Pick another",
   "incompatibleNotice.profileClaims": "Profile claims",
   "incompatibleNotice.reportsListNote": "The browser reports the profile's extension list, but it cannot make an extension work. So a page reads this:",
+  "incompatibleNotice.subgroupNote": "It reports a WebGPU subgroup size of {profile}, but this GPU's real one is {host}. A shader reads the real size, so a page sees a number the adapter says cannot happen.",
+  "incompatibleNotice.subgroupPart": " a WebGPU subgroup size",
   "incompatibleNotice.thisMachineHas": "This machine has",
   "incompatibleNotice.unknownRenderer": "unknown",
   "incompatibleNotice.useAnyway": "Use it anyway",

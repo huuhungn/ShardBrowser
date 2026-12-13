@@ -18,6 +18,8 @@ export type HostGlCaps = {
   webgl2: string[];
   /// `null` means never probed — not "this machine supports nothing".
   webgpu: string[] | null;
+  /// GPUAdapterInfo.subgroupMinSize/MaxSize; `null` or `[0, 0]` is not known.
+  subgroup_sizes?: [number, number] | null;
   engine_version: string;
 };
 
@@ -29,5 +31,7 @@ export type GpuCompat = {
   missing_webgl2: string[];
   /// WebGPU features the profile claims that this machine's adapter lacks.
   missing_webgpu: string[];
+  /// The profile's subgroup size range when it leaves out this machine's real size.
+  subgroup_mismatch?: [number, number] | null;
   profile_renderer: string;
 };
