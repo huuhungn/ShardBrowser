@@ -25,6 +25,8 @@
   default and offers up to four saved proxies as one-click buttons, ones whose
   latest test connected first and failed ones left out; picking one sets
   timezone, language and geolocation to auto. Existing profiles are unchanged.
+- Fixed: a proxy test that could not run now shows its error instead of finishing
+  silently as if it had passed.
 - Real-IP guard: a profile with a proxy no longer starts when its proxy exits
   from this computer's own public IP, which is what happens when a proxy is
   misconfigured or silently bypassed. The launcher looks up both addresses at

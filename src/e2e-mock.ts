@@ -491,6 +491,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "profile_bind_proxy":
       return null;
     case "proxy_full_test": {
+      // "proxy-test-error": the backend itself fails (not a proxy that tested badly).
+      if (scenario === "proxy-test-error") throw new Error("fixture proxy test failed");
       // A fresh test lands on a new address, so the row has to show the new one.
       const entry = (payload as { entry: Proxy }).entry;
       const fresh = testedSnapshot("203.0.113.55", "US", "United States", "Chicago");
