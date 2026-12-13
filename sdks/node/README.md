@@ -337,10 +337,14 @@ npx shardx launcher start <id>      # launch a profile, prints its pid
 npx shardx launcher stop  <id>      # stop a profile
 ```
 
+Flags: `--json` prints the raw API response instead of a summary;
+`--allow-real-ip` (start only) permits a launch when the exit IP is the real
+IP; `-h`/`--help` prints usage.
+
 It reads `api_port` and `api_secret` from the Launcher's `settings.json`
-(read-only) and mints a short-lived JWT to authenticate — the secret and the
-token are never printed. The settings file is resolved per OS the same way the
-app writes it:
+(read-only, decoding a UTF-8/UTF-16 BOM the way the app does) and mints a
+short-lived (60 s) JWT to authenticate — the secret and the token are **never**
+printed. The settings file is resolved per OS the same way the app writes it:
 
 | OS      | Path                                                        |
 | ------- | ----------------------------------------------------------- |
@@ -348,9 +352,22 @@ app writes it:
 | macOS   | `~/Library/Application Support/shardx-launcher/settings.json` |
 | Linux   | `$XDG_CONFIG_HOME/shardx-launcher/settings.json` (or `~/.config/...`) |
 
+Requests go through `node:http` to the loopback interface and ignore proxy
+environment variables, so the bearer token never leaves the local machine.
+
 Enable the Automation API in the Launcher's **Settings** first. If the
-Launcher is not running, or the settings file is missing, the command prints an
-actionable error naming that path and exits non-zero.
+Launcher is not running, the API is disabled, or the settings file is missing,
+the command prints an actionable error naming the path and exits non-zero.
+
+### Environment overrides
+
+Same variables as the bundled MCP server:
+
+- `SHARDX_API` — base URL override. Only `http://127.0.0.1` or
+  `http://localhost` hosts are accepted; any other host is refused so a crafted
+  value cannot send the bearer off-host.
+- `SHARDX_TOKEN` — a bearer token to send as-is instead of reading
+  `settings.json` and minting one.
 
 ## Update the runtime
 
