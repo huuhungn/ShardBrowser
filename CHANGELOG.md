@@ -11,6 +11,12 @@
   `es-PE,es-419,es` for Peruvian Spanish) instead of one fixed English tail. Ported
   from ProxyShard/ShardBrowser (MIT). Existing profiles with a fixed language keep
   the list stored in them.
+- Fixed: existing Windows profiles now gain the WebGPU features the Chrome 158 engine
+  reports for their GPU (`subgroup-size-control` and `texture-compression-unaligned`),
+  copied once at the next start from the profile's library template for the same GPU.
+  A profile that claims Windows 10 does not take the two that only Windows 11 reports.
+  Only `webgpu.features` is touched, and only by adding. Ported from
+  ProxyShard/ShardBrowser (MIT).
 
 ## v2.15.0
 
