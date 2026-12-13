@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Launcher network: Settings has a new "Launcher network" choice, Direct
+  (default) or one saved proxy from the proxy list. It applies to the
+  Launcher's own requests: update checks and the update download, engine and
+  fingerprint downloads, the runtime manifest, the MCP package, extension
+  imports and the billing API. Profile traffic, proxy tests, profile geo
+  lookups without a proxy and local calls are not affected. The setting fails
+  closed: if the chosen proxy was deleted, its list or the settings file cannot
+  be read, or its address is unusable, those requests are refused with an error
+  and the Settings page says so, until you pick another proxy or Direct. With
+  the default (Direct), `HTTPS_PROXY` and `HTTP_PROXY` still apply as before,
+  so a wrapper script keeps working. SOCKS5 proxies also work for the update
+  check. See docs/LAUNCHER_NETWORK.md.
 - MCP: every tool now carries `annotations` (`title`, `readOnlyHint`,
   `destructiveHint`, `idempotentHint`, `openWorldHint`), so a client can tell
   reads from writes, deletes and page actions.

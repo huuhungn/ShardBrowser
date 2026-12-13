@@ -9,6 +9,8 @@ import { toast } from "../../shared/model/toast";
 import { safeUiError, withUtm } from "../../shared/lib/utils";
 import type { Settings, ApiInfo, StartupStatus, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../entities/settings";
 import { helperKinds } from "../../entities/settings";
+import { proxyList } from "../../entities/proxy";
+import type { ProxyEntry } from "../../entities/proxy";
 import { settingsGet, settingsLoadError, settingsSave, apiInfo, apiRegenerateToken, mcpDownload, mcpSetPath,
   startupStatus, mcpStatus as mcpStatusGet, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
 import { StartupCard, McpCard, TagsCard } from "../../features/manage-settings";
@@ -52,6 +54,10 @@ export function SettingsPage() {
   const [hermes, setHermes] = useState<HermesMcpStatus | null>(null);
   const [hermesError, setHermesError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // null until the list has loaded (or when it failed), so a slow or failed load
+  // is not read as "proxy deleted".
+  const [proxies, setProxies] = useState<ProxyEntry[] | null>(null);
+  const [proxiesFailed, setProxiesFailed] = useState(false);
 
   const refreshApi = () => apiInfo().then(setApi).catch(() => {});
   const refreshStartup = () =>
@@ -72,6 +78,7 @@ export function SettingsPage() {
   useEffect(() => {
     settingsGet().then((v) => { setS(v); setBaseline(v); });
     settingsLoadError().then(setLoadError).catch(() => {});
+    proxyList().then(setProxies).catch((e) => { setProxiesFailed(true); toast.err(safeUiError(e)); });
     void refreshApi();
     void refreshStartup();
     void refreshMcp();
@@ -117,6 +124,13 @@ export function SettingsPage() {
     } catch (e) { toast.err(safeUiError(e)); }
   };
 
+  const launcherProxyId = s.launcher_proxy_id ?? "";
+  // The saved choice stays visible whatever the list did, so the select is never blank.
+  const launcherProxyListed = !!proxies && proxies.some((p) => p.id === launcherProxyId);
+  const launcherProxyGone = launcherProxyId !== "" && !!proxies && !launcherProxyListed;
+  const launcherProxyStatus = proxiesFailed
+    ? t("settings.network.unavailable")
+    : proxies ? t("settings.network.missing") : t("settings.network.loading");
   const dirty = !!baseline && JSON.stringify(s) !== JSON.stringify(baseline);
   const restartPending =
     !!api && ((s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
@@ -202,6 +216,32 @@ export function SettingsPage() {
             options={LANG_OPTIONS}
           />
         </div>
+      </SettingsCard>
+
+      <SettingsCard title={t("settings.network.title")}>
+        <p className="m-0 mb-2 text-paragraph-xs text-text-soft-400">
+          {t("settings.network.help")}
+        </p>
+        <div className="max-w-[420px]">
+          <Select
+            label={t("settings.network.label")}
+            size="small"
+            value={launcherProxyId}
+            onChange={(v) => setS({ ...s, launcher_proxy_id: v === "" ? null : v })}
+            options={[
+              { value: "", label: t("settings.network.direct") },
+              ...(proxies ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.host}:${p.port})` })),
+              ...(launcherProxyId !== "" && !launcherProxyListed
+                ? [{ value: launcherProxyId, label: launcherProxyStatus }]
+                : []),
+            ]}
+          />
+        </div>
+        {launcherProxyGone && (
+          <p role="alert" className="m-0 mt-2 text-paragraph-xs text-warning-base">
+            {t("settings.network.gone")}
+          </p>
+        )}
       </SettingsCard>
 
       <SettingsCard title={t("settings.geo.title")}>

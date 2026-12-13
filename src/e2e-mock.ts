@@ -132,6 +132,10 @@ const settings = {
   api_enabled: true,
   api_port: 40325,
   mcp_path: "C:\\Users\\Example\\ShardX-MCP",
+  // "launcher-proxy-gone": the saved choice points at a proxy that was deleted.
+  // "launcher-proxy-list-error": it points at a live one, but the list fails to load.
+  launcher_proxy_id: scenario === "launcher-proxy-gone" ? "proxy-deleted"
+    : scenario === "launcher-proxy-list-error" ? "proxy-us" : null,
 };
 
 // "fingerprints": a library where two of three cards claim a GPU this machine lacks.
@@ -266,7 +270,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       document.documentElement.dataset.e2eMaxProxyListsInFlight = String(maxProxyListsInFlight);
       try {
         if (Number(params.get("proxiesDelay") ?? 0) > 0) await wait(Number(params.get("proxiesDelay")));
-        if (scenario === "proxy-error-once" && proxyListCalls === 2) {
+        if ((scenario === "proxy-error-once" && proxyListCalls === 2) || (scenario === "launcher-proxy-list-error" && proxyListCalls >= 2)) {
           throw new Error("fixture proxy list failed");
         }
         return proxies;

@@ -237,7 +237,7 @@ pub fn import(src: &Path) -> Result<ExtensionEntry> {
 /// built from it.
 pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
     let url = resolve_download_url(raw)?;
-    let client = reqwest::Client::builder()
+    let client = crate::net::client_builder()?
         .user_agent(format!(
             "Mozilla/5.0 Chrome/{}",
             crate::runtime::CHROMIUM_VERSION

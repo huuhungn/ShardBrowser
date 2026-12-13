@@ -38,6 +38,11 @@ uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "json", "cookies"] }
+# The updater plugin builds its client with reqwest 0.13, which has no SOCKS
+# support unless something in the tree turns it on: without this line a
+# `socks5h://` Launcher proxy would be sent as an HTTP CONNECT. Not used in code
+# except by the net.rs test that proves the 0.13 client speaks SOCKS5.
+reqwest013 = { package = "reqwest", version = "0.13", default-features = false, features = ["socks"] }
 base64 = "0.22"
 # Proxy relay (#100) dials HTTPS proxies itself; same versions and ring
 # backend reqwest's rustls-tls already locks, so no new crates.

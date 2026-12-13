@@ -70,6 +70,10 @@ pub struct Settings {
     /// Last downloaded MCP server folder, if any.
     #[serde(default)]
     pub mcp_path: Option<String>,
+    /// Id of the saved proxy the Launcher's own requests (updates, engine and
+    /// extension downloads, ...) go through. None = direct, as before.
+    #[serde(default)]
+    pub launcher_proxy_id: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -126,6 +130,7 @@ pub fn defaults() -> Settings {
         api_port: default_api_port(),
         api_secret: String::new(),
         mcp_path: None,
+        launcher_proxy_id: None,
     }
 }
 
@@ -276,6 +281,16 @@ mod tests {
         assert!(!parsed.launch_at_login);
         assert!(parsed.start_minimized);
         assert!(parsed.api_enabled);
+        assert_eq!(parsed.launcher_proxy_id, None);
+    }
+
+    #[test]
+    fn the_launcher_proxy_choice_round_trips() {
+        let parsed: Settings = serde_json::from_str(r#"{"launcher_proxy_id": "p-1"}"#).unwrap();
+        assert_eq!(parsed.launcher_proxy_id.as_deref(), Some("p-1"));
+        let again: Settings =
+            serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        assert_eq!(again.launcher_proxy_id.as_deref(), Some("p-1"));
     }
 
     fn scratch() -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir) {
