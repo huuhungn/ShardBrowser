@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- Resolved values: every launch now records what it settled for the profile:
+  timezone, language and locale, the local speech voices, the geolocation
+  (rounded to two decimals), the proxy exit IP and country, and where the auto
+  values came from (the launch's own lookup through the proxy, the latest proxy
+  test, the proxy's country label, or this computer's settings). The profile
+  editor shows it: a field left on auto says "auto: from proxy IP at launch" and
+  the last value it became, a fixed field speaks only when the last launch used
+  something else, and a launch that fell back to a cached source says so. The
+  record is shown only while the profile still uses the proxy that launch went
+  through, and a launch without a proxy never records its geolocation (that
+  would be the real location).
+  `GET /profiles/{id}` gains a `last_launch` object (`null` before the first
+  launch; documented in `openapi.yaml`). Profiles saved by earlier builds load
+  as before; edits, clones and imports never carry a record.
+- Proxy and profile polish: a profile row shows the exit country of its last
+  launch, else of its proxy's latest test; two or more profiles that leave from
+  the same exit IP each get a non-blocking "Shared IP" badge naming the others
+  (direct profiles are never compared). A finished proxy test now refreshes the
+  profile rows too. A profile's exit is the last launch's unless its proxy was
+  tested more recently. The new-profile form says "no proxy (real IP)" for the
+  default and offers up to four saved proxies as one-click buttons, ones whose
+  latest test connected first and failed ones left out; picking one sets
+  timezone, language and geolocation to auto. Existing profiles are unchanged.
 - Fixed: a proxy test that could not run now shows its error instead of finishing
   silently as if it had passed.
 - Real-IP guard: a profile with a proxy no longer starts when its proxy exits

@@ -1128,6 +1128,43 @@ pub fn history(proxy_id: &str) -> Result<Vec<TestSnapshot>> {
     Ok(hs.by_proxy.get(proxy_id).cloned().unwrap_or_default())
 }
 
+/// Where a proxy exited when it was last tested, and when (unix seconds).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestExit {
+    pub ip: String,
+    /// ISO 3166-1 alpha-2, upper case; empty when unknown.
+    pub country: String,
+    pub at: u64,
+}
+
+/// Proxy id -> the exit of its latest test that connected, one history read for
+/// all of them. A failed test after a good one does not erase the good exit.
+pub fn latest_exits() -> std::collections::HashMap<String, LatestExit> {
+    let Ok(hs) = load_history() else {
+        return Default::default();
+    };
+    hs.by_proxy
+        .into_iter()
+        .filter_map(|(id, snaps)| {
+            let last = snaps.into_iter().rev().find(|s| {
+                let connected = match s.status {
+                    Some(status) => status != TestStatus::Failed,
+                    None => s.tcp_ms.is_some(),
+                };
+                connected && !s.ip.is_empty()
+            })?;
+            Some((
+                id,
+                LatestExit {
+                    ip: last.ip,
+                    country: last.country_code.to_ascii_uppercase(),
+                    at: crate::last_launch::stamp(&last.last_seen),
+                },
+            ))
+        })
+        .collect()
+}
+
 pub fn latest_test(proxy_id: &str) -> Option<TestSnapshot> {
     load_history()
         .ok()

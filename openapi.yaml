@@ -331,7 +331,9 @@ paths:
       description: |
         Returns the full stored profile: the `_meta` envelope plus the
         flattened FingerprintConfig. If the profile is running, `running`
-        and `cdp` are added.
+        and `cdp` are added. `last_launch` holds what the last launch resolved
+        (the values a page saw, which differ from the stored template when a
+        field is `auto`); it is `null` before the first launch.
       parameters:
         - $ref: "#/components/parameters/ProfileId"
       responses:
@@ -1763,10 +1765,64 @@ components:
               items: { type: string }
               description: Absent when the profile has no tags.
             temporary: { type: boolean }
+        last_launch:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/LastLaunch" }]
         running: { type: boolean }
         cdp:
           nullable: true
           allOf: [{ $ref: "#/components/schemas/CdpInfo" }]
+
+    LastLaunch:
+      type: object
+      description: |
+        What the last launch of a profile resolved, recorded when its browser
+        started. A field the profile leaves on `auto` is settled from the
+        proxy's exit at launch, so these values differ from the stored template.
+        Profiles that never launched, or launched by an older build, have no
+        record (`null`); fields a record lacks read as empty.
+      properties:
+        resolved_at:
+          type: string
+          example: "@1767225600"
+          description: Unix seconds with a leading `@`.
+        source:
+          type: string
+          description: |
+            Where the auto values came from: `proxy-live` (the launch's own
+            lookup through the proxy), `cached-snapshot` (the latest proxy
+            test), `country-tag` (the proxy's country label), `direct-live`
+            (no proxy), or `host` (every source failed; this computer's
+            timezone and locale were used). Empty when nothing was auto.
+        proxy_id:
+          type: string
+          description: The proxy the launch went through; empty for a direct launch.
+        timezone: { type: string, example: Pacific/Honolulu }
+        locale: { type: string, example: en-US, description: "`navigator.language`." }
+        icu_locale: { type: string, example: en-US }
+        languages:
+          type: array
+          items: { type: string }
+          example: [en-US, en]
+        voices:
+          type: array
+          items: { type: string }
+          description: Names of the locally installed speech voices the page can list.
+        latitude:
+          type: number
+          nullable: true
+          description: |
+            Geolocation the page sees, rounded to two decimals; `null` when
+            none. Never recorded for a launch without a proxy, since that
+            would be the computer's real location.
+        longitude: { type: number, nullable: true }
+        exit_ip:
+          type: string
+          description: Where the proxy exited at launch; empty when the lookup failed or there was no proxy.
+        exit_country:
+          type: string
+          example: US
+          description: ISO 3166-1 alpha-2 of `exit_ip`, upper case.
 
     CdpInfo:
       type: object

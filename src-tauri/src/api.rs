@@ -279,11 +279,23 @@ async fn list_profiles() -> ApiResult {
     Ok(Json(json!(out)))
 }
 
+/// The stored profile as the API shows it: what the last launch resolved sits
+/// beside the config as `last_launch` (null before the first launch), not
+/// inside `_meta`.
+fn stored_view(mut stored: crate::profile::StoredProfile) -> Result<Value, serde_json::Error> {
+    let last_launch = stored.meta.last_launch.take();
+    let mut val = serde_json::to_value(stored)?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("last_launch".into(), serde_json::to_value(last_launch)?);
+    }
+    Ok(val)
+}
+
 async fn get_profile(Path(id): Path<String>) -> ApiResult {
     let stored =
         crate::profile::load_raw(&id).map_err(|e| err(StatusCode::NOT_FOUND, e.to_string()))?;
-    let mut val = serde_json::to_value(stored)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut val =
+        stored_view(stored).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if let Some(cdp) = crate::process::Tracker::shared().cdp(&id) {
         if let Some(obj) = val.as_object_mut() {
             obj.insert("running".into(), json!(true));
@@ -655,6 +667,33 @@ mod temp_profile_tests {
         ] {
             let operation = operation_block(&spec, start, end);
             assert!(operation.contains("\"400\":"), "missing 400 for {start}");
+        }
+    }
+
+    #[test]
+    fn openapi_documents_the_last_launch_of_a_profile() {
+        let spec = include_str!("../../openapi.yaml").replace("\r\n", "\n");
+        let get = operation_block(&spec, "  /profiles/{id}:\n", "  /profiles/{id}/start:\n");
+        assert!(get.contains("last_launch"));
+        let schema = operation_block(&spec, "    LastLaunch:\n", "    CdpInfo:\n");
+        for field in [
+            "resolved_at",
+            "source",
+            "timezone",
+            "locale",
+            "icu_locale",
+            "languages",
+            "voices",
+            "latitude",
+            "longitude",
+            "exit_ip",
+            "exit_country",
+            "proxy_id",
+        ] {
+            assert!(
+                schema.contains(&format!("{field}:")),
+                "LastLaunch lacks {field}"
+            );
         }
     }
 
@@ -2375,6 +2414,58 @@ mod profile_proxy_password_tests {
         assert_eq!(status, StatusCode::OK, "body was {after}");
         assert_eq!(after[0]["id"], json!(id));
         assert_eq!(after[0]["tags"], json!(["Client A"]));
+    }
+
+    #[tokio::test]
+    async fn a_profile_shows_what_its_last_launch_resolved_and_an_edit_keeps_it() {
+        let (_store, token, _lock) = scratch_store();
+        let (status, created) = send(authed(
+            "POST",
+            "/profiles",
+            &token,
+            json!({ "name": "resolved at launch", "fingerprint": {} }),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "body was {created}");
+        let id = created["id"].as_str().expect("a profile id").to_string();
+        let path = format!("/profiles/{id}");
+
+        // Before any launch: the key is there, empty, and an old record loads.
+        let (_, before) = send(authed("GET", &path, &token, Value::Null)).await;
+        assert_eq!(before["last_launch"], Value::Null);
+
+        let resolved = crate::last_launch::LastLaunch {
+            source: "proxy-live".into(),
+            timezone: "Pacific/Honolulu".into(),
+            locale: "en-US".into(),
+            exit_ip: "203.0.113.9".into(),
+            exit_country: "US".into(),
+            ..Default::default()
+        };
+        crate::profile::touch_launched(&id, None, resolved).expect("record the launch");
+        let (_, after) = send(authed("GET", &path, &token, Value::Null)).await;
+        assert_eq!(after["last_launch"]["timezone"], json!("Pacific/Honolulu"));
+        assert_eq!(after["last_launch"]["exit_ip"], json!("203.0.113.9"));
+        assert!(after["last_launch"]["resolved_at"]
+            .as_str()
+            .is_some_and(|at| at.starts_with('@')));
+        assert!(
+            after["_meta"].get("last_launch").is_none(),
+            "not duplicated in _meta"
+        );
+
+        // An edit, even one that brings a record of its own, never replaces it.
+        let (status, _) = send(authed("PATCH", &path, &token, json!({ "notes": "edited" }))).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut forged = crate::profile::load_raw(&id).unwrap();
+        forged.meta.last_launch = Some(crate::last_launch::LastLaunch {
+            timezone: "Mars/Olympus".into(),
+            ..Default::default()
+        });
+        crate::profile::save_raw(&mut forged).unwrap();
+        let (_, kept) = send(authed("GET", &path, &token, Value::Null)).await;
+        assert_eq!(kept["notes"], json!("edited"));
+        assert_eq!(kept["last_launch"]["timezone"], json!("Pacific/Honolulu"));
     }
 
     #[tokio::test]

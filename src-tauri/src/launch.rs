@@ -315,7 +315,13 @@ pub async fn launch_profile_synced(
     // Preserve legacy profile data in storage, but do not hand it to the
     // closed-source engine until the coherence gate in the design note passes.
     remove_unavailable_custom_fonts(&mut raw);
-    resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
+    let source = resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
+    let last_launch = crate::last_launch::capture(
+        &raw,
+        exit_geo.as_ref(),
+        source,
+        bound_proxy.as_ref().map(|p| p.id.as_str()),
+    );
     // A version Chrome could not report never reaches the engine, wherever the profile came from.
     crate::settle_platform_version(&mut raw);
     fill_window_from_screen(&mut raw);
@@ -584,7 +590,7 @@ pub async fn launch_profile_synced(
     let mut child = cmd
         .spawn()
         .context(crate::errcode::code("launch.spawnFailed"))?;
-    if let Err(error) = profile::touch_launched(profile_id, None) {
+    if let Err(error) = profile::touch_launched(profile_id, None, last_launch) {
         let _ = child.kill().await;
         let _ = child.wait().await;
         return Err(error).context(crate::errcode::code("launch.persistMetadata"));
@@ -881,11 +887,12 @@ async fn read_devtools_endpoint(udd: &Path) -> Option<process::CdpInfo> {
 
 /// Resolve "auto" sentinels in profile JSON; with proxy: live → cached → country tag → host warn.
 /// `exit_geo` is the launch's own lookup through the proxy, None when it failed.
+/// Returns where the values came from (empty when nothing was auto).
 async fn resolve_auto_fields(
     cfg: &mut serde_json::Map<String, serde_json::Value>,
     proxy_opt: Option<&proxy::ProxyEntry>,
     exit_geo: Option<proxy::GeoInfo>,
-) {
+) -> &'static str {
     let want_tz_auto = cfg.get("timezone").and_then(|v| v.as_str()) == Some("auto");
     let want_lang_auto = cfg
         .get("navigator")
@@ -900,7 +907,7 @@ async fn resolve_auto_fields(
     );
 
     if !(want_tz_auto || want_lang_auto || want_geo_auto) {
-        return;
+        return "";
     }
 
     eprintln!(
@@ -1087,6 +1094,11 @@ async fn resolve_auto_fields(
         } else {
             cfg.remove("geolocation");
         }
+    }
+    if geo.is_none() {
+        "host"
+    } else {
+        source
     }
 }
 

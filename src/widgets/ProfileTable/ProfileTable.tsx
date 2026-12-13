@@ -7,6 +7,7 @@ import {
   useProfile,
   useVisibleProfiles,
   useProxyMap,
+  useSharedExitNames,
 } from "../../entities/profile";
 import {
   ProfileInlineEditor,
@@ -30,6 +31,7 @@ export function ProfileTable() {
 
   const visible = useVisibleProfiles();
   const proxyMap = useProxyMap();
+  const sharedNames = useSharedExitNames();
   const ctx = useContextMenu();
 
   // Pagination of the (filtered) profile list.
@@ -99,6 +101,7 @@ export function ProfileTable() {
             key={p.id}
             profile={p}
             proxy={p.proxy_id ? proxyMap[p.proxy_id] ?? null : null}
+            sharedWith={p.shared_exit_key ? sharedNames.get(p.shared_exit_key) : undefined}
             onMenu={ctx.open}
           />
         ))}
