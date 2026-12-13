@@ -44,8 +44,8 @@ test("stdio server exposes the versioned ShardX tool contract", async () => {
     // bump fails this test for no reason, which trains people to edit it
     // without reading what it guards.
     assert.equal(version, pkg.version);
-    assert.equal(tools.length, 118);
-    assert.equal(names.size, 118, "tool names repeat");
+    assert.equal(tools.length, 120);
+    assert.equal(names.size, 120, "tool names repeat");
     // In the order the original Node server listed them.
     const recorded = path.join(repo, "rust", "app-cases", "tools-list.stdout");
     const lines = (await readFile(recorded, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
@@ -89,6 +89,9 @@ test("stdio server exposes the versioned ShardX tool contract", async () => {
       "save_tag",
       "delete_tag",
       "set_profile_tags",
+      // Heavy output and forms.
+      "browser_find",
+      "browser_fill_form",
     ]) {
       assert(names.has(name), `missing MCP tool: ${name}`);
     }

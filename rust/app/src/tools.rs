@@ -242,7 +242,33 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("selector", Str, REQ),
             ("name", Str, REQ),
         ],
-        "browser_evaluate" => &[("profile_id", Str, REQ), ("expression", Str, REQ)],
+        "browser_evaluate" => &[
+            ("profile_id", Str, REQ),
+            ("expression", Str, REQ),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
+        "browser_pdf" => &[
+            ("profile_id", Str, REQ),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
+        "browser_find" => &[
+            ("profile_id", Str, REQ),
+            ("query", Str, REQ),
+            ("regex", Bool, OPT),
+            ("ignore_case", Bool, OPT),
+            ("context", IntIn(0, 20), OPT),
+            ("fresh", Bool, OPT),
+            ("max_chars", MAX_CHARS, OPT),
+            ("filename", Str, OPT),
+        ],
+        "browser_fill_form" => &[
+            ("profile_id", Str, REQ),
+            ("fields", Array, REQ),
+            ("human", Bool, OPT),
+            ("snapshot_after", AFTER, OPT),
+        ],
         "browser_frame_evaluate" => &[
             ("profile_id", Str, REQ),
             ("frame", Str, REQ),
@@ -378,8 +404,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
         | "browser_get_cookies"
         | "browser_clear_cookies"
         | "browser_capture_start"
-        | "browser_capture_stop"
-        | "browser_pdf" => &[("profile_id", Str, REQ)],
+        | "browser_capture_stop" => &[("profile_id", Str, REQ)],
         "browser_open_tab" => &[("profile_id", Str, REQ), ("url", Str, OPT)],
         "browser_switch_tab" => &[("profile_id", Str, REQ), ("index", Num, REQ)],
         "browser_close_tab" => &[("profile_id", Str, REQ), ("index", Num, OPT)],
@@ -429,7 +454,14 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("download_kbps", Num, OPT),
             ("upload_kbps", Num, OPT),
         ],
-        "browser_screenshot" => &[("profile_id", Str, REQ), ("full_page", Bool, OPT)],
+        "browser_screenshot" => &[
+            ("profile_id", Str, REQ),
+            ("full_page", Bool, OPT),
+            ("selector", Str, OPT),
+            ("filename", Str, OPT),
+            ("type", OneOf(&["png", "jpeg"]), OPT),
+            ("quality", IntIn(0, 100), OPT),
+        ],
         "browser_element_screenshot" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
         "browser_set_viewport" => &[
             ("profile_id", Str, REQ),
@@ -1581,6 +1613,53 @@ mod tests {
             assert!(keys.contains(&"max_chars"), "{tool}");
             assert!(keys.contains(&"filename"), "{tool}");
         }
+    }
+
+    #[test]
+    fn the_heavy_output_tools_take_their_arguments() {
+        let ok = |tool: &str, v: Value| validate(tool, &args(v));
+        let shot = ok(
+            "browser_screenshot",
+            json!({"profile_id": "p", "ref": "e4", "type": "jpeg", "quality": 60, "filename": "a.jpg"}),
+        )
+        .unwrap();
+        assert_eq!(
+            (shot["ref"].clone(), shot["quality"].clone()),
+            (json!("e4"), json!(60))
+        );
+        for bad in [
+            json!({"profile_id": "p", "type": "gif"}),
+            json!({"profile_id": "p", "quality": 101}),
+            json!({"profile_id": "p", "selector": "a", "ref": "e1"}),
+        ] {
+            assert!(ok("browser_screenshot", bad.clone()).is_err(), "{bad}");
+        }
+        let pdf = json!({"profile_id": "p", "max_chars": 10, "filename": "a.pdf"});
+        assert_eq!(ok("browser_pdf", pdf).unwrap().len(), 3);
+        let eval = json!({"profile_id": "p", "expression": "1", "max_chars": 10});
+        assert_eq!(ok("browser_evaluate", eval).unwrap()["max_chars"], 10);
+        let find = ok(
+            "browser_find",
+            json!({"profile_id": "p", "query": "x", "context": 3}),
+        );
+        assert_eq!(find.unwrap()["context"], 3);
+        assert!(ok("browser_find", json!({"profile_id": "p"})).is_err());
+        assert!(
+            ok(
+                "browser_find",
+                json!({"profile_id": "p", "query": "x", "context": 21})
+            )
+            .is_err()
+        );
+        let form = json!({"profile_id": "p", "fields": [{"value": "x"}], "human": true, "snapshot_after": "diff"});
+        assert_eq!(ok("browser_fill_form", form).unwrap().len(), 4);
+        assert!(
+            ok(
+                "browser_fill_form",
+                json!({"profile_id": "p", "fields": "x"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

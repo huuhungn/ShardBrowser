@@ -379,14 +379,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frozen_tools_are_the_118_in_order_and_cover_the_api_tools() {
+    fn frozen_tools_are_the_120_in_order_and_cover_the_api_tools() {
         let names: Vec<_> = FROZEN_TOOLS
             .iter()
             .map(|(_, t)| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 118);
+        assert_eq!(names.len(), 120);
         let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), 118);
+        assert_eq!(unique.len(), 120);
         assert!(
             FROZEN_TOOLS
                 .iter()
@@ -396,8 +396,8 @@ mod tests {
         for tool in tools::RUST_TOOLS {
             assert!(names.contains(&tool), "{tool}");
         }
-        // The other 76 are the browser tools.
-        assert_eq!(names.len() - tools::RUST_TOOLS.len(), 76);
+        // The other 78 are the browser tools.
+        assert_eq!(names.len() - tools::RUST_TOOLS.len(), 78);
         assert!(!VERSION.is_empty());
     }
 
@@ -659,9 +659,9 @@ mod tests {
         let text = refusal(&only_tabs, &id, Some(&json!({ "name": "browser_click" }))).unwrap();
         assert!(text.contains("SHARDX_MCP_TOOLSETS") && text.contains("toolset core"));
         assert!(text.contains(r#""isError":true"#));
-        // The default offers all 118.
+        // The default offers all 120.
         let all: Value = js::parse(&reply(&Selection::all(), "tools/list", &id, None)).unwrap();
-        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), 118);
+        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), 120);
     }
 
     #[test]

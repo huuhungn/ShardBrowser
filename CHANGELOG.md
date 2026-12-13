@@ -81,8 +81,8 @@
 - Changed: the sidebar "Set up MCP" button opens the MCP card in Settings instead of
   starting a second, separate download; the card keeps download, use-existing and repair.
 - MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
-  instance offers, so a client that needs a few does not carry all 118 tool
-  descriptions in its context. Toolsets are `profiles`, `verification`,
+  instance offers, so a client that needs a few does not carry every tool
+  description in its context. Toolsets are `profiles`, `verification`,
   `resources`, `core`, `dom`, `input`, `tabs`, `media`, `network`, `storage`,
   `human` and `automation`; `SHARDX_MCP_TOOLS` adds single tools and drops others
   with `-name`. `tools/list` and `tools/call` agree: a tool that is not offered
@@ -91,6 +91,17 @@
 - MCP server: shorter tool descriptions. The explanation every element tool
   repeated (refs, `snapshot_after`, `max_chars`, `filename`) now sits once in the
   `instructions` of the initialize reply, and the tool list shrinks by about a fifth.
+- MCP server: heavy output goes to a file or is capped. `browser_screenshot` takes
+  `type` (`png` or `jpeg`), `quality`, an element by `selector` or `ref`, and `filename`,
+  which saves the image under the output folder and answers with its path and
+  size instead of the image; the default answer is the same PNG as before.
+  `browser_pdf` takes `filename` too and otherwise cuts its base64 at `max_chars`;
+  `browser_evaluate` takes `max_chars` and `filename`.
+- MCP server: new `browser_find` searches the tab's AI snapshot for text or a
+  regex and returns the matching lines with their `[ref=eN]` and some context,
+  so a client need not read the whole tree; new `browser_fill_form` fills several
+  text, checkbox and select fields in one call (optionally with human typing) and
+  stops at the first field that fails, naming it. The server now has 120 tools.
 
 ## v2.15.0
 

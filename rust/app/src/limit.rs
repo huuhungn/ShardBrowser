@@ -7,6 +7,9 @@ use std::path::{Component, Path, PathBuf};
 
 /// The tools that take `max_chars` and `filename`.
 pub const TOOLS: &[&str] = &[
+    "browser_find",
+    "browser_evaluate",
+    "browser_pdf",
     "browser_content",
     "browser_text",
     "browser_links",
@@ -32,9 +35,11 @@ impl Limit {
                 .get("max_chars")
                 .and_then(Value::as_f64)
                 .map_or(DEFAULT_MAX_CHARS, |n| n as usize),
+            // The PDF is binary: the tool itself writes it, and only a text answer is capped here.
             filename: args
                 .get("filename")
                 .and_then(Value::as_str)
+                .filter(|_| tool != "browser_pdf")
                 .map(str::to_owned),
             json_text: tool == "browser_links",
         })
@@ -133,18 +138,31 @@ fn output_dir() -> PathBuf {
 /// that is absolute, drive- or share-qualified, a stream, a device or `..`. Parent folders are
 /// created; a symlink on the way (or at the file) is refused. Returns the file's absolute path.
 fn write(base: &Path, name: &str, text: &str) -> Result<Value, String> {
-    let path = target(base, name)?;
-    refuse_links(base, &path)?;
-    std::fs::create_dir_all(path.parent().unwrap_or(base))
-        .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
-    open(&path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
-        .map_err(|e| format!("filename: cannot write {}: {e}", path.display()))?;
+    let path = write_bytes(base, name, text.as_bytes())?;
     Ok(json!({
         "path": path.display().to_string(),
         "bytes": text.len(),
         "chars": text.chars().count(),
     }))
+}
+
+/// Saves `bytes` (a screenshot, a PDF) under the output folder as `filename` does for text:
+/// its absolute path and size.
+pub fn save(name: &str, bytes: &[u8]) -> Result<Value, String> {
+    let path = write_bytes(&output_dir(), name, bytes)?;
+    Ok(json!({ "path": path.display().to_string(), "bytes": bytes.len() }))
+}
+
+/// The file `name` under `base`, written whole; its absolute path.
+fn write_bytes(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = target(base, name)?;
+    refuse_links(base, &path)?;
+    std::fs::create_dir_all(path.parent().unwrap_or(base))
+        .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
+    open(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
+        .map_err(|e| format!("filename: cannot write {}: {e}", path.display()))?;
+    Ok(path)
 }
 
 /// Where `name` lands under `base`, or why it may not.
@@ -285,7 +303,8 @@ mod tests {
         let args = Map::new();
         assert!(Limit::of("browser_content", &args).is_some());
         assert!(Limit::of("browser_aria_snapshot", &args).is_some());
-        assert!(Limit::of("browser_evaluate", &args).is_none());
+        assert!(Limit::of("browser_evaluate", &args).is_some());
+        assert!(Limit::of("browser_screenshot", &args).is_none());
         assert_eq!(
             Limit::of("browser_text", &args).unwrap().max_chars,
             DEFAULT_MAX_CHARS
@@ -350,6 +369,29 @@ mod tests {
         // The named file is replaced, nothing else.
         write(&base, "deep/sub/page.html", "new").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_keeps_its_own_filename_and_only_gets_the_cap() {
+        let mut args = Map::new();
+        args.insert("filename".into(), json!("a.pdf"));
+        assert!(Limit::of("browser_pdf", &args).unwrap().filename.is_none());
+        assert_eq!(
+            Limit::of("browser_evaluate", &args)
+                .unwrap()
+                .filename
+                .as_deref(),
+            Some("a.pdf")
+        );
+    }
+
+    #[test]
+    fn binary_output_is_saved_whole_under_the_base() {
+        let base = scratch();
+        let path = write_bytes(&base, "shots/a.png", &[0, 159, 255, 10]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 159, 255, 10]);
+        assert!(write_bytes(&base, "../a.png", &[1]).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

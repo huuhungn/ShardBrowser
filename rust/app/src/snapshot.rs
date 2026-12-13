@@ -108,6 +108,14 @@ impl Memory {
         Ok(())
     }
 
+    /// The text of the page's latest whole-page snapshot while its refs are still good.
+    pub fn latest(&self, key: &(String, String), doc: &str) -> Option<String> {
+        let entry = self.0.get(key)?;
+        (entry.doc == doc && entry.scope.is_empty() && !entry.refs.is_empty())
+            .then(|| entry.text.clone())
+            .flatten()
+    }
+
     /// A snapshot of another mode replaced the page's refs: none is valid any more. The text
     /// stays as the base of the next diff.
     pub fn drop_refs(&mut self, key: &(String, String)) {
@@ -141,6 +149,10 @@ pub fn check_ref(key: &(String, String), doc: &str, r: &str) -> Result<(), Strin
     MEMORY.lock().unwrap().check_ref(key, doc, r)
 }
 
+pub fn latest(key: &(String, String), doc: &str) -> Option<String> {
+    MEMORY.lock().unwrap().latest(key, doc)
+}
+
 pub fn drop_refs(key: &(String, String)) {
     MEMORY.lock().unwrap().drop_refs(key);
 }
@@ -155,6 +167,58 @@ pub fn forget_page(key: &(String, String)) {
 
 pub fn prune(profile: &str, live: impl Fn(&str) -> bool) {
     MEMORY.lock().unwrap().prune(profile, live);
+}
+
+/// The lines of `text` that match `re`, grep style: `N: line` for a match, `N- line` for the
+/// `context` lines around it, `--` between groups. A match without a `[ref=eN]` of its own is
+/// followed by the ref of the closest element above it. Returns the number of matches too.
+pub fn find(text: &str, re: &Regex, context: usize) -> (usize, String) {
+    let lines: Vec<&str> = text.lines().collect();
+    let hits: Vec<usize> = (0..lines.len())
+        .filter(|&i| re.is_match(lines[i]))
+        .collect();
+    let mut out = String::new();
+    let mut shown = 0;
+    for &hit in &hits {
+        let from = hit.saturating_sub(context).max(shown);
+        if shown > 0 && from > shown {
+            out.push_str("--\n");
+        }
+        for (i, line) in lines.iter().enumerate().take(hit + context + 1).skip(from) {
+            if i == hit {
+                out.push_str(&format!("{}: {line}", i + 1));
+                if !REF.is_match(line)
+                    && let Some(r) = ref_above(&lines, i)
+                {
+                    out.push_str(&format!("  (inside [ref={r}])"));
+                }
+            } else {
+                out.push_str(&format!("{}- {line}", i + 1));
+            }
+            out.push('\n');
+        }
+        shown = (hit + context + 1).min(lines.len());
+    }
+    (hits.len(), out)
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// The ref of the closest line above `at` that is less indented, which is its parent element.
+fn ref_above(lines: &[&str], at: usize) -> Option<String> {
+    let mut depth = indent(lines[at]);
+    for i in (0..at).rev() {
+        let d = indent(lines[i]);
+        if d < depth {
+            if let Some(c) = REF.captures(lines[i]) {
+                return Some(c[1].to_owned());
+            }
+            depth = d;
+        }
+    }
+    None
 }
 
 /// Lines of unchanged text shown around each change.
@@ -268,6 +332,40 @@ mod tests {
 
     fn key() -> (String, String) {
         ("p".to_owned(), "page".to_owned())
+    }
+
+    #[test]
+    fn find_shows_matches_with_context_and_the_ref_above() {
+        let tree = "- main:\n  - heading \"Sign in\" [ref=e1]\n  - form [ref=e2]:\n    - text: Email\n    - textbox [ref=e3]\n    - button \"Go\" [ref=e4]\n  - link \"Help\" [ref=e5]";
+        let re = |p: &str| Regex::new(p).unwrap();
+        let (n, out) = find(tree, &re("(?i)sign"), 1);
+        assert_eq!(n, 1);
+        assert_eq!(
+            out,
+            "1- - main:\n2: \u{20}\u{20}- heading \"Sign in\" [ref=e1]\n3- \u{20}\u{20}- form [ref=e2]:\n"
+        );
+        // A line without a ref of its own names the element it sits in.
+        let (_, out) = find(tree, &re("Email"), 0);
+        assert_eq!(out, "4:     - text: Email  (inside [ref=e2])\n");
+        // Two matches whose contexts touch are one group; apart, they are told apart by --.
+        let (n, out) = find(tree, &re("button|heading"), 0);
+        assert_eq!(n, 2);
+        assert_eq!(out.matches("--").count(), 1);
+        let (n, out) = find(tree, &re("button|textbox"), 0);
+        assert_eq!((n, out.contains("--")), (2, false));
+        assert_eq!(find(tree, &re("nothing"), 2), (0, String::new()));
+    }
+
+    #[test]
+    fn the_latest_snapshot_is_searchable_only_while_its_refs_are_good() {
+        let mut memory = Memory::default();
+        memory.record(key(), "doc".into(), String::new(), TREE);
+        assert_eq!(memory.latest(&key(), "doc").as_deref(), Some(TREE));
+        assert_eq!(memory.latest(&key(), "other"), None);
+        memory.drop_refs(&key());
+        assert_eq!(memory.latest(&key(), "doc"), None);
+        memory.record(key(), "doc".into(), "#form".into(), TREE);
+        assert_eq!(memory.latest(&key(), "doc"), None);
     }
 
     const TREE: &str =
