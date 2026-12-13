@@ -80,6 +80,17 @@
   keyboard-focused control; help text is shorter in English and Vietnamese.
 - Changed: the sidebar "Set up MCP" button opens the MCP card in Settings instead of
   starting a second, separate download; the card keeps download, use-existing and repair.
+- MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
+  instance offers, so a client that needs a few does not carry all 118 tool
+  descriptions in its context. Toolsets are `profiles`, `verification`,
+  `resources`, `core`, `dom`, `input`, `tabs`, `media`, `network`, `storage`,
+  `human` and `automation`; `SHARDX_MCP_TOOLS` adds single tools and drops others
+  with `-name`. `tools/list` and `tools/call` agree: a tool that is not offered
+  fails with an error naming the variables. With neither set, all tools are
+  offered as before.
+- MCP server: shorter tool descriptions. The explanation every element tool
+  repeated (refs, `snapshot_after`, `max_chars`, `filename`) now sits once in the
+  `instructions` of the initialize reply, and the tool list shrinks by about a fifth.
 
 ## v2.15.0
 

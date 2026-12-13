@@ -13,6 +13,7 @@ mod procs;
 mod redact;
 mod snapshot;
 mod tools;
+mod toolsets;
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
+use toolsets::Selection;
 
 /// The whole tools/list as the Node server answered it, each tool with its index there
 /// (edited by hand since the Node server went: annotations, new arguments).
@@ -41,6 +43,9 @@ static VERSION: LazyLock<String> = LazyLock::new(|| {
         .expect("package.json is valid JSON");
     package["version"].as_str().unwrap_or_default().to_owned()
 });
+
+/// What the client shows the model once, at initialize: what the per-tool texts leave out.
+const INSTRUCTIONS: &str = include_str!("../instructions.txt");
 
 /// `MCP_HTTP_PORT` as index.js read it: `Number(...)`, serving HTTP when that is truthy.
 fn http_port() -> Option<f64> {
@@ -66,6 +71,17 @@ fn js_number(text: &str) -> Option<f64> {
 
 #[tokio::main]
 async fn main() {
+    let known: Vec<&str> = FROZEN_TOOLS
+        .iter()
+        .filter_map(|(_, t)| t["name"].as_str())
+        .collect();
+    let selection = match Selection::from_env(&known) {
+        Ok(selection) => Arc::new(selection),
+        Err(e) => {
+            eprintln!("[shardx-mcp] {e}");
+            std::process::exit(1);
+        }
+    };
     let api = Arc::new(tools::Api::from_env());
     let (out, mut lines_out) = mpsc::unbounded_channel::<String>();
     if let Some(port) = http_port() {
@@ -89,7 +105,7 @@ async fn main() {
             }
         };
         let (inbox, mut messages) = mpsc::unbounded_channel::<Vec<u8>>();
-        let mut router = Router::new(api.clone(), out);
+        let mut router = Router::new(api.clone(), selection, out);
         tokio::spawn(async move {
             while let Some(raw) = messages.recv().await {
                 router.handle(&raw);
@@ -108,7 +124,7 @@ async fn main() {
             }
         }
     });
-    let mut router = Router::new(api, out);
+    let mut router = Router::new(api, selection, out);
     let mut stdin = BufReader::new(tokio::io::stdin());
     let mut raw = Vec::new();
     loop {
@@ -128,15 +144,21 @@ struct Router {
     /// Tool calls in flight, by id key, so `notifications/cancelled` can stop them.
     calls: Arc<Mutex<HashMap<String, AbortHandle>>>,
     api: Arc<tools::Api>,
+    selection: Arc<Selection>,
     tasks: JoinSet<()>,
 }
 
 impl Router {
-    fn new(api: Arc<tools::Api>, out: mpsc::UnboundedSender<String>) -> Self {
+    fn new(
+        api: Arc<tools::Api>,
+        selection: Arc<Selection>,
+        out: mpsc::UnboundedSender<String>,
+    ) -> Self {
         Router {
             out,
             calls: Arc::default(),
             api,
+            selection,
             tasks: JoinSet::new(),
         }
     }
@@ -158,7 +180,7 @@ impl Router {
         let id = msg.get("id").filter(|id| id.is_string() || id.is_number());
         let params = msg.get("params");
         match (method, id) {
-            (Some("tools/call"), Some(id)) => match refusal(id, params) {
+            (Some("tools/call"), Some(id)) => match refusal(&self.selection, id, params) {
                 Some(answer) => {
                     let _ = self.out.send(answer);
                 }
@@ -168,7 +190,7 @@ impl Router {
                 calls_cancel(&self.calls, params.and_then(|p| p.get("requestId")));
             }
             (Some(method), Some(id)) => {
-                let _ = self.out.send(reply(method, id, params));
+                let _ = self.out.send(reply(&self.selection, method, id, params));
             }
             _ => {}
         }
@@ -233,7 +255,7 @@ fn calls_cancel(calls: &Mutex<HashMap<String, AbortHandle>>, request_id: Option<
 /// What the SDK answers a `tools/call` before any tool runs: params its schema rejects
 /// (`arguments` a record, `task` an object), a task (this server declares no task support),
 /// or a tool it does not know.
-fn refusal(id: &Value, params: Option<&Value>) -> Option<String> {
+fn refusal(selection: &Selection, id: &Value, params: Option<&Value>) -> Option<String> {
     let param = |key: &str| params.and_then(|p| p.get(key));
     let issue = |key: &str, expected: &str, got: &Value| {
         json!({
@@ -278,14 +300,23 @@ fn refusal(id: &Value, params: Option<&Value>) -> Option<String> {
     }
     let name = param("name");
     if FROZEN_TOOLS.iter().any(|(_, t)| Some(&t["name"]) == name) {
-        return None;
+        let tool = js::string(name);
+        if selection.allows(&tool) {
+            return None;
+        }
+        let toolset = toolsets::toolset_of(&tool).unwrap_or("none");
+        let text = format!(
+            "MCP error -32602: Tool {tool} is disabled by SHARDX_MCP_TOOLSETS or SHARDX_MCP_TOOLS \
+             (it is in toolset {toolset}); change them on the server to enable it"
+        );
+        return Some(response(id, "result", tool_result(Err(text))));
     }
     let text = format!("MCP error -32602: Tool {} not found", js::string(name));
     Some(response(id, "result", tool_result(Err(text))))
 }
 
 /// The answer to any request but `tools/call`.
-fn reply(method: &str, id: &Value, params: Option<&Value>) -> String {
+fn reply(selection: &Selection, method: &str, id: &Value, params: Option<&Value>) -> String {
     match method {
         "initialize" => {
             // The SDK keeps a version it supports and offers its latest otherwise.
@@ -298,12 +329,17 @@ fn reply(method: &str, id: &Value, params: Option<&Value>) -> String {
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "shardx", "version": *VERSION },
+                "instructions": INSTRUCTIONS,
             });
             response(id, "result", result)
         }
         "ping" => response(id, "result", json!({})),
         "tools/list" => {
-            let tools: Vec<_> = FROZEN_TOOLS.iter().map(|(_, t)| t.clone()).collect();
+            let tools: Vec<_> = FROZEN_TOOLS
+                .iter()
+                .filter(|(_, t)| selection.allows(t["name"].as_str().unwrap_or_default()))
+                .map(|(_, t)| t.clone())
+                .collect();
             response(id, "result", json!({ "tools": tools }))
         }
         _ => error_response(id, json!({ "code": -32601, "message": "Method not found" })),
@@ -529,7 +565,7 @@ mod tests {
     #[test]
     fn calls_are_refused_as_the_sdk_refuses_them() {
         let id = json!(1);
-        let refuse = |params: Value| refusal(&id, Some(&params));
+        let refuse = |params: Value| refusal(&Selection::all(), &id, Some(&params));
         // Known tools, API or browser, with valid params run.
         assert_eq!(
             refuse(json!({"name": "get_profile", "arguments": {}})),
@@ -566,19 +602,66 @@ mod tests {
     #[test]
     fn other_requests_are_answered_here() {
         let id = json!(1);
-        let list = reply("tools/list", &id, None);
+        let all = Selection::all();
+        let list = reply(&all, "tools/list", &id, None);
         assert!(list.contains("\"get_profile\"") && list.contains("\"browser_click\""));
         let init = reply(
+            &all,
             "initialize",
             &id,
             Some(&json!({"protocolVersion": "2025-03-26"})),
         );
         assert!(init.contains(r#""protocolVersion":"2025-03-26""#));
+        assert!(init.contains(r#""instructions":"The browser_* tools"#));
         assert_eq!(
-            reply("ping", &id, None),
+            reply(&all, "ping", &id, None),
             r#"{"result":{},"jsonrpc":"2.0","id":1}"#
         );
-        assert!(reply("resources/list", &id, None).contains("-32601"));
+        assert!(reply(&all, "resources/list", &id, None).contains("-32601"));
+    }
+
+    #[test]
+    fn every_tool_is_in_a_toolset() {
+        for (_, tool) in FROZEN_TOOLS.iter() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(toolsets::toolset_of(name).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_filtered_list_and_a_refused_call_agree() {
+        let known: Vec<&str> = FROZEN_TOOLS
+            .iter()
+            .map(|(_, t)| t["name"].as_str().unwrap())
+            .collect();
+        let id = json!(1);
+        let only_tabs = Selection::parse("tabs", "", &known).unwrap();
+        let list: Value = js::parse(&reply(&only_tabs, "tools/list", &id, None)).unwrap();
+        let names: Vec<_> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "browser_list_tabs",
+                "browser_open_tab",
+                "browser_switch_tab",
+                "browser_close_tab"
+            ]
+        );
+        for name in &known {
+            let refused = refusal(&only_tabs, &id, Some(&json!({ "name": name })));
+            assert_eq!(refused.is_some(), !names.contains(name), "{name}");
+        }
+        let text = refusal(&only_tabs, &id, Some(&json!({ "name": "browser_click" }))).unwrap();
+        assert!(text.contains("SHARDX_MCP_TOOLSETS") && text.contains("toolset core"));
+        assert!(text.contains(r#""isError":true"#));
+        // The default offers all 118.
+        let all: Value = js::parse(&reply(&Selection::all(), "tools/list", &id, None)).unwrap();
+        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), 118);
     }
 
     #[test]

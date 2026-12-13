@@ -4,6 +4,18 @@ The ShardX MCP server (stdio and Streamable HTTP). `tools.json` is the `tools/li
 order, and is edited by hand: tool descriptions, input schemas and MCP annotations live there, and the
 argument parsing is the `shape` table in `src/tools.rs`.
 
+`instructions.txt` is the `instructions` of the initialize reply: what the per-tool texts leave out
+(the AI snapshot flow, `ref` against `selector`, `snapshot_after`, the output caps). It is not in
+`tools.json`; after editing it, rebuild and put its text into the initialize replies of
+`rust/app-cases-http/{guards,session,streams}.json` (the `instructions` after `serverInfo`), which the HTTP
+replay compares.
+
+Environment: `SHARDX_MCP_TOOLSETS` (comma list of toolsets, default all) and `SHARDX_MCP_TOOLS` (tools to add,
+`-name` to drop) choose the tools of `tools/list` and `tools/call`. The toolsets are the table in
+`src/toolsets.rs`, which holds every tool in exactly one set: a new tool in `tools.json` needs a line there
+(`every_tool_is_in_a_toolset` fails without it). The binary has no flags, so there is no command-line mirror.
+Codex: `enabled_tools` in its config does the same from the client side (see `mcp/README.md`).
+
 After changing `tools.json`, re-record the `tools/list` goldens from the built binary (the Node server
 that recorded them is gone):
 
