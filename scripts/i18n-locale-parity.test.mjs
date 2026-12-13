@@ -35,6 +35,9 @@ const SAME_IN_EVERY_LANGUAGE = new Set([
   "profileTable.proxy",
   // Protocol and platform names, spelled the same on every screen in the world.
   "automation.get",
+  // A sample key name for the pressKey block: the operator types the literal
+  // DOM key ("Enter", "Tab"), so the example reads the same in every language.
+  "automation.enterKey",
   "proxy.http",
   "proxy.https",
   "proxy.socks5",
