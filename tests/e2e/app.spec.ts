@@ -689,6 +689,33 @@ test("Claude Code registration is checked when Settings opens, with no click", a
   await expect(page.locator("html")).toHaveAttribute("data-e2e-claude-status", "1");
 });
 
+test("the Claude Code add command copies with user scope and no token", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=claude-not-registered");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Copy Claude Code add command" }).click();
+
+  const readClip = () => page.evaluate(() => document.documentElement.dataset.e2eClipboard ?? "");
+  await expect.poll(readClip).toContain("claude mcp add -s user shardbrowser");
+  const copied = await readClip();
+  // No token is ever copyable; loopback + the HKCU fallback cover auth.
+  expect(copied).not.toContain("SHARDX_TOKEN");
+  // Nothing to remove when the entry does not exist yet.
+  expect(copied).not.toContain("remove");
+});
+
+test("the Claude Code repair command removes the old-scope entry before adding to user", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=claude-needs-repair");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Copy Claude Code add command" }).click();
+
+  const readClip = () => page.evaluate(() => document.documentElement.dataset.e2eClipboard ?? "");
+  await expect.poll(readClip).toContain("claude mcp add -s user shardbrowser");
+  const copied = await readClip();
+  expect(copied).toContain("claude mcp remove shardbrowser -s local");
+  expect(copied.indexOf("claude mcp remove")).toBeLessThan(copied.indexOf("claude mcp add"));
+  expect(copied).not.toContain("SHARDX_TOKEN");
+});
+
 test("an outdated MCP folder says which version is installed and which the Launcher wants", async ({ page }) => {
   await gotoMocked(page, "/?e2e=mcp-outdated");
   await page.getByRole("button", { name: "Settings" }).click();

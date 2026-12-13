@@ -632,6 +632,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
           expected_api: "http://127.0.0.1:40325",
           api_matches: false,
           token_in_config: false,
+          scope: "local",
           ready: false,
           state: "needs_repair",
           message: "Claude Code MCP fixture needs repair.",
@@ -652,6 +653,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
           expected_api: "http://127.0.0.1:40325",
           api_matches: null,
           token_in_config: false,
+          scope: null,
           ready: false,
           state: "not_registered",
           message: "Claude Code MCP fixture is not registered.",
@@ -671,6 +673,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         expected_api: "http://127.0.0.1:40325",
         api_matches: true,
         token_in_config: false,
+        scope: "user",
         ready: true,
         state: "registered",
         message: "Claude Code MCP fixture ready.",
@@ -850,6 +853,9 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "ps_get_key":
       return "";
     case "clipboard_write":
+      // Expose the copied text so a test can assert what a Copy button wrote.
+      document.documentElement.dataset.e2eClipboard = String((payload as { text?: string })?.text ?? "");
+      return null;
     case "clipboard_read":
       return "";
 

@@ -159,7 +159,7 @@ SHARDX_MCP_TOOLS=-purge_profile,-delete_profile
 SHARDX_MCP_TOOLS=health_check,browser_navigate,browser_aria_snapshot
 ```
 
-Claude Code: `claude mcp add shardx -e SHARDX_API=http://127.0.0.1:40325 -e SHARDX_MCP_TOOLSETS=profiles,core,tabs -- /ABSOLUTE/PATH/mcp/shardx-mcp`
+Claude Code: `claude mcp add -s user shardx -e SHARDX_API=http://127.0.0.1:40325 -e SHARDX_MCP_TOOLSETS=profiles,core,tabs -- /ABSOLUTE/PATH/mcp/shardx-mcp`
 
 Hermes: `hermes mcp add shardbrowser --env "SHARDX_API=http://127.0.0.1:40325" "SHARDX_MCP_TOOLSETS=profiles,core,tabs" --command "C:\absolute\path\to\mcp\shardx-mcp.exe"`
 

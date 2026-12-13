@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@proxyshard/shardx-ui-kit";
 import { clip } from "../../../shared/lib/clipboard";
+import { toast } from "../../../shared/lib/toast";
 import type { ApiInfo, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
 import { Rich } from "../../../shared/i18n/Rich";
@@ -128,6 +129,9 @@ export function McpCard({
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  // The secondary clients are inspected once, the first time Advanced opens, so
+  // a fast toggle does not spawn duplicate `codex`/`hermes` processes.
+  const advancedProbed = useRef(false);
 
   const filesDownloaded = !!status?.files_downloaded;
   const required = status?.required_version ?? "";
@@ -157,16 +161,25 @@ export function McpCard({
   const codexChecked = !!codex || !!codexError;
   const hermesChecked = !!hermes || !!hermesError;
 
-  // The copied command and config are built from the same values the Rust side
-  // compares against, and never carry SHARDX_TOKEN: the server reaches the
-  // loopback API with its HKCU token fallback, so a stored token is only a leak.
+  // The copied command and config are built from the exact server path the Rust
+  // side expects. They never carry SHARDX_TOKEN: the server reaches the loopback
+  // API with its HKCU token fallback, so a stored token is only a leak. Until the
+  // expected path is known the copy actions are disabled — a config with a folder
+  // or a stale path in place of the exe would not run.
   const expectedIndex =
-    claude?.expected_index_path ?? claude?.index_path ??
-    hermes?.expected_index_path ?? codex?.expected_index_path ?? status?.path ?? "";
+    claude?.expected_index_path ?? hermes?.expected_index_path ?? codex?.expected_index_path ?? null;
   const expectedApi =
     claude?.expected_api ?? hermes?.expected_api ?? codex?.expected_api ?? runtimeApiUrl;
+  const canCopy = !!expectedIndex;
 
-  const claudeAddCommand = () => `claude mcp add shardbrowser -e SHARDX_API=${expectedApi} -- "${expectedIndex}"`;
+  const claudeAddCommand = () => {
+    const add = `claude mcp add -s user shardbrowser -e SHARDX_API=${expectedApi} -- "${expectedIndex}"`;
+    // An existing entry must be removed first, from the scope it lives in, or
+    // `claude mcp add` exits with "already exists".
+    return claude?.registered
+      ? `claude mcp remove shardbrowser -s ${claude.scope ?? "user"}; ${add}`
+      : add;
+  };
   const genericConfig = () =>
     JSON.stringify(
       { mcpServers: { shardbrowser: { command: expectedIndex, env: { SHARDX_API: expectedApi } } } },
@@ -174,30 +187,39 @@ export function McpCard({
       2,
     );
   const hermesAddCommand = () =>
-    `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${hermes?.expected_api ?? expectedApi}" --command "${hermes?.expected_index_path ?? hermes?.index_path ?? expectedIndex}"`;
+    `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${hermes?.expected_api ?? expectedApi}" --command "${hermes?.expected_index_path ?? hermes?.index_path ?? expectedIndex ?? ""}"`;
 
-  const copyClaudeAdd = async () => { await clip.write(claudeAddCommand()); };
-  const copyConfig = async () => { await clip.write(genericConfig()); };
-  const copyHermesAdd = async () => { await clip.write(hermesAddCommand()); };
+  const copy = async (text: string) => {
+    try { await clip.write(text); toast.ok(t("mcp.copied")); }
+    catch { toast.err(t("mcp.copyFailed")); }
+  };
+  const copyClaudeAdd = async () => { await copy(claudeAddCommand()); };
+  const copyConfig = async () => { await copy(genericConfig()); };
+  const copyHermesAdd = async () => { await copy(hermesAddCommand()); };
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try { await fn(); } finally { setBusy(false); }
   };
 
-  const claudeNeedsRepair =
-    claude?.state === "needs_repair" ||
-    claude?.state === "disabled" ||
-    claude?.state === "unsupported_transport";
-
-  // One primary action, chosen by what is actually missing. Claude Code leads,
-  // so its check runs first; once checked, the primary action adds or repairs
-  // its entry, then settles on a plain refresh.
+  // One primary action. Claude Code leads: its check runs first; once checked,
+  // any not-ready state (missing, needs repair, CLI absent, timeout) offers the
+  // add/repair command to copy; a ready entry settles on a plain refresh.
+  const claudeNotReady = claudeChecked && !!claude && !claude.ready;
   const primary = !claudeChecked
-    ? { label: busy ? t("busy.checkingClaude") : t("mcp.checkClaudeRegistration"), run: onCheckClaude }
-    : claudeNeedsRepair || claude?.state === "not_registered"
-      ? { label: t("mcp.copyClaudeAddCommand"), run: copyClaudeAdd }
-      : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh };
+    ? { label: busy ? t("busy.checkingClaude") : t("mcp.checkClaudeRegistration"), run: onCheckClaude, copy: false }
+    : claudeNotReady
+      ? { label: t("mcp.copyClaudeAddCommand"), run: copyClaudeAdd, copy: true }
+      : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh, copy: false };
+
+  // A readiness mark the screen reader also announces: the glyph is decorative,
+  // the word beside it carries the state.
+  const statusGlyph = (ok: boolean) => (
+    <>
+      <span aria-hidden="true">{ok ? "✓" : "○"}</span>
+      <span className="sr-only">{ok ? t("mcp.rowReady") : t("mcp.rowNotReady")}</span>
+    </>
+  );
 
   const items: [boolean, string, ReactNode][] = [
     [filesDownloaded, t("mcp.filesDownloaded"), filesDownloaded ? t("mcp.detected") : t("mcp.notDetected")],
@@ -233,7 +255,7 @@ export function McpCard({
       <div aria-label={t("settings.mcpSetupReadiness")} className="grid gap-2 sm:grid-cols-2">
         {items.map(([ok, label, detail]) => (
           <div key={label} className="flex flex-col gap-0.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-            <strong className="text-label-xs text-text-strong-950">{ok ? "✓" : "○"} {label}</strong>
+            <strong className="text-label-xs text-text-strong-950">{statusGlyph(ok)} {label}</strong>
             <span className="text-paragraph-xs text-text-sub-600">{detail}</span>
           </div>
         ))}
@@ -252,10 +274,10 @@ export function McpCard({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xsmall" disabled={busy} onClick={() => void run(primary.run)}>
+        <Button size="xsmall" disabled={busy || (primary.copy && !canCopy)} onClick={() => void run(primary.run)}>
           {primary.label}
         </Button>
-        <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyConfig}>
+        <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyConfig} disabled={!canCopy}>
           {t("mcp.copyConfig")}
         </Button>
         {actions}
@@ -266,10 +288,11 @@ export function McpCard({
         onToggle={(e) => {
           const open = (e.target as HTMLDetailsElement).open;
           setAdvanced(open);
-          // The secondary clients are inspected only when the operator opens
-          // this section, so a Settings visit spawns no process for a client
-          // they do not use.
-          if (open) {
+          // Inspect the secondary clients once, the first time this section
+          // opens, so a Settings visit (or a fast toggle) spawns no process for
+          // a client the operator does not use.
+          if (open && !advancedProbed.current) {
+            advancedProbed.current = true;
             if (!hermesChecked) void onCheckHermes();
             if (!codexChecked) void onCheckCodex();
           }
@@ -280,8 +303,8 @@ export function McpCard({
           <p className="m-0 text-paragraph-xs text-text-sub-600">{t("mcp.configHint")}</p>
 
           <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-            <strong className="text-label-xs text-text-strong-950">{hermes?.ready ? "✓" : "○"} {t("mcp.hermesRegistration")}</strong>
-            <span className="text-paragraph-xs text-text-sub-600">{hermesError ? hermesError : <Rich text={hermesMessage} />}</span>
+            <strong className="text-label-xs text-text-strong-950">{statusGlyph(!!hermes?.ready)} {t("mcp.hermesRegistration")}</strong>
+            <span role={hermesError ? "alert" : undefined} className="text-paragraph-xs text-text-sub-600">{hermesError ? hermesError : <Rich text={hermesMessage} />}</span>
             {!!hermes?.issues?.length && (
               <p className="m-0 text-paragraph-xs text-text-sub-600">
                 <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("settings.copyHermesAddCommand") })} />
@@ -298,8 +321,8 @@ export function McpCard({
           </div>
 
           <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-            <strong className="text-label-xs text-text-strong-950">{codex?.ready ? "✓" : "○"} {t("mcp.codexRegistration")}</strong>
-            <span className="text-paragraph-xs text-text-sub-600">{codexError ? codexError : <Rich text={codexMessage} />}</span>
+            <strong className="text-label-xs text-text-strong-950">{statusGlyph(!!codex?.ready)} {t("mcp.codexRegistration")}</strong>
+            <span role={codexError ? "alert" : undefined} className="text-paragraph-xs text-text-sub-600">{codexError ? codexError : <Rich text={codexMessage} />}</span>
             {!!codex?.issues?.length && (
               <p className="m-0 text-paragraph-xs text-text-sub-600">
                 <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues) })} />

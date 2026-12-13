@@ -299,7 +299,17 @@ export function SettingsPage() {
           hermes={hermes}
           hermesError={hermesError}
           api={api}
-          onRefresh={async () => { await refreshMcp(); await checkClaude(); await checkCodex(); await checkHermes(); }}
+          onRefresh={async () => {
+            // Claude Code is the primary row and always refreshes; the secondary
+            // clients are only re-checked when they were already looked up, and
+            // all run in parallel so Refresh is not a serial wait on three CLIs.
+            await Promise.all([
+              refreshMcp(),
+              checkClaude(),
+              codex || codexError ? checkCodex() : null,
+              hermes || hermesError ? checkHermes() : null,
+            ]);
+          }}
           onCheckClaude={checkClaude}
           onCheckCodex={checkCodex}
           onCheckHermes={checkHermes}

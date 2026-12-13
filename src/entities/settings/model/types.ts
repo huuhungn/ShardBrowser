@@ -119,6 +119,9 @@ type ClientMcpStatus = {
   expected_api: string;
   api_matches: boolean | null;
   token_in_config: boolean;
+  /** The `claude mcp`/`codex`/`hermes` scope the entry lives in, when known, so
+   *  a repair can remove it from the right scope. Null until parsed. */
+  scope?: string | null;
   message: string;
   issues: string[];
 };

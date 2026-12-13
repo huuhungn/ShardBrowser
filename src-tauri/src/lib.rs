@@ -7,6 +7,7 @@ mod bookmarks;
 pub mod cdp;
 mod chrome_languages;
 mod claude_mcp;
+mod cli_probe;
 mod codex_mcp;
 mod cookie_import;
 mod cookies;
