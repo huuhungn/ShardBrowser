@@ -90,7 +90,7 @@ export function McpCard({
       : status.state === "not_downloaded" ? t("mcp.msg.notDownloaded")
       : t("mcp.msg.apiUnavailable");
   const hermesMessage = hermes
-    ? (HERMES_STATE_KEYS[hermes.state] ? t(HERMES_STATE_KEYS[hermes.state]) : hermes.message)
+    ? (HERMES_STATE_KEYS[hermes.state] ? t(HERMES_STATE_KEYS[hermes.state]) : (hermes.message ?? ""))
     : t("busy.checkingHermes");
   const runtimeApiUrl = api?.runtime_base_url ?? api?.base_url ?? "";
   const hermesChecked = !!hermes || !!hermesError;
@@ -177,7 +177,7 @@ export function McpCard({
         ))}
       </div>
 
-      {codex && codex.issues.length > 0 && (
+      {!!codex?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
           <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues), action: t("mcp.copyCodexRepairCommand") })} />
         </p>
@@ -195,7 +195,7 @@ export function McpCard({
         </span>
       </div>
 
-      {hermes && hermes.issues.length > 0 && (
+      {!!hermes?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
           <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("mcp.copyHermesAddCommand") })} />
         </p>
