@@ -31,10 +31,6 @@ const targets = {
     description: "one NSIS setup executable",
     matches: (name) => /setup\.exe$/i.test(name),
   },
-  "linux-x86_64": {
-    description: "one x86_64 AppImage",
-    matches: (name) => /\.AppImage$/.test(name),
-  },
 };
 
 const platforms = {};

@@ -231,13 +231,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows and Linux only: macOS builds stopped after v2.11.1 (the hosted
-        # arm64 pool left the job unacquired for hours, and the fork targets
-        # Windows).
+        # Windows only: the launcher installer ships for Windows x64 alone. The
+        # fork targets Windows; macOS builds stopped after v2.11.1 and the Linux
+        # launcher bundles were dropped. The Linux shardx-mcp binary that
+        # ShardX-MCP.tar.gz still carries is built by the build-mcp-linux job.
         include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            label: linux-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             label: win-x64
@@ -266,17 +264,6 @@ jobs:
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf
 
       - name: Install frontend dependencies
         run: npm ci
@@ -332,23 +319,9 @@ jobs:
           mkdir -p staging
           find src-tauri/target/${{ matrix.target }}/release/bundle \
             -type f \
-            \( -name '*.msi' -o -name '*.exe' \
-               -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
-               -o -name '*.sig' \) \
+            \( -name '*.exe' -o -name '*.sig' \) \
             -exec cp -v {} staging/ \;
           ls -la staging/
-
-      - name: Collect Windows portable binary
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          rel="src-tauri/target/${{ matrix.target }}/release"
-          if [ -f "$rel/ShardX Launcher.exe" ]; then
-            src="$rel/ShardX Launcher.exe"
-          else
-            src="$rel/shardx-launcher.exe"
-          fi
-          cp -v "$src" "staging/ShardX-Launcher-portable-${{ matrix.label }}.exe"
 
       - name: Upload updater-signed build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -357,10 +330,43 @@ jobs:
           path: staging/*
           if-no-files-found: error
 
+  # The launcher ships Windows-only, but ShardX-MCP.tar.gz still carries the
+  # shardx-mcp front door for both platforms. This job builds just the Linux
+  # binary: no `npx tauri build` and no webkit/appindicator apt packages, since
+  # the MCP front door (rust/app) links neither. The validate job already proves
+  # rust/app compiles on a bare ubuntu runner.
+  build-mcp-linux:
+    needs: validate
+    runs-on: ubuntu-22.04
+    name: build (linux-x64 MCP)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust (stable, x86_64-unknown-linux-gnu)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build the MCP front door
+        run: |
+          cargo build --release --locked --manifest-path rust/app/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p mcp-bin
+          cp -v rust/app/target/x86_64-unknown-linux-gnu/release/shardx-mcp mcp-bin/
+
+      - name: Upload the MCP front door
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shardx-mcp-${{ needs.validate.outputs.tag }}-linux-x64
+          path: mcp-bin/*
+          if-no-files-found: error
+
   release:
     needs:
       - validate
       - build
+      - build-mcp-linux
     if: github.event_name == 'push' || inputs.publish_release == true
     runs-on: ubuntu-latest
     name: publish release
@@ -481,8 +487,7 @@ jobs:
           @@HIGHLIGHTS@@
           ## Install
 
-          * **Windows** — the installer and portable executable are not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
-          * **Linux** — .AppImage or .deb.
+          * **Windows** — the NSIS setup installer is not Authenticode-signed, so Windows can show SmartScreen / **Unknown Publisher** during a manual install. The in-app updater separately verifies downloaded update bytes with the shipped Tauri updater public key.
           * **MCP** — ShardX-MCP.tar.gz contains the shardx-mcp server for Windows and Linux (no Node.js needed), its README and third-party notices. Launcher Settings downloads this asset from this exact fork release.
 
           Verify downloaded assets with SHA256SUMS.txt, latest.json signatures, or the GitHub build-provenance attestation.
