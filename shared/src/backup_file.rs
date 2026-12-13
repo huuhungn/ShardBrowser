@@ -108,7 +108,9 @@ fn seal_with_fkek(
     fkek: &[u8; 32],
     salt: [u8; BACKUP_SALT_LEN],
 ) -> Result<SealedProfile> {
-    let plaintext = snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?;
+    let plaintext = zeroize::Zeroizing::new(
+        snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?,
+    );
     let fkek = *fkek;
 
     // Per-backup secrets, all from the OS CSPRNG. None of these are reused
@@ -190,10 +192,10 @@ pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
     // Recover into memory. See the module note: `open` can emit plaintext
     // before it detects truncation, so nothing may touch the profile until
     // this returns Ok.
-    let mut plaintext = Vec::new();
+    let mut plaintext = zeroize::Zeroizing::new(Vec::new());
     backup::open(
         &mut Cursor::new(body),
-        &mut plaintext,
+        &mut *plaintext,
         &fkek,
         &signing_key_id(&vk),
     )
@@ -201,7 +203,7 @@ pub fn open_profile(bytes: &[u8], udd: &Path, passphrase: &str) -> Result<u64> {
         anyhow!("could not open backup — wrong passphrase, or the file is damaged: {e}")
     })?;
 
-    snapshot::unpack(&plaintext, udd).context("restore profile from backup")?;
+    snapshot::unpack_with_os_crypt_key(&plaintext, udd).context("restore profile from backup")?;
     Ok(plaintext.len() as u64)
 }
 
@@ -301,11 +303,24 @@ mod tests {
         LocalCrypt::open(&dst).expect("a key of the destination's own");
 
         let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        // The key sits in the payload as JSON digits, so look for that form too, and prove the
+        // file is sealed rather than a bare snapshot.
+        let as_json = serde_json::to_vec(&key).unwrap();
+        for form in [key.as_slice(), as_json.as_slice()] {
+            assert!(
+                !sealed.bytes.windows(form.len()).any(|w| w == form),
+                "the key must not be readable in the file"
+            );
+        }
         assert!(
-            !sealed.bytes.windows(key.len()).any(|w| w == key.as_slice()),
-            "the key must not be readable in the file"
+            snapshot::unpack(&sealed.bytes, &tmp.join("probe")).is_err(),
+            "the file is not a bare snapshot"
         );
         open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
+        assert!(
+            !dst.join("shardx-portable.json").exists(),
+            "the portable state is never written to the profile"
+        );
 
         let restored = LocalCrypt::open(&dst).expect("restored key");
         assert_eq!(restored.portable_key().unwrap().key, key);

@@ -11,7 +11,10 @@
   and sign-in tokens). The backup carries the profile's os_crypt key inside its
   encrypted payload and the restore wraps it again for the new user; the key is never
   written in the clear or logged. Backups made before this change still restore as
-  before. Idea from CarterLeeAlt/ShardBrowser (MIT), reimplemented.
+  before. Because the key travels, a backup file together with its passphrase now opens
+  everything the profile sealed with that key, and restoring a backup from someone else
+  gives the profile a key its author knows: restore only backups you made. Idea from
+  CarterLeeAlt/ShardBrowser (MIT), reimplemented.
 
 ## v2.15.0
 

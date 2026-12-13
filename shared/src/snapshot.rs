@@ -203,6 +203,17 @@ fn add_dir(tar: &mut tar::Builder<GzEncoder<Vec<u8>>>, root: &Path, dir: &Path) 
 /// files no longer present in the snapshot (state deleted on another machine),
 /// which an in-place extract would have left behind.
 pub fn unpack(bytes: &[u8], udd: &Path) -> Result<PortableState> {
+    unpack_inner(bytes, udd, false)
+}
+
+/// [`unpack`] for bytes that came out of a sealed backup: a carried os_crypt key is also made
+/// the restored profile's key. A plain `unpack` ignores it, so a snapshot from any other source
+/// cannot choose the key a profile's secrets are protected with.
+pub fn unpack_with_os_crypt_key(bytes: &[u8], udd: &Path) -> Result<PortableState> {
+    unpack_inner(bytes, udd, true)
+}
+
+fn unpack_inner(bytes: &[u8], udd: &Path, adopt_key: bool) -> Result<PortableState> {
     let staging = sibling(udd, "incoming")?;
     let backup = sibling(udd, "backup")?;
 
@@ -223,7 +234,7 @@ pub fn unpack(bytes: &[u8], udd: &Path) -> Result<PortableState> {
 
     // Build the new tree fully in staging; on any error, tear it down and
     // leave the live udd as-is.
-    let state = match build_staging(bytes, udd, &staging) {
+    let state = match build_staging(bytes, udd, &staging, adopt_key) {
         Ok(s) => s,
         Err(e) => {
             remove_path(&staging);
@@ -317,7 +328,12 @@ impl<R: std::io::Read> std::io::Read for LimitReader<R> {
 /// `Local State` key so cookies re-encrypt to the same key this machine
 /// already uses (matters on Windows, where the key lives in `Local State`;
 /// on macOS/Linux the key is fixed and this is a harmless no-op).
-fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableState> {
+fn build_staging(
+    bytes: &[u8],
+    udd: &Path,
+    staging: &Path,
+    adopt_key: bool,
+) -> Result<PortableState> {
     // Hard backstop: cap the total decompressed bytes tar may read (see
     // LimitReader). Per-entry checks below fail earlier with clearer errors.
     let cap = expand_cap(bytes.len());
@@ -409,7 +425,8 @@ fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableSta
             if size > MAX_PORTABLE_BYTES {
                 bail!("snapshot portable state exceeds {MAX_PORTABLE_BYTES} bytes — refusing");
             }
-            let mut s = String::new();
+            // May hold the os_crypt key as decimal digits: wiped when dropped.
+            let mut s = zeroize::Zeroizing::new(String::new());
             e.read_to_string(&mut s)?;
             // A corrupt portable blob must fail loudly — treating it as empty
             // would rebuild an EMPTY cookie DB, silently wiping the login state.
@@ -457,9 +474,9 @@ fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableSta
         bail!("snapshot is missing its portable state (shardx-portable.json) — refusing");
     }
 
-    // Carry over this machine's existing os_crypt key (if any) so we don't
-    // orphan already-encrypted local data (e.g. Web Data autofill) behind a
-    // freshly-minted key. Snapshots deliberately exclude Local State.
+    // Carry over this machine's existing os_crypt key (if any): it is the key the data below is
+    // re-keyed to, unless the backup carried the profile's own (adopted further down).
+    // Snapshots deliberately exclude Local State.
     let live_ls = udd.join("Local State");
     if live_ls.exists() {
         std::fs::copy(&live_ls, staging.join("Local State")).context("carry over Local State")?;
@@ -468,7 +485,7 @@ fn build_staging(bytes: &[u8], udd: &Path, staging: &Path) -> Result<PortableSta
     // A backup that carried the profile's own key: wrap it for this user and make it the key
     // of the restored profile, so data no step below re-keys opens too. Without one (an older
     // backup, another OS) the key carried over above stays and everything is re-keyed to it.
-    if let Some(key) = &state.os_crypt {
+    if let Some(key) = state.os_crypt.as_ref().filter(|_| adopt_key) {
         oscrypt::adopt_portable_key(staging, key).context("restore the profile's os_crypt key")?;
     }
 
@@ -643,7 +660,17 @@ mod tests {
         std::fs::write(dst.join("Local State"), ls.to_string()).unwrap();
 
         let bytes = pack_with_os_crypt_key(&src).unwrap();
-        let state = unpack(&bytes, &dst).unwrap();
+        // A plain unpack never lets a snapshot choose the key.
+        let plain_dst = dst.with_file_name("plain-dst");
+        std::fs::create_dir_all(&plain_dst).unwrap();
+        LocalCrypt::open(&plain_dst).unwrap();
+        unpack(&bytes, &plain_dst).unwrap();
+        assert!(LocalCrypt::open(&plain_dst)
+            .unwrap()
+            .decrypt_secret(&raw)
+            .is_none());
+
+        let state = unpack_with_os_crypt_key(&bytes, &dst).unwrap();
         assert!(state.os_crypt.is_some());
 
         let opened = LocalCrypt::open(&dst).unwrap();
@@ -674,6 +701,8 @@ mod tests {
             })
         }
         assert!(!holds(&dst, &key));
+        assert!(!holds(&dst, &serde_json::to_vec(&key).unwrap()));
+        assert!(!dst.join(PORTABLE_FILE).exists());
         let _ = std::fs::remove_dir_all(src.parent().unwrap());
     }
 
