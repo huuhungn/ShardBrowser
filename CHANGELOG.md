@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## v2.15.0
 
+Launcher network through a saved proxy, a real-IP guard and location warning for proxied profiles, resolved launch values and shared-IP badges, and AI snapshots with refs and diffs in the Rust MCP server (patchright 1.66).
+
+- MCP server: the vendored patchright scripts move from 1.61.1 to 1.66.0. The Rust
+  side follows the new evaluate call and result encoding; the motion pointer now
+  uses the real viewport size instead of always assuming 1280x800.
+- MCP server: profile browser data is found under a custom data folder
+  (`data_root` in the launcher settings) instead of always the default one.
 - MCP server: AI snapshots with refs. `browser_aria_snapshot` takes `mode: "ai"`,
   which marks the elements a client can act on with `[ref=e12]`, and every browser
   tool that takes a `selector` (and `browser_drag`'s `from` and `to`) now also takes
