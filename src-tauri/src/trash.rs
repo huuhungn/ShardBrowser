@@ -238,6 +238,7 @@ pub fn restore(id: &str) -> Result<profile::ProfileMeta> {
         color: stored.meta.color.clone(),
         extensions: stored.meta.extensions.clone(),
         tags: stored.meta.tags.clone(),
+        leak_check: stored.meta.leak_check.unwrap_or(true),
     })
 }
 

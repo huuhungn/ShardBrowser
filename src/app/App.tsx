@@ -11,6 +11,7 @@ import { PassphraseHost } from "../widgets/PassphraseHost/PassphraseHost";
 import { StarModal } from "../widgets/StarModal/StarModal";
 import { HelperWatcher } from "../widgets/HelperWatcher";
 import { OpenLinkWatcher } from "../widgets/OpenLinkWatcher";
+import { LocationWatcher } from "../widgets/LocationWatcher";
 import { BrowsersPage } from "../pages/browsers";
 import { ProxiesPage } from "../pages/proxies";
 import { ProxyShardPage } from "../pages/proxyshard";
@@ -49,6 +50,7 @@ export function App() {
       <HelperWatcher />
       <FirstRunGate>
         <OpenLinkWatcher />
+        <LocationWatcher />
         <div
           className="grid overflow-hidden bg-bg-weak-50 [grid-template-columns:240px_1fr] [@media(min-width:1700px)]:[grid-template-columns:280px_1fr]"
           style={{ height: "100vh", paddingTop: "var(--titlebar-h)" }}

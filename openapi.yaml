@@ -436,8 +436,24 @@ paths:
         launches stay debugging-free for anti-detect). `cdp` is `null` if
         the endpoint couldn't be read within the timeout. Works for both
         regular and temporary profiles.
+
+        **Real-IP guard.** For a profile with a proxy, the launch first looks up
+        the proxy's exit IP and this computer's own public IP at the same time.
+        If they are the same address the browser is not started and the call
+        answers `409` with `"code": "launch.exitIpIsRealIp"`. Send
+        `allow_real_ip=true` (query parameter or body field) to launch that one
+        time anyway. A profile without a proxy, or with the check turned off in
+        the launcher, is never checked; a failed lookup of this computer's own
+        IP does not block.
       parameters:
         - $ref: "#/components/parameters/ProfileId"
+        - name: allow_real_ip
+          in: query
+          required: false
+          description: |
+            Same as the body field of that name. Accepts `true`, `false`, `1`,
+            `0`, `yes` and `no`, in any case.
+          schema: { type: string, default: "false" }
       requestBody:
         required: false
         description: Optional. Empty body launches headed.
@@ -450,6 +466,16 @@ paths:
                   type: boolean
                   default: false
                   description: Launch headless (--headless=new).
+                allow_real_ip:
+                  default: false
+                  description: |
+                    Launch this once even if the proxy exits from this
+                    computer's own IP address (`launch.exitIpIsRealIp`).
+                    A boolean, or the text or number forms `1`, `0`, `yes`, `no`.
+                  oneOf:
+                    - { type: boolean }
+                    - { type: string }
+                    - { type: integer }
       responses:
         "200":
           description: Launched.
@@ -470,7 +496,9 @@ paths:
                     allOf: [{ $ref: "#/components/schemas/CdpInfo" }]
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409":
-          description: The browser is already running or the profile is being modified.
+          description: |
+            The browser is already running, the profile is being modified, or the
+            real-IP guard refused the launch (`code` is `launch.exitIpIsRealIp`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

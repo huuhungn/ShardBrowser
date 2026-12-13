@@ -13,7 +13,7 @@ import { sameTag, useTags } from "../../tag";
 import type { ProfileMeta, ProfileForm } from "../model/types";
 import {
   profileList, profileGet, profileSave, profileValidateName, profileDelete, profileClone,
-  profileSetPin, profileSetFolder, profileSetTags, profileBindProxy, profileImport,
+  profileSetPin, profileSetLeakCheck, profileSetFolder, profileSetTags, profileBindProxy, profileImport,
   profileCreateFromTemplate, processList, processKill, launch, launchCancel, syncLaunch,
   folderDelete, cookiesExportToFile, cookiesImport,
   profileBackupCreate, profileBackupInspect, profileBackupRestore,
@@ -121,6 +121,7 @@ export type ProfileStore = {
   remove: (id: string) => Promise<void>;
   cloneProfile: (id: string) => Promise<void>;
   togglePin: (p: ProfileMeta) => Promise<void>;
+  setLeakCheck: (p: ProfileMeta, enabled: boolean) => Promise<void>;
   exportCookies: (p: ProfileMeta) => Promise<void>;
   backupProfile: (p: ProfileMeta) => Promise<void>;
   restoreProfile: (p: ProfileMeta) => Promise<void>;
@@ -417,7 +418,31 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     delete cleared[p.id];
     set({ startBusy: new Set([...get().startBusy, p.id]), launchError: cleared });
     try {
-      await launch(p.id);
+      try {
+        await launch(p.id);
+      } catch (e) {
+        if (!String(e).includes("launch.exitIpIsRealIp")) throw e;
+        // The proxy exits from this computer's own address: say so and let the
+        // operator choose, rather than start a browser that shows the real IP.
+        const choice = await confirmModal({
+          title: t("exitGuard.title"),
+          message: safeUiError(e),
+          buttons: [
+            { label: t("common.cancel"), value: false },
+            { label: t("exitGuard.disable"), value: "disable" },
+            { label: t("exitGuard.openOnce"), value: "once", danger: true },
+          ],
+        });
+        if (choice === "once") {
+          await launch(p.id, true);
+        } else if (choice === "disable") {
+          await profileSetLeakCheck(p.id, false);
+          get().reload();
+          await launch(p.id);
+        } else {
+          return;
+        }
+      }
       // Don't optimistically flip `running`; the 2s poll picks up the new child.
     } catch (e) {
       if (String(e).includes("launch.cancelled")) {
@@ -446,6 +471,14 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       await profileDelete(id);
       get().reload();
       storeBus.emit("profiles");
+    } catch (e) { toast.err(safeUiError(e)); }
+  },
+
+  setLeakCheck: async (p, enabled) => {
+    try {
+      await profileSetLeakCheck(p.id, enabled);
+      get().reload();
+      toast.ok(t(enabled ? "exitGuard.enabled" : "exitGuard.disabled"));
     } catch (e) { toast.err(safeUiError(e)); }
   },
 

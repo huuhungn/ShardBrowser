@@ -40,7 +40,7 @@ impl ProxyEntry {
     /// matches. The password is part of it: with some providers it carries the
     /// session or the routing, so the same host/port/user with a different
     /// password is a different exit.
-    fn same_connection(&self, other: &ProxyEntry) -> bool {
+    pub(crate) fn same_connection(&self, other: &ProxyEntry) -> bool {
         self.same_login(other) && self.password == other.password
     }
 
@@ -737,6 +737,21 @@ pub async fn geo_check_via(
     entry: Option<&ProxyEntry>,
     provider_override: Option<String>,
 ) -> Result<GeoInfo> {
+    geo_lookup(entry, provider_override, None).await
+}
+
+/// This computer's own address as one IP family sees it: the direct lookup with
+/// the socket bound to that family's unspecified address, so a dual-stack host
+/// is asked over IPv4 and over IPv6 separately.
+pub async fn geo_check_direct_from(local: std::net::IpAddr) -> Result<GeoInfo> {
+    geo_lookup(None, None, Some(local)).await
+}
+
+async fn geo_lookup(
+    entry: Option<&ProxyEntry>,
+    provider_override: Option<String>,
+    local_address: Option<std::net::IpAddr>,
+) -> Result<GeoInfo> {
     let provider = provider_override
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
@@ -762,6 +777,9 @@ pub async fn geo_check_via(
     } else {
         // Direct check: bypass any system proxy.
         builder = builder.no_proxy();
+        if let Some(local) = local_address {
+            builder = builder.local_address(local);
+        }
     }
     let client = builder.build()?;
 

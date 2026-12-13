@@ -21,6 +21,8 @@ export type ProfileMeta = {
   extensions: string[];
   /// Tag names as the launcher normalized them; colors come from the tag store.
   tags: string[];
+  /// A proxied profile does not start when its proxy exits from this computer's own IP.
+  leak_check: boolean;
 };
 
 export type ProfileForm = {

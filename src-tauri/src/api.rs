@@ -128,6 +128,14 @@ impl IntoResponse for ApiError {
         // dictionary, so resolve the marker back to the English this API has
         // always returned.
         let message = crate::errcode::resolve_to_english(&self.1);
+        // The one refusal a script can act on by retrying with a flag.
+        if crate::errcode::has_code(&self.1, "launch.exitIpIsRealIp") {
+            return (
+                self.0,
+                Json(json!({ "error": message, "code": "launch.exitIpIsRealIp" })),
+            )
+                .into_response();
+        }
         (self.0, Json(json!({ "error": message }))).into_response()
     }
 }
@@ -146,7 +154,9 @@ fn profile_api_error(error: anyhow::Error, fallback: StatusCode) -> ApiError {
             | crate::profile::ProfileErrorKind::NameConflict,
         ) => StatusCode::BAD_REQUEST,
         // The profile is fine; this engine cannot start it, which is a state to change, not a bad request.
-        None if crate::errcode::has_code(&format!("{error:#}"), "launch.linuxProxyEngineCrash") => {
+        None if crate::errcode::has_code(&format!("{error:#}"), "launch.linuxProxyEngineCrash")
+            || crate::errcode::has_code(&format!("{error:#}"), "launch.exitIpIsRealIp") =>
+        {
             StatusCode::CONFLICT
         }
         None => fallback,
@@ -572,6 +582,49 @@ mod temp_profile_tests {
         );
     }
 
+    #[test]
+    fn allow_real_ip_accepts_the_usual_spellings() {
+        let query = |v: &str| {
+            axum::extract::Query::<super::StartQuery>::try_from_uri(
+                &format!("http://x/?allow_real_ip={v}").parse().unwrap(),
+            )
+            .map(|q| q.0.allow_real_ip)
+        };
+        for yes in ["true", "TRUE", "1", "yes", "Yes"] {
+            assert!(query(yes).unwrap(), "{yes}");
+        }
+        for no in ["false", "False", "0", "no", "NO"] {
+            assert!(!query(no).unwrap(), "{no}");
+        }
+        assert!(query("maybe").is_err());
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": true}"#).unwrap();
+        assert!(body.allow_real_ip);
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": "yes"}"#).unwrap();
+        assert!(body.allow_real_ip);
+        let body: super::StartReq = serde_json::from_str(r#"{"allow_real_ip": 0}"#).unwrap();
+        assert!(!body.allow_real_ip);
+    }
+
+    #[test]
+    fn the_exit_ip_guard_answers_conflict_and_the_spec_names_the_override() {
+        let blocked = anyhow::anyhow!(crate::errcode::code_with(
+            "launch.exitIpIsRealIp",
+            &[("ip", "203.0.113.9")]
+        ));
+        assert_eq!(
+            super::profile_api_error(blocked, axum::http::StatusCode::INTERNAL_SERVER_ERROR).0,
+            axum::http::StatusCode::CONFLICT
+        );
+        let spec = include_str!("../../openapi.yaml").replace("\r\n", "\n");
+        let start = operation_block(
+            &spec,
+            "  /profiles/{id}/start:\n",
+            "  /profiles/{id}/stop:\n",
+        );
+        assert!(start.contains("allow_real_ip"));
+        assert!(start.contains("launch.exitIpIsRealIp"));
+    }
+
     fn operation_block<'a>(spec: &'a str, start: &str, end: &str) -> &'a str {
         let start_index = spec.find(start).expect("OpenAPI operation start");
         let rest = &spec[start_index..];
@@ -881,14 +934,57 @@ async fn delete_folder_ep(
 struct StartReq {
     #[serde(default)]
     headless: bool,
+    #[serde(default, deserialize_with = "lenient_flag")]
+    allow_real_ip: bool,
 }
 
-/// Launch with CDP; body `{ "headless": true }` opt-in.
-async fn start_profile(Path(id): Path<String>, body: Option<Json<StartReq>>) -> ApiResult {
-    let headless = body.map(|Json(b)| b.headless).unwrap_or(false);
-    let outcome = crate::launch::launch_profile(&id, true, headless)
-        .await
-        .map_err(|error| profile_api_error(error, StatusCode::INTERNAL_SERVER_ERROR))?;
+#[derive(Deserialize, Default)]
+struct StartQuery {
+    #[serde(default, deserialize_with = "lenient_flag")]
+    allow_real_ip: bool,
+}
+
+/// `true`/`false`, `1`/`0`, `yes`/`no`, in any case: a script writing
+/// `?allow_real_ip=1` is not sent away with a 400.
+fn parse_flag(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn lenient_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Bool(bool),
+        Int(i64),
+        Text(String),
+    }
+    match Raw::deserialize(d)? {
+        Raw::Bool(b) => Some(b),
+        Raw::Int(n) => parse_flag(&n.to_string()),
+        Raw::Text(s) => parse_flag(&s),
+    }
+    .ok_or_else(|| serde::de::Error::custom("expected true, false, 1, 0, yes or no"))
+}
+
+/// Launch with CDP; body `{ "headless": true }` opt-in. `allow_real_ip=true`,
+/// as a query parameter or a body field, launches this once even if the proxy
+/// exits from this computer's own IP.
+async fn start_profile(
+    Path(id): Path<String>,
+    Query(q): Query<StartQuery>,
+    body: Option<Json<StartReq>>,
+) -> ApiResult {
+    let (headless, body_allows) = body
+        .map(|Json(b)| (b.headless, b.allow_real_ip))
+        .unwrap_or_default();
+    let outcome =
+        crate::launch::launch_profile(&id, true, headless, q.allow_real_ip || body_allows)
+            .await
+            .map_err(|error| profile_api_error(error, StatusCode::INTERNAL_SERVER_ERROR))?;
     Ok(Json(json!({
         "profile_id": id,
         "pid": outcome.pid,

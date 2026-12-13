@@ -12,6 +12,7 @@ type Profile = {
   folder: string;
   total_runtime_ms: number;
   tags: string[];
+  leak_check: boolean;
 };
 
 type Proxy = {
@@ -45,6 +46,7 @@ const fixtureProfiles: Profile[] = [
     folder: "QA",
     total_runtime_ms: 120_000,
     tags: [],
+    leak_check: true,
   },
   {
     id: "profile-beta",
@@ -57,6 +59,7 @@ const fixtureProfiles: Profile[] = [
     folder: "",
     total_runtime_ms: 0,
     tags: [],
+    leak_check: true,
   },
 ];
 const profiles = scenario === "profiles-empty" ? [] : fixtureProfiles;
@@ -173,6 +176,7 @@ type E2EWindow = Window & {
   __resolveUpdateCheck?: () => void;
   __e2eOpenLinks?: (string | null)[];
   __e2eStartedElsewhere?: string[];
+  __e2eLocationWarnings?: { profile_id: string; name: string; from: string; to: string }[];
 };
 
 function updateInfo() {
@@ -346,7 +350,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         proxy_id: meta.proxy_id ?? null,
       };
       // A new profile is listed from now on, as the launcher's would be.
-      if (!meta.id) profiles.push({ ...saved, pinned: false, folder: "", tags: [] });
+      if (!meta.id) profiles.push({ ...saved, pinned: false, folder: "", tags: [], leak_check: true });
       return saved;
     }
     case "profile_delete": {
@@ -535,13 +539,35 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return null;
     case "open_link_take":
       return (window as E2EWindow).__e2eOpenLinks?.splice(0) ?? [];
-    case "launch":
+    case "launch": {
       count("Launches");
+      // "exit-ip": the proxy exits from the computer's own address, so a launch is
+      // refused until the operator chooses; the one-launch override gets through.
+      if (scenario === "exit-ip") {
+        const { profileId, allowRealIp } = payload as { profileId: string; allowRealIp?: boolean };
+        if (allowRealIp) count("RealIpLaunches");
+        else if (profiles.find((p) => p.id === profileId)?.leak_check !== false) {
+          throw new Error("[[shardx:launch.exitIpIsRealIp|ip=203.0.113.9]]");
+        }
+        return 4242;
+      }
       if (scenario === "slow-launch") {
         await new Promise<void>((resolve) => { cancelPendingLaunch = resolve; });
         throw new Error("launch.cancelled");
       }
       throw new Error("fixture browser launch failed");
+    }
+    case "profile_set_leak_check": {
+      const { id, enabled } = payload as { id: string; enabled: boolean };
+      const profile = profiles.find((p) => p.id === id);
+      if (profile) profile.leak_check = enabled;
+      return null;
+    }
+    case "location_warnings_take":
+      return (window as E2EWindow).__e2eLocationWarnings?.splice(0) ?? [];
+    case "location_recheck":
+      count("LocationRechecks");
+      return null;
     case "launch_cancel":
       cancelPendingLaunch?.();
       return null;

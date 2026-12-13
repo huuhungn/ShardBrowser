@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Real-IP guard: a profile with a proxy no longer starts when its proxy exits
+  from this computer's own public IP, which is what happens when a proxy is
+  misconfigured or silently bypassed. The launcher looks up both addresses at
+  the same time as the checks it already makes at launch (the proxy geo lookup
+  is now shared with the automatic timezone and WebRTC address instead of being
+  repeated), and keeps this computer's address for 10 minutes. A blocked launch
+  asks whether to open with the real IP this one time, or to turn the check off
+  for that profile; the profile menu turns it back on. Profiles without a proxy
+  are never checked, and a failed lookup of this computer's own address does not
+  block. The Automation API's `POST /profiles/{id}/start` answers `409` with
+  `code: launch.exitIpIsRealIp`; `allow_real_ip=true` (query or body) launches
+  that once. The check compares both IPv4 and IPv6 addresses of this computer.
+  Bulk and synchronised launches list a blocked profile as an error; start it
+  on its own (or turn the check off in its row menu) to choose how to open it.
+  Imported profiles always arrive with the check on.
+- Proxy location warning: while a proxied profile runs, the launcher looks at
+  its exit every 10 minutes and when the window gains focus (at most once per 2
+  minutes per profile). If the exit moves to another country, one
+  non-blocking notice says to reopen the profile so the timezone and location
+  match; the same destination is not announced twice.
 - Launcher network: Settings has a new "Launcher network" choice, Direct
   (default) or one saved proxy from the proxy list. It applies to the
   Launcher's own requests: update checks and the update download, engine and
