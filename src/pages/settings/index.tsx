@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Input, Select, Switch, Textarea } from "@proxyshard/shardx-ui-kit";
@@ -187,27 +187,39 @@ export function SettingsPage() {
       : api.enabled
         ? { tone: "success", label: t("settings.chip.on") }
         : { tone: "gray", label: t("settings.chip.off") };
-  const navItems = [
+  // Stable between renders: the nav re-binds its scroll listener when this changes.
+  const navItems = useMemo(() => [
     { id: "settings-startup", label: t("settings.nav.startup") },
     { id: "settings-language", label: t("settings.nav.language") },
     { id: "settings-network", label: t("settings.nav.network") },
     { id: "settings-mcp", label: t("settings.nav.mcp") },
     { id: "settings-api", label: t("settings.nav.api") },
-    { id: "settings-profiles", label: t("settings.nav.profiles") },
+    { id: "settings-tags", label: t("settings.nav.tags") },
     { id: "settings-data", label: t("settings.nav.data") },
     { id: "settings-advanced", label: t("settings.nav.advanced") },
-  ];
+  ], [lang]); // eslint-disable-line react-hooks/exhaustive-deps -- t only changes with lang
   // The Advanced group is closed until asked for, so a jump opens it first.
   const jump = (id: string) => {
     if (id === "settings-advanced") setAdvancedOpen(true);
     requestAnimationFrame(() => jumpToCard(id));
   };
-  // Another page can point at a card here (the sidebar's MCP shortcut).
+  // Another page can point at a card here (the sidebar's MCP shortcut). Cards
+  // above the target grow as their status loads, so the jump is repeated once
+  // when the first round of loads has settled.
+  const rescroll = useRef<string | null>(null);
   useEffect(() => {
     if (!anchor) return;
+    rescroll.current = anchor;
     jump(anchor);
     clearAnchor();
   }, [anchor]);
+  const settled = !!baseline && (!!startup || !!startupError) && (!!mcp || !!mcpError) &&
+    (!!hermes || !!hermesError);
+  useEffect(() => {
+    if (!settled || !rescroll.current) return;
+    jump(rescroll.current);
+    rescroll.current = null;
+  }, [settled]);
   const restartPending =
     !!api && (!!api.restart_required ||
       (s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
@@ -218,7 +230,7 @@ export function SettingsPage() {
         <h1 className="m-0 text-title-h5 text-text-strong-950">{t("settings.title")}</h1>
       </div>
 
-      <SettingsNav items={navItems} label={t("settings.nav.label")} onJump={jump} />
+      <SettingsNav items={navItems} label={t("settings.nav.label")} onJump={(id) => { rescroll.current = null; jump(id); }} />
 
       {loadError && (
         <p
@@ -366,7 +378,7 @@ export function SettingsPage() {
         </div>
       </SettingsCard>
 
-      <SettingsCard id="settings-profiles" title={t("settings.tags.title")}>
+      <SettingsCard id="settings-tags" title={t("settings.tags.title")}>
         <TagsCard />
       </SettingsCard>
 

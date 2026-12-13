@@ -494,6 +494,45 @@ test("the section nav jumps to a card, marks it, and opens Advanced on demand", 
   await expect(page.getByRole("heading", { name: "Extra launch arguments", level: 3 })).toBeVisible();
 });
 
+test("the section nav binds one scroll listener however often the page re-renders", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __scrollBinds: number };
+    w.__scrollBinds = 0;
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type: string, ...rest: [EventListenerOrEventListenerObject, ...unknown[]]) {
+      if (type === "scroll" && (this as Element).tagName === "MAIN") w.__scrollBinds += 1;
+      return add.call(this, type, ...(rest as [EventListenerOrEventListenerObject]));
+    } as typeof add;
+  });
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+  const binds = () => page.evaluate(() => (window as unknown as { __scrollBinds: number }).__scrollBinds);
+  const first = await binds();
+  // Every keystroke and toggle re-renders the page.
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.getByLabel("Enable Shard Helper").click();
+  await page.getByLabel("Port").fill("40326");
+  expect(await binds()).toBe(first);
+});
+
+test("the nav item and the card it opens use the same name", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(nav.getByRole("button", { name: "Profiles" })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Tags", exact: true }).click();
+  await expect(page.locator("#settings-tags-title")).toHaveText("Tags");
+  await expect(page.locator("#settings-tags-title")).toBeFocused();
+});
+
+test("a status read that fails is announced as an alert, not only shown", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=status-errors");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.locator("#settings-startup p[role=alert]")).toHaveCount(1);
+  await expect(page.locator("#settings-mcp p[role=alert]")).toHaveCount(1);
+});
+
 test("the save bar sits below the last card instead of covering it", async ({ page }) => {
   await page.setViewportSize({ width: 1296, height: 700 });
   await gotoMocked(page);
@@ -522,6 +561,42 @@ test("a control focused by keyboard is not hidden behind the sticky nav or save 
   const nav = (await page.getByRole("navigation", { name: "Settings sections" }).boundingBox())!;
   const sw = (await page.getByLabel("Start ShardX Launcher when I sign in").boundingBox())!;
   expect(sw.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
+});
+
+test("the sidebar MCP shortcut still lands on the card when the page fills in late", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoMocked(page, "/?e2e=slow-loads");
+  await page.getByRole("button", { name: "Set up MCP" }).click();
+  // The status reads answer after 600 ms and the cards above grow.
+  await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await page.waitForTimeout(400);
+  const heading = page.locator("#settings-mcp-title");
+  const landed = (await heading.boundingBox())!.y;
+  // The same card reached with the nav, once everything is loaded, is the reference.
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "MCP", exact: true }).click();
+  await page.waitForTimeout(200);
+  const reference = (await heading.boundingBox())!.y;
+  expect(Math.abs(landed - reference)).toBeLessThanOrEqual(4);
+});
+
+test("the MCP shortcut jumps again after the page has loaded, not only at mount", async ({ page }) => {
+  // One jump at mount, one more when the loads settle.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __mcpJumps: number };
+    w.__mcpJumps = 0;
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, ...args: []) {
+      if (this.id === "settings-mcp") w.__mcpJumps += 1;
+      return orig.apply(this, args);
+    };
+  });
+  await gotoMocked(page, "/?e2e=slow-loads");
+  await page.getByRole("button", { name: "Set up MCP" }).click();
+  await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __mcpJumps: number }).__mcpJumps)).toBe(2);
 });
 
 test("a card header chip reports its state, and the sidebar MCP shortcut lands on the MCP card", async ({ page }) => {

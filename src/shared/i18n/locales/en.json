@@ -1069,7 +1069,7 @@
   "settings.nav.network": "Network",
   "settings.nav.mcp": "MCP",
   "settings.nav.api": "Automation API",
-  "settings.nav.profiles": "Profiles",
+  "settings.nav.tags": "Tags",
   "settings.nav.data": "Data",
   "settings.nav.advanced": "Advanced",
   "settings.chip.on": "On",

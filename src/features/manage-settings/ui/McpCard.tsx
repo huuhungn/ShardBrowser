@@ -175,7 +175,9 @@ export function McpCard({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-paragraph-xs text-text-sub-600">{statusError ?? statusMessage}</p>
+      <p role={statusError ? "alert" : undefined} className="m-0 text-paragraph-xs text-text-sub-600">
+        {statusError ?? statusMessage}
+      </p>
 
       <div aria-label={t("settings.mcpSetupReadiness")} className="grid gap-2 sm:grid-cols-2">
         {items.map(([ok, label, detail]) => (
@@ -192,7 +194,7 @@ export function McpCard({
         </p>
       )}
       {codexError && (
-        <p className="m-0 text-paragraph-xs text-text-sub-600">{codexError}</p>
+        <p role="alert" className="m-0 text-paragraph-xs text-text-sub-600">{codexError}</p>
       )}
       {!!hermes?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
