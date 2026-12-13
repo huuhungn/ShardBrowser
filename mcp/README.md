@@ -293,7 +293,7 @@ see "AI snapshots" below.)
 
 **Big pages.** The tools that return page content (`browser_content`,
 `browser_text`, `browser_get_html`, `browser_get_texts`, `browser_links`,
-`browser_aria_snapshot`, `browser_find`, `browser_evaluate`, `browser_pdf`) cut their output at `max_chars` characters (default
+`browser_aria_snapshot`, `browser_find`, `browser_evaluate`) cut their output at `max_chars` characters (default
 50000) and end it with a marker giving the total size; a list
 (`browser_links`, `browser_get_texts`) keeps whole elements, stays valid JSON
 and ends with a marker element. Raise `max_chars`, or pass `filename` to save
@@ -311,7 +311,8 @@ created and the named file is replaced. `browser_aria_snapshot` also takes
 page; `ref` or `selector` shoots one element (not with `full_page`); `filename` writes
 the image to the output folder (same name rules as above) and answers with its `path`,
 `bytes` and `type` instead of the image. `browser_pdf` takes `filename` the same
-way, and without it returns the base64 text cut at `max_chars`. `browser_evaluate` takes
+way; without it the PDF comes back whole as base64 when that is within `max_chars`, and otherwise as an error
+asking for `filename` (a PDF is never cut, it would be corrupt). `browser_evaluate` takes
 `max_chars` and `filename` like the page-content tools.
 
 **AI snapshots: refs, diffs and `snapshot_after`.** `browser_aria_snapshot` with
@@ -356,13 +357,14 @@ succeeds and the result says so. Without these arguments nothing changes.
 (taking one when there is none, or when the refs of the last one are gone) and returns
 only the matching lines, each with its `[ref=eN]` (a line without one is followed by the ref of the
 element it sits in) and `context` lines around it (default 2), grep style: `N: line` is a match,
-`N- line` context. `regex: true` reads `query` as a regular expression, `ignore_case: false`
-matches case, `fresh: true` takes a new snapshot first. `browser_fill_form(fields)` fills
+`N- line` context. `regex: true` reads `query` as a regular expression (Rust syntax, at most 500 characters), `ignore_case: false`
+matches case (by default letter case is ignored in every script, so a Vietnamese capital matches its small letter), `fresh: true` takes a new snapshot first. `browser_fill_form(fields)` fills
 several fields in one call, in order: each field is `{ ref | selector, value, type?, by? }` with
 `type` `text` (the default, `browser_fill`), `checkbox` (`value` true or false) or `select`
 (`value`, `by` `value` or `label`). `human: true` types the text fields with `human_fill`.
-It stops at the first field that fails, names it and says how many were filled before it;
-those stay filled. `snapshot_after` works as on `browser_fill`.
+Every field is checked before any is filled. It stops at the first field that fails, names it and says how many were filled before it;
+those stay filled, and `snapshot_after` still shows the page as it is. With `SHARDX_MCP_TOOLSETS` or `SHARDX_MCP_TOOLS`, the tools of its fields
+(`browser_fill` or `human_fill`, `browser_set_checkbox`, `browser_select_option`) must be offered too. `snapshot_after` works as on `browser_fill`.
 
 **Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,
 `browser_list_tabs`, `browser_links`, `browser_capture_stop`, `safe_open_url`,

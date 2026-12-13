@@ -204,12 +204,20 @@ impl Router {
             _ => Map::new(),
         };
         let (api, out, calls) = (self.api.clone(), self.out.clone(), self.calls.clone());
+        let selection = self.selection.clone();
         let (key, id) = (id_key(id), id.clone());
         let mut in_flight = self.calls.lock().unwrap();
         let task = self.tasks.spawn({
             let key = key.clone();
             async move {
-                let result = match tools::validate(&name, &args) {
+                let validated =
+                    tools::validate(&name, &args).and_then(|args| {
+                        match nested_refusal(&selection, &name, &args) {
+                            Some(text) => Err(text),
+                            None => Ok(args),
+                        }
+                    });
+                let result = match validated {
                     Ok(args) => {
                         let limit = limit::Limit::of(&name, &args);
                         let result = if tools::RUST_TOOLS.contains(&name.as_str()) {
@@ -315,6 +323,28 @@ fn refusal(selection: &Selection, id: &Value, params: Option<&Value>) -> Option<
     Some(response(id, "result", tool_result(Err(text))))
 }
 
+/// `browser_fill_form` calls other tools: one of them being disabled refuses the call, naming it.
+fn nested_refusal(selection: &Selection, tool: &str, args: &Map<String, Value>) -> Option<String> {
+    if tool != "browser_fill_form" {
+        return None;
+    }
+    let nested = browser_tools::fill_form_tools(args)
+        .into_iter()
+        .find(|t| !selection.allows(t))?;
+    let toolset = toolsets::toolset_of(nested).unwrap_or("none");
+    Some(format!(
+        "MCP error -32602: browser_fill_form needs {nested} for one of its fields, and {nested} is disabled by \
+         SHARDX_MCP_TOOLSETS or SHARDX_MCP_TOOLS (it is in toolset {toolset}); change them on the server to enable it"
+    ))
+}
+
+fn offers_browser_tools(selection: &Selection) -> bool {
+    FROZEN_TOOLS
+        .iter()
+        .filter_map(|(_, t)| t["name"].as_str())
+        .any(|name| name.starts_with("browser_") && selection.allows(name))
+}
+
 /// The answer to any request but `tools/call`.
 fn reply(selection: &Selection, method: &str, id: &Value, params: Option<&Value>) -> String {
     match method {
@@ -325,12 +355,15 @@ fn reply(selection: &Selection, method: &str, id: &Value, params: Option<&Value>
                 .and_then(Value::as_str)
                 .filter(|v| http::SUPPORTED_PROTOCOL_VERSIONS.contains(v))
                 .unwrap_or(http::SUPPORTED_PROTOCOL_VERSIONS[0]);
-            let result = json!({
+            let mut result = json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": true } },
                 "serverInfo": { "name": "shardx", "version": *VERSION },
-                "instructions": INSTRUCTIONS,
             });
+            // The instructions are about browser_* tools: not worth the context without one.
+            if offers_browser_tools(selection) {
+                result["instructions"] = json!(INSTRUCTIONS);
+            }
             response(id, "result", result)
         }
         "ping" => response(id, "result", json!({})),
@@ -626,6 +659,57 @@ mod tests {
             let name = tool["name"].as_str().unwrap();
             assert!(toolsets::toolset_of(name).is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_form_needs_the_tools_of_its_fields() {
+        let known: Vec<&str> = FROZEN_TOOLS
+            .iter()
+            .map(|(_, t)| t["name"].as_str().unwrap())
+            .collect();
+        let only_fill = Selection::parse("", "browser_fill_form,browser_fill", &known).unwrap();
+        let form = |fields: Value| match json!({ "fields": fields }) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let text = form(json!([{ "selector": "#a", "value": "x" }]));
+        assert_eq!(nested_refusal(&only_fill, "browser_fill_form", &text), None);
+        let both = form(
+            json!([{ "selector": "#a", "value": "x" }, { "type": "checkbox", "selector": "#b", "value": true }]),
+        );
+        let refused = nested_refusal(&only_fill, "browser_fill_form", &both).unwrap();
+        assert!(
+            refused.contains("browser_set_checkbox") && refused.contains("SHARDX_MCP_TOOLS"),
+            "{refused}"
+        );
+        let human = Map::from_iter([
+            ("human".to_owned(), json!(true)),
+            ("fields".to_owned(), text["fields"].clone()),
+        ]);
+        let refused = nested_refusal(&only_fill, "browser_fill_form", &human).unwrap();
+        assert!(refused.contains("human_fill"), "{refused}");
+        assert_eq!(nested_refusal(&only_fill, "browser_click", &both), None);
+    }
+
+    #[test]
+    fn the_browser_instructions_come_only_with_a_browser_tool() {
+        let known: Vec<&str> = FROZEN_TOOLS
+            .iter()
+            .map(|(_, t)| t["name"].as_str().unwrap())
+            .collect();
+        let init = |toolsets: &str| {
+            let selection = Selection::parse(toolsets, "", &known).unwrap();
+            let r: Value = js::parse(&reply(&selection, "initialize", &json!(1), None)).unwrap();
+            r["result"].clone()
+        };
+        assert!(
+            init("")["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("browser_navigate")
+        );
+        assert!(init("tabs")["instructions"].is_string());
+        assert!(init("profiles").get("instructions").is_none());
     }
 
     #[test]

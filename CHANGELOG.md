@@ -95,13 +95,17 @@
   `type` (`png` or `jpeg`), `quality`, an element by `selector` or `ref`, and `filename`,
   which saves the image under the output folder and answers with its path and
   size instead of the image; the default answer is the same PNG as before.
-  `browser_pdf` takes `filename` too and otherwise cuts its base64 at `max_chars`;
-  `browser_evaluate` takes `max_chars` and `filename`.
+  `browser_pdf` takes `filename` too and otherwise returns the whole PDF as base64,
+  or an error asking for `filename` when it is over `max_chars` (a PDF is never cut);
+  `browser_evaluate` takes `max_chars` and `filename`, and its result is now cut at
+  50000 characters by default like the other content tools.
 - MCP server: new `browser_find` searches the tab's AI snapshot for text or a
-  regex and returns the matching lines with their `[ref=eN]` and some context,
+  regex (letter case ignored in every script) and returns the matching lines with
+  their `[ref=eN]` and some context,
   so a client need not read the whole tree; new `browser_fill_form` fills several
   text, checkbox and select fields in one call (optionally with human typing) and
-  stops at the first field that fails, naming it. The server now has 120 tools.
+  checks every field before it fills any, and stops at the first one that fails,
+  naming it. The tools of its fields must be offered by `SHARDX_MCP_TOOLSETS` too. The server now has 120 tools.
 
 ## v2.15.0
 

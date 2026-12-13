@@ -15,7 +15,7 @@ use crate::lifecycle::{find_running, opt};
 use crate::tools::{Api, encode, profile_summary};
 use crate::{checkpoint, limit, redact, snapshot};
 use base64::Engine;
-use regex_lite::Regex;
+use regex::RegexBuilder;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -54,6 +54,8 @@ const DEFAULT_TIMEOUT: u64 = 30000;
 // The functions index.js and Playwright evaluate, as their source text.
 const TITLE: &str = "() => document.title";
 const CONTENT: &str = "() => {\n            let retVal = \"\";\n            if (document.doctype)\n              retVal = new XMLSerializer().serializeToString(document.doctype);\n            if (document.documentElement)\n              retVal += document.documentElement.outerHTML;\n            return retVal;\n          }";
+/// Selects everything in the focused field (the triple click of a multi-line field selects one line).
+const SELECT_FOCUSED: &str = "() => {\n        const e = document.activeElement;\n        if (e?.select) e.select();\n        else if (e?.isContentEditable) getSelection().selectAllChildren(e);\n    }";
 const BODY_TEXT: &str = "() => document.body?.innerText ?? \"\"";
 const LINKS: &str = "() =>\n        Array.from(document.querySelectorAll(\"a[href]\"))\n          .map((a) => ({ text: a.innerText.trim().slice(0, 120), href: a.href }))\n          .filter((l) => l.href)";
 const SCROLL_BOTTOM: &str = "() => window.scrollTo(0, document.body.scrollHeight)";
@@ -1369,11 +1371,22 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
                 .map_err(|e| format!("page.pdf: {e}"))?;
             match a.get("filename").and_then(Value::as_str) {
                 Some(name) => save_base64(&pdf, name, "pdf"),
+                // A PDF cut short is a corrupt file: it comes whole, or not at all.
+                None if pdf.len() > limit::max_chars(&a) => Err(format!(
+                    "browser_pdf: the PDF is about {} bytes ({} characters of base64), over max_chars {}; pass filename to save it under the output folder, or a larger max_chars",
+                    pdf.len() / 4 * 3,
+                    pdf.len(),
+                    limit::max_chars(&a)
+                )),
                 None => Ok(Value::String(pdf)),
             }
         }
         "browser_find" => find(&c, &a).await,
-        "browser_fill_form" => fill_form(api, &profile, &a).await,
+        "browser_fill_form" => {
+            // Nothing is filled unless every field is valid.
+            let calls = form_calls(&profile, &a)?;
+            fill_form(api, calls).await
+        }
         "human_move" | "human_click" => {
             let m = motion::motion_for(&profile, &c.browser, &c.page).await?;
             let t = point_of(&c, &a).await?;
@@ -1406,6 +1419,13 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
             let clicks = if truthy(a.get("clear")) { 3 } else { 1 };
             let tap = json!({ "button": "left", "clickCount": clicks });
             m.send(&c.browser, "Motion.tap", tap).await?;
+            if truthy(a.get("clear")) {
+                c.page_evaluate(SELECT_FOCUSED, true).await?;
+                c.pad()
+                    .press("Delete", None)
+                    .await
+                    .map_err(|e| format!("keyboard.press: {e}"))?;
+            }
             let r = enter_text(&c, &m, &s("text"), &a).await?;
             Ok(json!({ "filled": sel, "at": t.at(), "move_ms": moved, "type_ms": duration(&r) }))
         }
@@ -1413,6 +1433,10 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
     };
     match (after, result) {
         (Some(kind), Ok(done)) => Ok(append_snapshot(&c, &kind, done).await),
+        // The fields done before the failure changed the page: show it as it is.
+        (Some(kind), Err(why)) if tool == "browser_fill_form" => Err(js::string(Some(
+            &append_snapshot(&c, &kind, json!(why)).await,
+        ))),
         (_, result) => result,
     }
 }
@@ -1450,22 +1474,46 @@ fn picture(shot: String, format: media::Format, filename: Option<&str>) -> Resul
     })
 }
 
+/// The longest `query` of `browser_find`, and the compiled size a regex may have.
+const FIND_QUERY_MAX: usize = 500;
+const FIND_REGEX_SIZE: usize = 1 << 20;
+
+type LineMatcher = Box<dyn Fn(&str) -> bool + Send>;
+
+/// What tells a matching line for `browser_find`: the text as it is (or lower-cased on both sides,
+/// for every script), or a regex (Unicode case folding when `ignore_case`; it runs in linear time).
+fn matcher(query: &str, regex: bool, ignore_case: bool) -> Result<LineMatcher, String> {
+    if query.is_empty() {
+        return Err("browser_find: query is empty".to_owned());
+    }
+    if query.chars().count() > FIND_QUERY_MAX {
+        return Err(format!(
+            "browser_find: query is longer than {FIND_QUERY_MAX} characters"
+        ));
+    }
+    if !regex {
+        return Ok(if ignore_case {
+            let query = query.to_lowercase();
+            Box::new(move |line| line.to_lowercase().contains(&query))
+        } else {
+            let query = query.to_owned();
+            Box::new(move |line| line.contains(&query))
+        });
+    }
+    let re = RegexBuilder::new(query)
+        .case_insensitive(ignore_case)
+        .size_limit(FIND_REGEX_SIZE)
+        .build()
+        .map_err(|e| format!("browser_find: {query:?} is not a valid regex: {e}"))?;
+    Ok(Box::new(move |line| re.is_match(line)))
+}
+
 /// `browser_find`: the lines of the page's AI snapshot that match `query`, with their refs. The
 /// snapshot is the page's latest one while its refs are good (`fresh` takes a new one).
 async fn find(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
     let query = js::string(a.get("query"));
-    let pattern = if truthy(a.get("regex")) {
-        query.clone()
-    } else {
-        regex_lite::escape(&query)
-    };
-    let flags = if a.get("ignore_case") == Some(&json!(false)) {
-        ""
-    } else {
-        "(?i)"
-    };
-    let re = Regex::new(&format!("{flags}{pattern}"))
-        .map_err(|e| format!("browser_find: {query:?} is not a valid regex: {e}"))?;
+    let ignore_case = a.get("ignore_case") != Some(&json!(false));
+    let is_match = matcher(&query, truthy(a.get("regex")), ignore_case)?;
     let context = a
         .get("context")
         .and_then(Value::as_f64)
@@ -1480,7 +1528,7 @@ async fn find(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
             "new snapshot",
         ),
     };
-    let (count, lines) = snapshot::find(&text, &re, context);
+    let (count, lines) = snapshot::find(&text, is_match, context);
     let total = text.lines().count();
     let head = if count == 0 {
         format!("No line of the AI snapshot ({total} lines, {source}) matches {query:?}.")
@@ -1492,9 +1540,10 @@ async fn find(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
     Ok(json!(redact::urls_in(&head)))
 }
 
-/// `browser_fill_form`: each field through the tool that does it alone, in order, stopping at
-/// the first one that fails.
-async fn fill_form(api: &Api, profile: &str, a: &Map<String, Value>) -> Result<Value, String> {
+type FieldCall = (&'static str, Map<String, Value>);
+
+/// `browser_fill_form`'s calls, one per field, each validated: an error names the first bad field.
+fn form_calls(profile: &str, a: &Map<String, Value>) -> Result<Vec<FieldCall>, String> {
     let fields = a
         .get("fields")
         .and_then(Value::as_array)
@@ -1503,37 +1552,74 @@ async fn fill_form(api: &Api, profile: &str, a: &Map<String, Value>) -> Result<V
         return Err("browser_fill_form: fields is empty".to_owned());
     }
     let human = truthy(a.get("human"));
-    for (i, field) in fields.iter().enumerate() {
-        let fail = |why: String| {
+    fields
+        .iter()
+        .enumerate()
+        .map(|(i, field)| {
+            field_call(profile, field, human).map_err(|why| {
+                format!(
+                    "browser_fill_form: field {} is invalid: {why} (nothing was filled)",
+                    i + 1
+                )
+            })
+        })
+        .collect()
+}
+
+/// `browser_fill_form`: each field through the tool that does it alone, in order, stopping at
+/// the first one that fails.
+async fn fill_form(api: &Api, calls: Vec<FieldCall>) -> Result<Value, String> {
+    let total = calls.len();
+    for (i, (tool, call)) in calls.into_iter().enumerate() {
+        Box::pin(run(api, tool, call)).await.map_err(|why| {
             format!(
                 "browser_fill_form: field {} failed: {why} ({i} earlier field(s) done, none after it tried)",
                 i + 1
             )
-        };
-        let (tool, call) = field_call(profile, field, human).map_err(&fail)?;
-        Box::pin(run(api, tool, call)).await.map_err(&fail)?;
+        })?;
     }
-    Ok(json!({ "filled": fields.len() }))
+    Ok(json!({ "filled": total }))
+}
+
+/// The tool that fills a field of `kind`, and the argument that holds its value.
+fn tool_for(kind: &str, human: bool) -> Result<(&'static str, &'static str), String> {
+    match (kind, human) {
+        ("text", false) => Ok(("browser_fill", "text")),
+        ("text", true) => Ok(("human_fill", "text")),
+        ("checkbox", _) => Ok(("browser_set_checkbox", "checked")),
+        ("select", _) => Ok(("browser_select_option", "value")),
+        _ => Err(format!("type {kind:?} is not text, checkbox or select")),
+    }
+}
+
+/// The tools `browser_fill_form` would call for `a`: each must be offered to the client too.
+pub fn fill_form_tools(a: &Map<String, Value>) -> Vec<&'static str> {
+    let human = truthy(a.get("human"));
+    let mut tools = Vec::new();
+    for field in a
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let kind = field.get("type").and_then(Value::as_str).unwrap_or("text");
+        if let Ok((tool, _)) = tool_for(kind, human)
+            && !tools.contains(&tool)
+        {
+            tools.push(tool);
+        }
+    }
+    tools
 }
 
 /// The call of the tool that fills one field: `browser_fill` for text (`human_fill` with
 /// `human`), `browser_set_checkbox` or `browser_select_option`, its arguments validated.
-fn field_call(
-    profile: &str,
-    field: &Value,
-    human: bool,
-) -> Result<(&'static str, Map<String, Value>), String> {
+fn field_call(profile: &str, field: &Value, human: bool) -> Result<FieldCall, String> {
     let Some(field) = field.as_object() else {
         return Err("it is not an object".to_owned());
     };
     let kind = field.get("type").and_then(Value::as_str).unwrap_or("text");
-    let (tool, key) = match (kind, human) {
-        ("text", false) => ("browser_fill", "text"),
-        ("text", true) => ("human_fill", "text"),
-        ("checkbox", _) => ("browser_set_checkbox", "checked"),
-        ("select", _) => ("browser_select_option", "value"),
-        _ => return Err(format!("type {kind:?} is not text, checkbox or select")),
-    };
+    let (tool, key) = tool_for(kind, human)?;
     let value = match (kind, field.get("value")) {
         ("checkbox", Some(Value::Bool(b))) => json!(b),
         ("checkbox", Some(Value::String(s))) if s == "true" || s == "false" => json!(s == "true"),
@@ -2532,5 +2618,38 @@ mod tests {
             "profile so did not start with CDP; startup cleanup failed: \
              POST /profiles/so/stop-if-launch-instance → launch instance changed"
         );
+    }
+
+    #[test]
+    fn find_ignores_case_in_every_script() {
+        let plain = matcher("\u{111}\u{103}ng nh\u{1ead}p", false, true).unwrap();
+        assert!(plain("button \"\u{110}\u{102}NG NH\u{1eac}P\""));
+        assert!(plain("button \"\u{110}\u{103}ng nh\u{1ead}p\""));
+        let sharp = matcher("Gr\u{f6}\u{df}e", false, true).unwrap();
+        assert!(sharp("gr\u{d6}\u{df}e"));
+        let re = matcher("^\\s*- button \"\u{111}\u{103}ng", true, true).unwrap();
+        assert!(re("  - button \"\u{110}\u{103}ng nh\u{1ead}p\" [ref=e1]"));
+        let exact = matcher("Sign", false, false).unwrap();
+        assert!(exact("Sign in") && !exact("sign in"));
+    }
+
+    #[test]
+    fn find_refuses_an_empty_a_long_or_a_huge_query() {
+        assert!(matcher("", false, true).err().unwrap().contains("empty"));
+        let long = "a".repeat(FIND_QUERY_MAX + 1);
+        assert!(
+            matcher(&long, false, true)
+                .err()
+                .unwrap()
+                .contains("longer")
+        );
+        assert!(
+            matcher("(a|", true, true)
+                .err()
+                .unwrap()
+                .contains("not a valid regex")
+        );
+        let huge = matcher("(\\w{100}){100}", true, true).err().unwrap();
+        assert!(huge.contains("not a valid regex"), "{huge}");
     }
 }

@@ -9,7 +9,6 @@ use std::path::{Component, Path, PathBuf};
 pub const TOOLS: &[&str] = &[
     "browser_find",
     "browser_evaluate",
-    "browser_pdf",
     "browser_content",
     "browser_text",
     "browser_links",
@@ -19,6 +18,13 @@ pub const TOOLS: &[&str] = &[
 ];
 
 const DEFAULT_MAX_CHARS: usize = 50_000;
+
+/// The `max_chars` of a validated call, the default when it gives none.
+pub fn max_chars(args: &Map<String, Value>) -> usize {
+    args.get("max_chars")
+        .and_then(Value::as_f64)
+        .map_or(DEFAULT_MAX_CHARS, |n| n as usize)
+}
 
 pub struct Limit {
     max_chars: usize,
@@ -31,15 +37,10 @@ impl Limit {
     /// The limit a validated call asks for; `None` for a tool that has none.
     pub fn of(tool: &str, args: &Map<String, Value>) -> Option<Limit> {
         TOOLS.contains(&tool).then(|| Limit {
-            max_chars: args
-                .get("max_chars")
-                .and_then(Value::as_f64)
-                .map_or(DEFAULT_MAX_CHARS, |n| n as usize),
-            // The PDF is binary: the tool itself writes it, and only a text answer is capped here.
+            max_chars: max_chars(args),
             filename: args
                 .get("filename")
                 .and_then(Value::as_str)
-                .filter(|_| tool != "browser_pdf")
                 .map(str::to_owned),
             json_text: tool == "browser_links",
         })
@@ -157,6 +158,7 @@ pub fn save(name: &str, bytes: &[u8]) -> Result<Value, String> {
 fn write_bytes(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let path = target(base, name)?;
     refuse_links(base, &path)?;
+    own_dir(base)?;
     std::fs::create_dir_all(path.parent().unwrap_or(base))
         .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
     open(&path)
@@ -242,9 +244,25 @@ fn reserved(part: &str) -> bool {
         || numbered("LPT")
 }
 
-/// Refuses a symlink at any step from `base` (not `base` itself, the OS temp folder may be one)
-/// down to `path`.
+/// `base` and the `shardx-mcp` folder above it, which this server makes: not the OS temp folder
+/// (it may be a link, or shared).
+fn ours(base: &Path) -> impl Iterator<Item = &Path> {
+    base.parent()
+        .filter(|p| p.file_name().is_some_and(|n| n == "shardx-mcp"))
+        .into_iter()
+        .chain([base])
+}
+
+/// Refuses a symlink in `ours` or at any step from `base` down to `path`.
 fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
+    for dir in ours(base) {
+        if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "filename: {} is a symlink; refusing to follow it",
+                dir.display()
+            ));
+        }
+    }
     let mut at = base.to_owned();
     for part in path
         .strip_prefix(base)
@@ -259,6 +277,36 @@ fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
             ));
         }
     }
+    Ok(())
+}
+
+/// The output folders, made private to this user (0700) when they are new, and refused when
+/// another user owns one: anyone could have planted it in the shared temp folder.
+#[cfg(unix)]
+fn own_dir(base: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(base)
+        .map_err(|e| format!("filename: cannot create the folder {}: {e}", base.display()))?;
+    for dir in ours(base) {
+        let owner = std::fs::symlink_metadata(dir)
+            .map_err(|e| format!("filename: cannot use the folder {}: {e}", dir.display()))?
+            .uid();
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if owner != unsafe { libc::geteuid() } {
+            return Err(format!(
+                "filename: {} is owned by another user; refusing to write there",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn own_dir(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -373,20 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_keeps_its_own_filename_and_only_gets_the_cap() {
-        let mut args = Map::new();
-        args.insert("filename".into(), json!("a.pdf"));
-        assert!(Limit::of("browser_pdf", &args).unwrap().filename.is_none());
-        assert_eq!(
-            Limit::of("browser_evaluate", &args)
-                .unwrap()
-                .filename
-                .as_deref(),
-            Some("a.pdf")
-        );
-    }
-
-    #[test]
     fn binary_output_is_saved_whole_under_the_base() {
         let base = scratch();
         let path = write_bytes(&base, "shots/a.png", &[0, 159, 255, 10]).unwrap();
@@ -465,5 +499,33 @@ mod tests {
         );
         std::fs::remove_dir_all(&base).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_as_the_output_folder_is_not_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let outside = scratch();
+        std::fs::create_dir_all(&outside).unwrap();
+        let base = scratch();
+        std::os::unix::fs::symlink(&outside, &base).unwrap();
+        let err = write(&base, "new.txt", "x").unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!outside.join("new.txt").exists());
+        std::fs::remove_file(&base).unwrap();
+        // A new output folder is private to this user.
+        write(&base, "new.txt", "x").unwrap();
+        let mode = std::fs::metadata(&base).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(&base).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn a_pdf_limit_is_the_default_unless_max_chars_is_given() {
+        let mut args = Map::new();
+        assert_eq!(max_chars(&args), DEFAULT_MAX_CHARS);
+        args.insert("max_chars".into(), json!(10));
+        assert_eq!(max_chars(&args), 10);
     }
 }

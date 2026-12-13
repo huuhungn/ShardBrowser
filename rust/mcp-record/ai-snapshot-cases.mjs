@@ -264,6 +264,24 @@ export const cases = [
     assert.match(ok(await call("browser_find", { query: "ADD ITEM", ignore_case: false }), "case"), /^No line/);
     assert.match(ok(await call("browser_find", { query: "row 7", context: 0 }), "row"), /\(inside \[ref=e\d+\]\)|\[ref=e\d+\]/);
     fails(await call("browser_find", { query: "(", regex: true }), /not a valid regex/, "bad regex");
+    fails(await call("browser_find", { query: "" }), /query is empty/, "empty query");
+    fails(await call("browser_find", { query: "x".repeat(501) }), /query is longer/, "long query");
+    fails(await call("browser_find", { query: "(((a{100}){100}){100}){100}", regex: true }), /not a valid regex/, "huge regex");
+
+    // A match that sits in the context of the one before it is still a match: N: and its own ref.
+    for (const context of [1, 2]) {
+      const pair = ok(await call("browser_find", { query: "row (20|21)$", regex: true, context }), "adjacent");
+      assert.match(pair, /^2 matching lines/, pair);
+      assert.equal(lines(pair).filter((l) => /^\d+: /.test(l)).length, 2, pair);
+      assert.ok(lines(pair).filter((l) => /^\d+- /.test(l)).length >= 1, pair);
+    }
+
+    // Letter case is ignored in every script, in plain text and in a regex.
+    const vi = "\u0111\u0103ng nh\u1eadp";
+    assert.match(ok(await call("browser_find", { query: vi, context: 0 }), "Vietnamese"), /^1 matching lines?/m);
+    assert.match(ok(await call("browser_find", { query: "^.*" + vi, regex: true, context: 0 }), "Vietnamese regex"), /^\d+: .*heading/m);
+    assert.match(ok(await call("browser_find", { query: "GR\u00d6\u00dfE", context: 0 }), "German"), /Gr\u00f6\u00dfe/);
+    assert.match(ok(await call("browser_find", { query: vi, ignore_case: false, context: 0 }), "exact case"), /^No line/);
 
     // The answer is capped like the other page text, or goes to a file.
     assert.match(ok(await call("browser_find", { query: "row", max_chars: 200 }), "cap"), /\[Output cut: showing the first 200 of \d+ characters\./);
@@ -322,8 +340,23 @@ export const cases = [
     assert.deepEqual(await state(), { who: "Dee", ok: false, pick: "b" });
 
     fails(await call("browser_fill_form", { fields: [] }), /fields is empty/, "empty");
-    fails(await call("browser_fill_form", { fields: [{ selector: "#who", type: "radio", value: "x" }] }), /field 1 failed: type "radio"/, "unknown type");
-    fails(await call("browser_fill_form", { fields: [{ selector: "#who", ref: who, value: "x" }] }), /field 1 failed: .*got both/, "both");
+    fails(await call("browser_fill_form", { fields: [{ selector: "#who", type: "radio", value: "x" }] }), /field 1 is invalid: type "radio"/, "unknown type");
+    fails(await call("browser_fill_form", { fields: [{ selector: "#who", ref: who, value: "x" }] }), /field 1 is invalid: .*got both/, "both");
+
+    // Every field is checked before any is filled: a bad later field leaves the page as it was.
+    const invalid = await call("browser_fill_form", {
+      fields: [{ ref: who, value: "Eve" }, { selector: "#pick", type: "select", value: 7 }],
+    });
+    fails(invalid, /field 2 is invalid: .*nothing was filled/, "invalid second field");
+    assert.deepEqual(await state(), { who: "Dee", ok: false, pick: "b" });
+
+    // A field that fails after others were filled still reports the page as it is.
+    const withPage = await call("browser_fill_form", {
+      fields: [{ ref: who, value: "Fay" }, { ref: "e999", value: "x" }],
+      snapshot_after: "full",
+    });
+    fails(withPage, /field 2 failed: [\s\S]*Snapshot after \(full\):[\s\S]*button "Add item"/, "failure with the page");
+    assert.equal((await state()).who, "Fay");
   }),
 
   t("screenshot-and-pdf-go-to-a-file-and-evaluate-is-capped", async (call, { tmp }) => {
@@ -354,13 +387,14 @@ export const cases = [
     fails(await call("browser_screenshot", { quality: 50 }), /quality only applies to type "jpeg"/, "quality of a png");
     fails(await call("browser_screenshot", { full_page: true, selector: "#add" }), /full_page does not apply/, "full page of an element");
 
-    // The PDF: the file, or the base64 text cut at max_chars.
+    // The PDF: the file, or the whole base64 text; one over max_chars is an error, never a cut file.
     const pdf = await saved("browser_pdf", { filename: "shots/page.pdf" });
     assert.equal(head(pdf.path, 4).toString("latin1"), "%PDF");
     assert.equal(pdf.type, "pdf");
-    // The harness shows a PDF's base64 as its decoded size: the capped text decodes to far less.
-    const capped = JSON.parse(ok(await call("browser_pdf", { max_chars: 100 }), "pdf cap"));
-    assert.ok(capped.pdf.bytes < pdf.bytes / 2, `${capped.pdf.bytes} vs ${pdf.bytes}`);
+    // The harness shows a PDF's base64 as its decoded size: the whole text decodes to the file's size.
+    const whole = JSON.parse(ok(await call("browser_pdf", { max_chars: 500000 }), "pdf whole"));
+    assert.ok(Math.abs(whole.pdf.bytes - pdf.bytes) < pdf.bytes / 10, `${whole.pdf.bytes} vs ${pdf.bytes}`);
+    fails(await call("browser_pdf", { max_chars: 100 }), /the PDF is about \d+ bytes.*over max_chars 100; pass filename/, "pdf over max_chars");
 
     // A long evaluate result is cut, or saved.
     assert.match(ok(await call("browser_evaluate", { expression: "'x'.repeat(1000)", max_chars: 10 }), "evaluate cap"), /\[Output cut: showing the first 10 of \d+ characters\./);
