@@ -66,7 +66,7 @@ export function ResolvedExit({ last }: { last: LastLaunch }) {
   if (!last.exit_ip) return null;
   return (
     <p className={`${HINT} flex flex-wrap items-center gap-1.5`} data-testid="resolved-exit">
-      {t("resolved.exit", { where: "" })}
+      {t("resolved.exit")}
       <CountryFlag cc={last.exit_country} />
       <span className="mono">{[last.exit_country, last.exit_ip].filter(Boolean).join(" · ")}</span>
     </p>

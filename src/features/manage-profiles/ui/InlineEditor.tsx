@@ -17,7 +17,7 @@ import {
 } from "../../../shared/constants";
 import type { ProfileForm, GeoMode, LastLaunch, WebRtcMode } from "../../../entities/profile";
 import type { FingerprintEntry } from "../../../entities/fingerprint";
-import type { ProxyEntry } from "../../../entities/proxy";
+import { proxyLastTest, type ProxyEntry } from "../../../entities/proxy";
 import { claimsMobile, enrichPicksForPreset } from "../../../entities/profile";
 import { useGpuCompat } from "../../../shared/model/gpuCompat";
 import { IncompatibleWarningModal } from "../../gpu-compat";
@@ -49,13 +49,31 @@ export function InlineEditor({
   const f = draft;
   const u = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => setDraft({ ...f, [k]: v });
   const isNew = !f.id;
-  const ll = lastLaunch ?? null;
+  // What the last launch resolved holds only for the proxy it went through.
+  const stale = !!lastLaunch && (f.proxy_id ?? "") !== lastLaunch.proxy_id;
+  const ll = stale ? null : lastLaunch ?? null;
+  const launched = !!lastLaunch;
   // A new profile that gets a proxy starts with everything the proxy can decide
   // on auto; an existing profile keeps what it has.
   const pickProxy = (id: string | null) =>
     setDraft(isNew && id
       ? { ...f, proxy_id: id, timezone: AUTO_TZ, language: AUTO_LANG, geo_mode: "auto" }
       : { ...f, proxy_id: id });
+  // One-click proxies for a new profile: the ones whose latest test connected
+  // first, then untested ones; a proxy whose latest test failed is not offered.
+  const [quickPicks, setQuickPicks] = useState<ProxyEntry[]>([]);
+  useEffect(() => {
+    if (!isNew || f.proxy_id) return;
+    let live = true;
+    void Promise.all(proxies.slice(0, 40).map(async (p) => {
+      const snap = await proxyLastTest(p.id).catch(() => null);
+      const connected = snap && (snap.status ?? (snap.tcp_ms != null ? "working" : "failed")) !== "failed";
+      return { p, rank: !snap ? 1 : connected ? 0 : 2 };
+    })).then((all) => {
+      if (live) setQuickPicks(all.filter((x) => x.rank < 2).sort((a, b) => a.rank - b.rank).slice(0, 4).map((x) => x.p));
+    });
+    return () => { live = false; };
+  }, [isNew, f.proxy_id, proxies]);
   const geoText = (lat: number, lng: number) => `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
 
   // OS filter init from bound fingerprint's platform; new profile uses host OS.
@@ -191,11 +209,11 @@ export function InlineEditor({
                 onChange={pickProxy}
               />
             </label>
-            {isNew && !f.proxy_id && proxies.length > 0 && (
+            {isNew && !f.proxy_id && quickPicks.length > 0 && (
               <div className="flex flex-col gap-1.5" data-testid="new-profile-proxy-picks">
                 <p className="m-0 text-paragraph-xs text-text-soft-400">{t("profile.noProxyHint")}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  {proxies.slice(0, 4).map((p) => (
+                  {quickPicks.map((p) => (
                     <Button key={p.id} variant="neutral" mode="stroke" size="xsmall" onClick={() => pickProxy(p.id)}>
                       {t("profile.useSavedProxy", { name: p.name || `${p.host}:${p.port}` })}
                     </Button>
@@ -249,7 +267,7 @@ export function InlineEditor({
               current={f.timezone}
               resolved={ll?.timezone}
               viaProxy={!!f.proxy_id}
-              launched={!!ll}
+              launched={launched}
             />
             <ResolvedHint
               label={t("common.language")}
@@ -257,9 +275,10 @@ export function InlineEditor({
               current={f.language}
               resolved={ll?.locale}
               viaProxy={!!f.proxy_id}
-              launched={!!ll}
+              launched={launched}
             />
             {ll && <ResolvedFacts last={ll} />}
+            {stale && <p className="m-0 text-paragraph-xs text-text-soft-400" data-testid="resolved-stale">{t("resolved.previousProxy")}</p>}
           </div>
 
           <div className="mt-1.5">
@@ -364,7 +383,7 @@ export function InlineEditor({
             current={geoText(f.geo_lat, f.geo_lng)}
             resolved={ll?.latitude != null && ll?.longitude != null ? geoText(ll.latitude, ll.longitude) : null}
             viaProxy={!!f.proxy_id}
-            launched={!!ll}
+            launched={launched}
           />
 
           <div className="mt-2.5">

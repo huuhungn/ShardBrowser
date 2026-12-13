@@ -21,10 +21,10 @@ test("profile rows show the exit country and warn when two profiles share an exi
   await expect(row(page, ALPHA).getByTestId("row-exit-country")).toContainText("US");
   // The last launch's country wins over the proxy's own label (DE).
   await expect(row(page, GAMMA).getByTestId("row-exit-country")).toContainText("DE");
-  for (const [name, other] of [[ALPHA, GAMMA], [GAMMA, ALPHA]]) {
+  for (const name of [ALPHA, GAMMA]) {
     const badge = row(page, name).getByTestId("row-shared-exit");
     await expect(badge).toHaveText("Shared IP");
-    await expect(badge).toHaveAttribute("title", new RegExp(`198\\.51\\.100\\.7 is also the exit IP of ${other}`));
+    await expect(badge).toHaveAttribute("title", /198\.51\.100\.7 is the exit IP of .*VN Automation 001 - No Proxy.*Gamma Fixed Locale/);
   }
   // A direct profile has no exit to compare, and nothing blocks the rows.
   await expect(row(page, BETA).getByTestId("row-shared-exit")).toHaveCount(0);
@@ -104,11 +104,26 @@ test("a new profile starts with no proxy, labelled, and one click picks a saved 
   });
 });
 
-test("a profile that already exists keeps its locale when its proxy changes", async ({ page }) => {
+test("an existing profile keeps its locale when its proxy changes, and the old launch is not shown against the new proxy", async ({ page }) => {
   await open(page);
   await edit(page, GAMMA);
+  await expect(page.getByTestId("resolved-exit")).toBeVisible();
   await page.getByRole("combobox").filter({ hasText: "HMA Germany" }).click();
   await page.getByRole("listbox").getByRole("button", { name: /US Sanitize 1/ }).click();
-  await expect(page.getByTestId("resolved-values")).toContainText("Timezone: Last launch used: Europe/Berlin");
+  await expect(page.getByTestId("resolved-stale")).toContainText("used a different proxy");
+  await expect(page.getByTestId("resolved-values")).not.toContainText("Last launch used");
+  await expect(page.getByTestId("resolved-exit")).toHaveCount(0);
+  await expect(page.getByTestId("resolved-fallback")).toHaveCount(0);
   await expect(page.getByText("Picking a proxy sets timezone")).toHaveCount(0);
+});
+
+test("the new-profile quick picks rank tested proxies first, skip failed ones and stop at four", async ({ page }) => {
+  await page.goto("/?e2e=proxy-picks", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "New profile" }).click();
+  const picks = page.getByTestId("new-profile-proxy-picks");
+  await expect(picks.getByRole("button")).toHaveText([
+    "Use Good One", "Use Good Two", "Use Good Three", "Use Untested One",
+  ]);
+  await expect(picks).not.toContainText("Dead Proxy");
+  await expect(picks).not.toContainText("Untested Two");
 });

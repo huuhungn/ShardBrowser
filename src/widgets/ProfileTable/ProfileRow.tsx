@@ -11,9 +11,11 @@ import type { ProxyEntry } from "../../entities/proxy";
 import { ProfileInlineEditor, ProfileRowActions } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
 
-export function ProfileRow({ profile, proxy, onMenu }: {
+export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
   profile: ProfileMeta;
   proxy: ProxyEntry | null;
+  /// Names of every profile on this profile's exit IP (itself included), when it shares one.
+  sharedWith?: string;
   onMenu: (e: React.MouseEvent, items: ContextItem[]) => void;
 }) {
   const t = useT();
@@ -42,10 +44,6 @@ export function ProfileRow({ profile, proxy, onMenu }: {
   const copyDevToolsInspectUrl = useProfile((s) => s.copyDevToolsInspectUrl);
   const bringVerificationToFront = useProfile((s) => s.bringVerificationToFront);
   const launchError = useProfile((s) => s.launchError[p.id]);
-  // Names of the other profiles on this profile's exit IP; "" when it is alone.
-  const sharedWith = useProfile((s) => p.shared_exit_with
-    .map((id) => s.profiles.find((x) => x.id === id)?.name ?? id)
-    .join(", "));
   // Where the traffic really leaves: the last launch or proxy test, else the proxy's label.
   const exitCc = (p.exit?.country || proxy?.country || "").toUpperCase();
 
@@ -248,7 +246,7 @@ export function ProfileRow({ profile, proxy, onMenu }: {
                     variant="lighter"
                     size="small"
                     data-testid="row-shared-exit"
-                    title={t("profileTable.sharedExitHint", { ip: p.exit?.ip ?? "", names: sharedWith })}
+                    title={t("profileTable.sharedExitHint", { ip: p.shared_exit_key ?? "", names: sharedWith })}
                   >
                     {t("profileTable.sharedExit")}
                   </Badge>

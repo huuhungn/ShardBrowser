@@ -52,6 +52,21 @@ export function useProxyMap() {
   );
 }
 
+/// Exit IP -> the names of every profile leaving from it, for the profiles that
+/// share one. Built once per list, so a row only looks its group up.
+export function useSharedExitNames() {
+  const profiles = useProfile((s) => s.profiles);
+  return useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const p of profiles) {
+      if (!p.shared_exit_key) continue;
+      const names = groups.get(p.shared_exit_key);
+      if (names) names.push(p.name); else groups.set(p.shared_exit_key, [p.name]);
+    }
+    return new Map([...groups].map(([key, names]) => [key, names.join(", ")]));
+  }, [profiles]);
+}
+
 /// Count of currently-running engines (for the Running metric).
 export function useRunningCount() {
   const running = useProfile((s) => s.running);

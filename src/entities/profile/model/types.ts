@@ -23,13 +23,14 @@ export type ProfileMeta = {
   tags: string[];
   /// A proxied profile does not start when its proxy exits from this computer's own IP.
   leak_check: boolean;
-  /// What the last launch resolved; null before the first launch.
-  last_launch: LastLaunch | null;
+  /// What the last launch resolved; absent before the first launch.
+  last_launch?: LastLaunch | null;
   /// Where a proxied profile leaves from: the last launch's exit through its
   /// current proxy, else that proxy's latest test. Null for a direct profile.
-  exit: { ip: string; country: string } | null;
-  /// Ids of the other profiles that leave from this profile's exit IP.
-  shared_exit_with: string[];
+  exit?: { ip: string; country: string } | null;
+  /// The exit IP, when two or more profiles leave from it; profiles with the
+  /// same key share it.
+  shared_exit_key?: string | null;
 };
 
 /// What a launch settled, as the page saw it: the stored template can say

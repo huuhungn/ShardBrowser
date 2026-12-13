@@ -37,15 +37,15 @@ pub struct ProfileMeta {
     #[serde(default = "default_true")]
     pub leak_check: bool,
     /// What the last launch resolved; None before the first launch.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_launch: Option<LastLaunch>,
-    /// Where a proxied profile leaves from, and the other profiles leaving
-    /// from the same IP. Only the interface list fills them, from the last
-    /// launches and the proxy tests.
-    #[serde(default)]
+    /// Where a proxied profile leaves from, and, when two or more profiles
+    /// leave from the same IP, that IP as a group key. Only the interface list
+    /// fills them, from the last launches and the proxy tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<crate::last_launch::Exit>,
-    #[serde(default)]
-    pub shared_exit_with: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_exit_key: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -603,7 +603,7 @@ pub fn list_all() -> Result<Vec<ProfileMeta>> {
             leak_check: stored.meta.leak_check.unwrap_or(true),
             last_launch: stored.meta.last_launch,
             exit: None,
-            shared_exit_with: Vec::new(),
+            shared_exit_key: None,
         });
     }
     // Pinned first, then newest-first by created_at; name fallback for same-second ties.
@@ -927,7 +927,7 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
         leak_check: src.meta.leak_check.unwrap_or(true),
         last_launch: None,
         exit: None,
-        shared_exit_with: Vec::new(),
+        shared_exit_key: None,
     })
 }
 

@@ -13,9 +13,9 @@ type Profile = {
   total_runtime_ms: number;
   tags: string[];
   leak_check: boolean;
-  last_launch: LastLaunch | null;
-  exit: { ip: string; country: string } | null;
-  shared_exit_with: string[];
+  last_launch?: LastLaunch;
+  exit?: { ip: string; country: string };
+  shared_exit_key?: string;
 };
 
 type LastLaunch = {
@@ -65,9 +65,6 @@ const fixtureProfiles: Profile[] = [
     total_runtime_ms: 120_000,
     tags: [],
     leak_check: true,
-    last_launch: null,
-    exit: null,
-    shared_exit_with: [],
   },
   {
     id: "profile-beta",
@@ -81,9 +78,6 @@ const fixtureProfiles: Profile[] = [
     total_runtime_ms: 0,
     tags: [],
     leak_check: true,
-    last_launch: null,
-    exit: null,
-    shared_exit_with: [],
   },
 ];
 
@@ -111,7 +105,7 @@ const proxyUxProfiles: Profile[] = [
     ...fixtureProfiles[0],
     last_launch: launched({}),
     exit: { ip: SHARED_EXIT, country: "US" },
-    shared_exit_with: ["profile-gamma"],
+    shared_exit_key: SHARED_EXIT,
   },
   fixtureProfiles[1],
   {
@@ -126,7 +120,7 @@ const proxyUxProfiles: Profile[] = [
       voices: [], source: "cached-snapshot",
     }),
     exit: { ip: SHARED_EXIT, country: "DE" },
-    shared_exit_with: ["profile-alpha"],
+    shared_exit_key: SHARED_EXIT,
   },
 ];
 // What the editor reads back for each profile: Alpha leaves everything on
@@ -184,7 +178,21 @@ function listTags() {
   return out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 }
 
-const proxies: Proxy[] = scenario === "proxies-empty" ? [] : [
+// "proxy-picks": saved proxies in the states the new-profile quick picks rank.
+const pickProxy = (id: string, name: string): Proxy => ({
+  id, name, kind: "socks5", host: `203.0.113.${100 + id.length}`, port: 1080,
+  username: "", password: "", country: "DE", notes: "",
+});
+const picksProxies: Proxy[] = [
+  pickProxy("pick-dead", "Dead Proxy"),
+  pickProxy("pick-new-1", "Untested One"),
+  pickProxy("pick-new-2", "Untested Two"),
+  pickProxy("pick-ok-1", "Good One"),
+  pickProxy("pick-ok-2", "Good Two"),
+  pickProxy("pick-ok-3", "Good Three"),
+];
+
+const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy-picks" ? picksProxies : [
   {
     id: "proxy-us",
     name: "US Sanitize 1",
@@ -218,6 +226,11 @@ const testedSnapshot = (ip: string, country_code: string, country: string, city:
 const proxySnapshots: Record<string, ReturnType<typeof testedSnapshot>> = scenario === "proxy-ux" ? {
   "proxy-us": testedSnapshot("203.0.113.10", "US", "United States", "New York"),
   "proxy-hma": testedSnapshot(SHARED_EXIT, "DE", "Germany", "Frankfurt"),
+} : scenario === "proxy-picks" ? {
+  "pick-dead": { ...testedSnapshot("", "", "", ""), tcp_ms: null as unknown as number, status: "failed" },
+  "pick-ok-1": testedSnapshot("203.0.113.1", "DE", "Germany", "Berlin"),
+  "pick-ok-2": testedSnapshot("203.0.113.2", "DE", "Germany", "Berlin"),
+  "pick-ok-3": testedSnapshot("203.0.113.3", "DE", "Germany", "Berlin"),
 } : {};
 
 const settings = {
@@ -456,7 +469,6 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       if (!meta.id) {
         profiles.push({
           ...saved, pinned: false, folder: "", tags: [], leak_check: true,
-          last_launch: null, exit: null, shared_exit_with: [],
         });
       }
       return saved;

@@ -1811,7 +1811,10 @@ components:
         latitude:
           type: number
           nullable: true
-          description: Geolocation the page sees, rounded to two decimals; `null` when none.
+          description: |
+            Geolocation the page sees, rounded to two decimals; `null` when
+            none. Never recorded for a launch without a proxy, since that
+            would be the computer's real location.
         longitude: { type: number, nullable: true }
         exit_ip:
           type: string

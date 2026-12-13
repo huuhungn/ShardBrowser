@@ -138,55 +138,63 @@ pub fn next_warning(last: &mut Option<String>, change: Option<Change>) -> Option
 
 // ---- profiles sharing one exit address ----
 
-/// Where a proxied profile leaves from, as far as is known: the exit the last
-/// launch saw when it went through the proxy the profile still has, else the
-/// latest test of that proxy. A profile without a proxy has no exit to compare:
-/// every direct profile shares this computer's address by design.
+/// Where a proxied profile leaves from, as far as is known: the last launch's
+/// exit, if it went through the proxy the profile still has and no newer test of
+/// that proxy exists; else the latest connected test of that proxy. A profile
+/// without a proxy has no exit to compare: every direct profile shares this
+/// computer's address by design.
 pub fn profile_exit(
     proxy_id: Option<&str>,
     last: Option<&LastLaunch>,
-    tested: Option<&Exit>,
+    tested: Option<&proxy::LatestExit>,
 ) -> Option<Exit> {
     let proxy_id = proxy_id.filter(|p| !p.is_empty())?;
-    last.filter(|l| l.proxy_id == proxy_id && !l.exit_ip.is_empty())
+    let launch = last
+        .filter(|l| l.proxy_id == proxy_id && !l.exit_ip.is_empty())
+        .filter(|l| tested.is_none_or(|t| crate::last_launch::stamp(&l.resolved_at) >= t.at))
         .map(|l| Exit {
             ip: l.exit_ip.clone(),
             country: l.exit_country.clone(),
+        });
+    launch
+        .or_else(|| {
+            tested.map(|t| Exit {
+                ip: t.ip.clone(),
+                country: t.country.clone(),
+            })
         })
-        .or_else(|| tested.cloned())
         .filter(|e| !e.ip.trim().is_empty())
 }
 
-/// For each profile that shares its exit IP, the other profiles on it. `exits`
-/// are (profile id, exit IP); the same address written two ways is one address.
-pub fn shared_exit_peers(exits: &[(String, String)]) -> HashMap<String, Vec<String>> {
+/// Profiles that leave from an IP another profile also uses, each mapped to that
+/// IP as a group key. `exits` are (profile id, exit IP); the same address
+/// written two ways is one address, and an empty one is none. One pass: the
+/// cost does not grow with the size of a group.
+pub fn shared_exit_groups(exits: &[(String, String)]) -> HashMap<String, String> {
     let key = |ip: &str| {
         ip.trim().parse::<IpAddr>().map_or_else(
             |_| ip.trim().to_ascii_lowercase(),
             |a| a.to_canonical().to_string(),
         )
     };
-    let mut by_ip: HashMap<String, Vec<&str>> = HashMap::new();
-    for (id, ip) in exits.iter().filter(|(_, ip)| !ip.trim().is_empty()) {
-        by_ip.entry(key(ip)).or_default().push(id);
+    let keyed: Vec<(&str, String)> = exits
+        .iter()
+        .filter(|(_, ip)| !ip.trim().is_empty())
+        .map(|(id, ip)| (id.as_str(), key(ip)))
+        .collect();
+    let mut sizes: HashMap<&str, usize> = HashMap::new();
+    for (_, k) in &keyed {
+        *sizes.entry(k).or_default() += 1;
     }
-    let mut peers = HashMap::new();
-    for ids in by_ip.values().filter(|ids| ids.len() > 1) {
-        for id in ids {
-            let mut others: Vec<String> = ids
-                .iter()
-                .filter(|other| *other != id)
-                .map(|s| s.to_string())
-                .collect();
-            others.sort();
-            peers.insert(id.to_string(), others);
-        }
-    }
-    peers
+    keyed
+        .iter()
+        .filter(|(_, k)| sizes[k.as_str()] > 1)
+        .map(|(id, k)| (id.to_string(), k.clone()))
+        .collect()
 }
 
-/// Fill `exit` and `shared_exit_with` of every listed profile.
-pub fn mark_exits(metas: &mut [profile::ProfileMeta], tested: &HashMap<String, Exit>) {
+/// Fill `exit` and `shared_exit_key` of every listed profile.
+pub fn mark_exits(metas: &mut [profile::ProfileMeta], tested: &HashMap<String, proxy::LatestExit>) {
     for m in metas.iter_mut() {
         let tested = m.proxy_id.as_ref().and_then(|p| tested.get(p));
         m.exit = profile_exit(m.proxy_id.as_deref(), m.last_launch.as_ref(), tested);
@@ -195,9 +203,9 @@ pub fn mark_exits(metas: &mut [profile::ProfileMeta], tested: &HashMap<String, E
         .iter()
         .filter_map(|m| m.exit.as_ref().map(|e| (m.id.clone(), e.ip.clone())))
         .collect();
-    let mut peers = shared_exit_peers(&exits);
+    let mut groups = shared_exit_groups(&exits);
     for m in metas {
-        m.shared_exit_with = peers.remove(&m.id).unwrap_or_default();
+        m.shared_exit_key = groups.remove(&m.id);
     }
 }
 
@@ -602,67 +610,97 @@ mod tests {
     }
 
     #[test]
-    fn profiles_on_one_exit_ip_name_each_other_and_nobody_else() {
-        let peers = shared_exit_peers(&exits(&[
+    fn profiles_on_one_exit_ip_share_its_key_and_a_lone_exit_has_none() {
+        let groups = shared_exit_groups(&exits(&[
             ("a", "203.0.113.9"),
             ("b", "203.0.113.9"),
             ("c", "203.0.113.9"),
             ("d", "198.51.100.1"),
         ]));
-        assert_eq!(peers["a"], ["b", "c"]);
-        assert_eq!(peers["c"], ["a", "b"]);
-        assert!(!peers.contains_key("d"), "a lone exit is not shared");
+        assert_eq!(groups["a"], "203.0.113.9");
+        assert!(groups["a"] == groups["b"] && groups["b"] == groups["c"]);
+        assert!(!groups.contains_key("d"), "a lone exit is not shared");
     }
 
     #[test]
     fn one_address_written_two_ways_is_shared_and_an_empty_one_never_is() {
-        let peers = shared_exit_peers(&exits(&[
+        let groups = shared_exit_groups(&exits(&[
             ("a", "::ffff:203.0.113.9"),
             ("b", " 203.0.113.9 "),
             ("c", ""),
             ("d", ""),
         ]));
-        assert_eq!(peers["a"], ["b"]);
-        assert!(!peers.contains_key("c") && !peers.contains_key("d"));
+        assert_eq!(groups["a"], groups["b"]);
+        assert!(!groups.contains_key("c") && !groups.contains_key("d"));
     }
 
-    fn launch_via(proxy: &str, ip: &str) -> LastLaunch {
+    #[test]
+    fn a_large_group_is_one_pass_and_names_no_peers() {
+        let mut all: Vec<(String, String)> = (0..20_000)
+            .map(|i| (format!("shared-{i}"), "203.0.113.9".to_string()))
+            .collect();
+        all.extend((0..20_000).map(|i| {
+            (
+                format!("alone-{i}"),
+                format!("10.{}.{}.1", i / 250, i % 250),
+            )
+        }));
+        let groups = shared_exit_groups(&all);
+        assert_eq!(groups.len(), 20_000);
+        assert!(groups
+            .iter()
+            .all(|(id, k)| id.starts_with("shared-") && k == "203.0.113.9"));
+    }
+
+    fn launch_via(proxy: &str, ip: &str, at: &str) -> LastLaunch {
         LastLaunch {
             proxy_id: proxy.into(),
             exit_ip: ip.into(),
             exit_country: "US".into(),
+            resolved_at: at.into(),
             ..LastLaunch::default()
         }
     }
 
-    fn tested(ip: &str, country: &str) -> Exit {
-        Exit {
+    fn tested(ip: &str, country: &str, at: u64) -> proxy::LatestExit {
+        proxy::LatestExit {
             ip: ip.into(),
             country: country.into(),
+            at,
         }
     }
 
     #[test]
-    fn the_exit_of_a_profile_is_its_launch_through_this_proxy_else_the_proxy_test() {
-        let seen = launch_via("p1", "1.1.1.1");
-        let proxy_test = tested("2.2.2.2", "DE");
+    fn the_exit_of_a_profile_is_its_launch_through_this_proxy_unless_a_newer_test_says_otherwise() {
+        let seen = launch_via("p1", "1.1.1.1", "@200");
+        let older = tested("2.2.2.2", "DE", 100);
+        let newer = tested("3.3.3.3", "FR", 300);
         let ip = |e: Option<Exit>| e.map(|e| (e.ip, e.country));
         assert_eq!(
-            ip(profile_exit(Some("p1"), Some(&seen), Some(&proxy_test))),
+            ip(profile_exit(Some("p1"), Some(&seen), Some(&older))),
             Some(("1.1.1.1".into(), "US".into()))
+        );
+        // The proxy was tested after the launch (a rotating one moved): the test is the news.
+        assert_eq!(
+            ip(profile_exit(Some("p1"), Some(&seen), Some(&newer))),
+            Some(("3.3.3.3".into(), "FR".into()))
         );
         // The proxy was swapped after the launch: the old exit says nothing.
         assert_eq!(
-            ip(profile_exit(Some("p2"), Some(&seen), Some(&proxy_test))),
+            ip(profile_exit(Some("p2"), Some(&seen), Some(&older))),
             Some(("2.2.2.2".into(), "DE".into()))
         );
         assert_eq!(
-            ip(profile_exit(Some("p1"), None, Some(&proxy_test))),
+            ip(profile_exit(Some("p1"), None, Some(&older))),
             Some(("2.2.2.2".into(), "DE".into()))
+        );
+        assert_eq!(
+            ip(profile_exit(Some("p1"), Some(&seen), None)),
+            Some(("1.1.1.1".into(), "US".into()))
         );
         assert_eq!(profile_exit(Some("p1"), None, None), None);
         // No proxy: nothing to compare, whatever was recorded.
-        assert_eq!(profile_exit(None, Some(&seen), Some(&proxy_test)), None);
+        assert_eq!(profile_exit(None, Some(&seen), Some(&older)), None);
     }
 
     #[test]
@@ -676,18 +714,19 @@ mod tests {
         let mut metas = vec![
             meta("a", Some("p1"), None),
             meta("b", Some("p2"), None),
-            meta("c", Some("p3"), Some(launch_via("p3", "9.9.9.9"))),
+            meta("c", Some("p3"), Some(launch_via("p3", "9.9.9.9", "@500"))),
             meta("d", None, None),
         ];
         let tests = HashMap::from([
-            ("p1".to_string(), tested("9.9.9.9", "NL")),
-            ("p2".to_string(), tested("8.8.8.8", "FR")),
+            ("p1".to_string(), tested("9.9.9.9", "NL", 400)),
+            ("p2".to_string(), tested("8.8.8.8", "FR", 400)),
         ]);
         mark_exits(&mut metas, &tests);
-        assert_eq!(metas[0].exit, Some(tested("9.9.9.9", "NL")));
+        let exit = metas[0].exit.as_ref().unwrap();
+        assert_eq!((exit.ip.as_str(), exit.country.as_str()), ("9.9.9.9", "NL"));
         assert_eq!(metas[3].exit, None);
-        assert_eq!(metas[0].shared_exit_with, ["c"]);
-        assert_eq!(metas[2].shared_exit_with, ["a"]);
-        assert!(metas[1].shared_exit_with.is_empty() && metas[3].shared_exit_with.is_empty());
+        assert_eq!(metas[0].shared_exit_key.as_deref(), Some("9.9.9.9"));
+        assert_eq!(metas[2].shared_exit_key, metas[0].shared_exit_key);
+        assert!(metas[1].shared_exit_key.is_none() && metas[3].shared_exit_key.is_none());
     }
 }

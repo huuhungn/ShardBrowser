@@ -792,7 +792,7 @@ pub(crate) fn persist_profile_core_claimed(
         leak_check: stored.meta.leak_check.unwrap_or(true),
         last_launch: stored.meta.last_launch,
         exit: None,
-        shared_exit_with: Vec::new(),
+        shared_exit_key: None,
     })
 }
 

@@ -30,6 +30,7 @@ pub struct LastLaunch {
     /// Names of the locally installed voices the page can list.
     pub voices: Vec<String>,
     /// Rounded to two decimals (about a kilometre): enough to tell places apart.
+    /// Not recorded for a launch without a proxy: that is the real location.
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     /// Where the proxy exited at launch; empty when the lookup failed or there
@@ -45,6 +46,13 @@ pub struct Exit {
     pub ip: String,
     /// ISO 3166-1 alpha-2, upper case; empty when unknown.
     pub country: String,
+}
+
+/// Seconds in a `@<unix seconds>` stamp; 0 when it is not one.
+pub fn stamp(s: &str) -> u64 {
+    s.strip_prefix('@')
+        .and_then(|secs| secs.parse().ok())
+        .unwrap_or(0)
 }
 
 fn text(v: Option<&Value>) -> String {
@@ -67,7 +75,11 @@ pub fn capture(
     proxy_id: Option<&str>,
 ) -> LastLaunch {
     let nav = cfg.get("navigator");
-    let geo = cfg.get("geolocation").filter(|g| g["mode"] == "manual");
+    // A launch without a proxy resolves to where this computer really is, and
+    // that place is not written down.
+    let geo = cfg
+        .get("geolocation")
+        .filter(|g| g["mode"] == "manual" && proxy_id.is_some());
     let coord = |k: &str| geo.and_then(|g| g[k].as_f64()).map(round2);
     LastLaunch {
         resolved_at: String::new(),
@@ -166,6 +178,20 @@ mod tests {
             (got.source.as_str(), got.proxy_id.as_str()),
             ("proxy-live", "proxy-1")
         );
+    }
+
+    #[test]
+    fn a_launch_without_a_proxy_never_records_the_real_location() {
+        let got = capture(&resolved_config(), None, "direct-live", None);
+        assert_eq!((got.latitude, got.longitude), (None, None));
+        assert_eq!(got.timezone, "Pacific/Honolulu");
+    }
+
+    #[test]
+    fn a_stamp_reads_its_seconds_and_anything_else_is_zero() {
+        assert_eq!(stamp("@1767225600"), 1_767_225_600);
+        assert_eq!(stamp("2026-01-01"), 0);
+        assert_eq!(stamp(""), 0);
     }
 
     #[test]
