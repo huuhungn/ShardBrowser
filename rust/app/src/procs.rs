@@ -111,8 +111,30 @@ fn spawn_code(e: &std::io::Error) -> &'static str {
     }
 }
 
-fn launcher_data_dir() -> String {
-    data_dir_from(|k| std::env::var(k).ok())
+/// Where the launcher keeps `user-data/`, as the launcher resolves it (see `data_root()` in the
+/// launcher's store.rs).
+fn launcher_user_data_root() -> String {
+    let config = data_dir_from(|k| std::env::var(k).ok());
+    let settings = std::fs::read_to_string(format!("{config}/shardx-launcher/settings.json")).ok();
+    user_data_root_from(&config, settings.as_deref())
+}
+
+/// `<data_root>/user-data` when settings.json sets a non-empty `data_root` (moved in the
+/// launcher's Settings), else `<config>/shardx-launcher/user-data`. Unreadable or malformed
+/// settings fall back to the default.
+fn user_data_root_from(config: &str, settings: Option<&str>) -> String {
+    settings
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|v| {
+            v.get("data_root")?
+                .as_str()
+                .filter(|r| !r.is_empty())
+                .map(str::to_owned)
+        })
+        .map_or_else(
+            || format!("{config}/shardx-launcher/user-data"),
+            |root| format!("{root}/user-data"),
+        )
 }
 
 /// The launcher's `dirs::config_dir()`: on Linux `$XDG_CONFIG_HOME` when absolute, else
@@ -131,10 +153,10 @@ fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> String {
     }
 }
 
-/// `normalizeProcessText(path.join(dir, "shardx-launcher", "user-data", id))`: lower case, `/`
-/// separators, with `path.join`'s `.`/`..` resolution.
-fn user_data_dir(data_dir: &str, id: &str, windows: bool) -> String {
-    let joined = format!("{data_dir}/shardx-launcher/user-data/{id}");
+/// `normalizeProcessText(path.join(user_data_root, id))`: lower case, `/` separators, with
+/// `path.join`'s `.`/`..` resolution.
+fn user_data_dir(user_data_root: &str, id: &str, windows: bool) -> String {
+    let joined = format!("{user_data_root}/{id}");
     let is_sep = |c: char| c == '/' || (windows && c == '\\');
     let absolute = joined.starts_with(is_sep);
     let mut parts: Vec<&str> = Vec::new();
@@ -241,7 +263,7 @@ pub async fn inspect(
             received(id)
         ));
     };
-    let dir = user_data_dir(&launcher_data_dir(), id, cfg!(windows));
+    let dir = user_data_dir(&launcher_user_data_root(), id, cfg!(windows));
     let stale = stale(&list().await?, &tracked, &dir);
     Ok((!entries.is_empty(), tracked, stale))
 }
@@ -311,7 +333,11 @@ mod tests {
 
     #[test]
     fn stale_skips_tracked_trees_and_other_profiles() {
-        let dir = user_data_dir(r"C:\Users\A\AppData\Roaming", "p-1", true);
+        let dir = user_data_dir(
+            r"C:\Users\A\AppData\Roaming/shardx-launcher/user-data",
+            "p-1",
+            true,
+        );
         assert_eq!(
             dir,
             "c:/users/a/appdata/roaming/shardx-launcher/user-data/p-1"
@@ -388,22 +414,59 @@ mod tests {
     #[test]
     fn user_data_dir_resolves_like_path_join() {
         assert_eq!(
-            user_data_dir("/home/u/.local/share", "a/../b", false),
+            user_data_dir(
+                "/home/u/.local/share/shardx-launcher/user-data",
+                "a/../b",
+                false
+            ),
             "/home/u/.local/share/shardx-launcher/user-data/b"
         );
-        assert_eq!(user_data_dir("/d", "../../..", false), "/");
         assert_eq!(
-            user_data_dir("/d", "x/", false),
+            user_data_dir("/d/shardx-launcher/user-data", "../../..", false),
+            "/"
+        );
+        assert_eq!(
+            user_data_dir("/d/shardx-launcher/user-data", "x/", false),
             "/d/shardx-launcher/user-data/x/"
         );
         assert_eq!(
-            user_data_dir("/d", r"a\b", false),
+            user_data_dir("/d/shardx-launcher/user-data", r"a\b", false),
             "/d/shardx-launcher/user-data/a/b"
         );
         assert_eq!(
-            user_data_dir(r"C:\D", r"a\.\B", true),
+            user_data_dir(r"C:\D\shardx-launcher\user-data", r"a\.\B", true),
             "c:/d/shardx-launcher/user-data/a/b"
         );
+    }
+
+    #[test]
+    fn user_data_root_follows_the_launchers_data_root() {
+        let default = "C:/cfg/shardx-launcher/user-data";
+        let root = |settings| user_data_root_from("C:/cfg", settings);
+        assert_eq!(
+            root(Some(r#"{"data_root":"D:\\Data"}"#)),
+            r"D:\Data/user-data"
+        );
+        assert_eq!(
+            user_data_dir(&root(Some(r#"{"data_root":"D:\\Data"}"#)), "p-1", true),
+            "d:/data/user-data/p-1"
+        );
+        assert_eq!(
+            user_data_root_from("/c", Some(r#"{"data_root":"/mnt/big/sx","x":1}"#)),
+            "/mnt/big/sx/user-data"
+        );
+        for settings in [
+            None,
+            Some(r#"{}"#),
+            Some(r#"{"data_root":""}"#),
+            Some(r#"{"data_root":null}"#),
+            Some(r#"{"data_root":5}"#),
+            Some("{not json"),
+            Some(""),
+            Some("[]"),
+        ] {
+            assert_eq!(root(settings), default, "{settings:?}");
+        }
     }
 
     #[test]
