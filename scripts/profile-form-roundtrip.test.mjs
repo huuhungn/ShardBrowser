@@ -212,3 +212,25 @@ test("a phone profile never keeps the maximized flag", async () => {
     await cleanup();
   }
 });
+
+test("an edit keeps the language list stored with a fixed language", async () => {
+  const { mod, cleanup } = await loadFormModule();
+  try {
+    const stored = storedProfile({ platformVersion: "14.7" });
+    stored.navigator.language = "es-MX";
+    stored.navigator.accept_language = "es-MX,es;q=0.9,en;q=0.8";
+    stored.navigator.languages = ["es-MX", "es", "en"];
+
+    const form = mod.fromStored(stored);
+    const saved = mod.toStored({ ...form, notes: "edited" }, PRESET);
+    assert.deepEqual(saved.navigator.languages, ["es-MX", "es", "en"]);
+    assert.equal(saved.navigator.accept_language, "es-MX,es;q=0.9,en;q=0.8");
+
+    // Changing the language does rebuild the list.
+    const changed = mod.toStored({ ...form, language: "de-DE" }, PRESET);
+    assert.equal(changed.navigator.languages[0], "de-DE");
+    assert.ok(changed.navigator.accept_language.startsWith("de-DE"));
+  } finally {
+    await cleanup();
+  }
+});

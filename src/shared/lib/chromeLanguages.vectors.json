@@ -18,7 +18,10 @@
     "ja-JP": ["ja-JP", "ja", "en-US", "en"],
     "ms-MY": ["ms-MY", "ms", "en-US", "en"],
     "be-BY": ["be-BY", "be", "en-US", "en"],
-    "no-NO": ["no-NO", "nb-NO", "nb", "no", "nn", "en-US", "en"]
+    "no-NO": ["no-NO", "nb-NO", "nb", "no", "nn", "en-US", "en"],
+    "sr-RS@latin": ["sr-RS", "sr", "en-US", "en"],
+    "zh-Hant-TW": ["zh-TW", "zh", "en-US", "en"],
+    "fil": ["fil-PH", "fil", "tl", "en-US", "en"]
   },
   "header": {
     "en-US": "en-US,en;q=0.9",

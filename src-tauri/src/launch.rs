@@ -1045,24 +1045,17 @@ async fn resolve_auto_fields(
     }
 
     if want_lang_auto {
-        // Chrome's own list for that language, not a fixed English tail.
-        let list = crate::chrome_languages::chrome_languages(&resolved_locale);
-        let accept = crate::chrome_languages::accept_language_header(&list);
-        let languages: Vec<serde_json::Value> =
-            list.into_iter().map(serde_json::Value::String).collect();
+        let (language, accept, languages) = auto_language_fields(&resolved_locale);
         if let Some(nav) = cfg.get_mut("navigator").and_then(|v| v.as_object_mut()) {
             nav.insert(
                 "language".into(),
-                serde_json::Value::String(resolved_locale.clone()),
+                serde_json::Value::String(language.clone()),
             );
             nav.insert("accept_language".into(), serde_json::Value::String(accept));
             nav.insert("languages".into(), serde_json::Value::Array(languages));
         }
         // Always overwrite icu_locale so it matches resolved navigator.language.
-        cfg.insert(
-            "icu_locale".into(),
-            serde_json::Value::String(resolved_locale.clone()),
-        );
+        cfg.insert("icu_locale".into(), serde_json::Value::String(language));
 
         // The bundled presets all carry one Russian donor's SAPI voices, which
         // contradicts every other locale signal: a profile claiming en-US that
@@ -1091,6 +1084,18 @@ async fn resolve_auto_fields(
     } else {
         source
     }
+}
+
+/// navigator.language, Accept-Language and navigator.languages for a resolved locale. Chrome's own list
+/// for that language, not a fixed English tail.
+fn auto_language_fields(locale: &str) -> (String, String, Vec<serde_json::Value>) {
+    let list = crate::chrome_languages::chrome_languages(locale);
+    let accept = crate::chrome_languages::accept_language_header(&list);
+    // Chrome reports the first listed language as navigator.language (and chrome_languages
+    // canonicalises the tag), so take it from the list rather than the raw locale.
+    let language = list[0].clone();
+    let languages = list.into_iter().map(serde_json::Value::String).collect();
+    (language, accept, languages)
 }
 
 /// Copy cached Widevine CDM into `<udd>/WidevineCdm/<version>/` (versioned layout
@@ -1597,5 +1602,19 @@ mod real_screen_and_widevine_hint_tests {
             serde_json::from_str(&std::fs::read_to_string(&hint).unwrap()).unwrap();
         assert_eq!(got["Path"], newer.to_string_lossy().as_ref());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod auto_language_tests {
+    use super::auto_language_fields;
+
+    /// Real Chrome reports navigator.language as the first entry of navigator.languages.
+    #[test]
+    fn language_is_the_first_listed_language() {
+        for locale in ["en-US", "es-MX", "sr-RS@latin", "zh-Hant-TW", "fil"] {
+            let (language, _, languages) = auto_language_fields(locale);
+            assert_eq!(languages[0], language.as_str(), "{locale}");
+        }
     }
 }
