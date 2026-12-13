@@ -276,6 +276,7 @@ pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
     let tmp =
         std::env::temp_dir().join(format!("shardx-ext-{}.crx", uuid::Uuid::new_v4().simple()));
     fs::write(&tmp, &bytes)?;
+    drop(bytes);
     let out = import(&tmp);
     let _ = fs::remove_file(&tmp);
     out
@@ -330,6 +331,8 @@ pub fn delete(id: &str) -> Result<()> {
 const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
 const MAX_ENTRY_BYTES: u64 = 128 << 20;
 const MAX_UNPACKED_BYTES: u64 = 512 << 20;
+/// Empty files and folders weigh nothing but still cost one inode each.
+const MAX_ENTRIES: usize = 50_000;
 /// Real CRX headers (a few signatures and a public key) are well under this.
 const MAX_CRX_HEADER_BYTES: usize = 1 << 20;
 
@@ -354,6 +357,9 @@ fn unpack_archive(src: &Path, dst: &Path) -> Result<()> {
 fn unpack_zip(zip_bytes: &[u8], dst: &Path, max_entry: u64, max_total: u64) -> Result<()> {
     let cursor = std::io::Cursor::new(zip_bytes);
     let mut zip = zip::ZipArchive::new(cursor).context(errcode::code("extensions.notAnArchive"))?;
+    if zip.len() > MAX_ENTRIES {
+        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+    }
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
