@@ -52,6 +52,17 @@ const PARAMS: Record<string, ParamSpec[]> = {
     { key: "selector", labelKey: "automation.param.selector", placeholder: "input[name=email]" },
     { key: "text", labelKey: "automation.param.text", placeholder: "hello or {{var}}" },
   ],
+  scrollIntoView: [
+    { key: "selector", labelKey: "automation.param.selector", placeholder: "#results" },
+  ],
+  selectOption: [
+    { key: "selector", labelKey: "automation.param.selector", placeholder: "select[name=country]" },
+    { key: "value", labelKey: "automation.param.value", placeholder: "US" },
+  ],
+  pressKey: [
+    { key: "key", labelKey: "automation.param.key", placeholder: "Enter" },
+    { key: "selector", labelKey: "automation.param.selector", placeholder: "input[name=q]" },
+  ],
   setVariable: [
     { key: "name", labelKey: "automation.param.variable", placeholder: "token" },
     { key: "value", labelKey: "automation.param.value", placeholder: "abc or {{other}}" },

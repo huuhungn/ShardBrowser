@@ -249,6 +249,9 @@ const NOT_PROSE = new Set([
   "Linux",
   "Android",
   "macOS",
+  // A sample placeholder for the pressKey block: the literal DOM key name the
+  // operator types ("Enter"), which is syntax to match, not prose to translate.
+  "Enter",
 ]);
 
 /** Comments explain the code to us; they are not text anyone reads on screen. */

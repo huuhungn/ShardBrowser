@@ -276,6 +276,9 @@ pub fn supported_kinds() -> &'static [&'static str] {
         "waitForSelector",
         "click",
         "type",
+        "scrollIntoView",
+        "selectOption",
+        "pressKey",
         "setVariable",
         "readText",
         "assert",
@@ -319,6 +322,9 @@ fn needs_browser(kind: &str) -> bool {
             | "waitForSelector"
             | "click"
             | "type"
+            | "scrollIntoView"
+            | "selectOption"
+            | "pressKey"
             | "readText"
             | "assert"
             | "evaluate"
@@ -845,6 +851,96 @@ async fn perform(
             }
         }
 
+        "scrollIntoView" => {
+            let selector = param_text(block, "selector", vars)?;
+            wait_for_selector(profile_id, &selector).await?;
+            // Scroll through the element the operator picked rather than a
+            // pixel offset: a lazily-loaded list or a sticky header moves the
+            // target, and asking the element to reveal itself survives both.
+            let v = evaluate(
+                profile_id,
+                &format!(
+                    "(() => {{ const el = document.querySelector({}); \
+                     if (!el) return 'missing'; \
+                     el.scrollIntoView({{block:'center', inline:'center', behavior:'instant'}}); \
+                     return 'ok'; }})()",
+                    js_string(&selector)
+                ),
+            )
+            .await?;
+            if v.as_str() == Some("ok") {
+                Ok(())
+            } else {
+                Err(anyhow!(
+                    "{}",
+                    errcode::code_with("runner.scrollNoMatch", &[("selector", &selector)])
+                ))
+            }
+        }
+
+        "selectOption" => {
+            let selector = param_text(block, "selector", vars)?;
+            let value = param_text(block, "value", vars)?;
+            select_option(profile_id, &selector, &value).await
+        }
+
+        "pressKey" => {
+            let key = param_text(block, "key", vars)?;
+            // An empty box is a field the operator forgot, not an unknown key:
+            // report it the same way every other block reports a missing field.
+            if key.trim().is_empty() {
+                return Err(anyhow!(
+                    "{}",
+                    errcode::code_with(
+                        "runner.blockNeedsField",
+                        &[("kind", "pressKey"), ("field", "key")]
+                    )
+                ));
+            }
+            // Map the name before touching the page, so an unknown key is a
+            // clear failure rather than a dispatched event that does nothing.
+            let Some(events) = key_events(&key) else {
+                return Err(anyhow!(
+                    "{}",
+                    errcode::code_with("runner.pressKeyUnknownKey", &[("key", &key)])
+                ));
+            };
+            // Focus a specific element first when asked, so the key lands in the
+            // field the operator meant. A wrapper that cannot take focus would
+            // send the key to the body or the previous field, so a focus that
+            // did not take is a failed step rather than a silent misfire.
+            if let Some(raw) = block.params.get("selector").and_then(|v| v.as_str()) {
+                let selector = vars.expand(raw);
+                if !selector.is_empty() {
+                    wait_for_selector(profile_id, &selector).await?;
+                    let focused = evaluate(
+                        profile_id,
+                        &format!(
+                            "(() => {{ const el = document.querySelector({}); \
+                             if (!el) return 'missing'; el.focus(); \
+                             return (document.activeElement === el \
+                             || el.contains(document.activeElement)) ? 'ok' : 'unfocusable'; }})()",
+                            js_string(&selector)
+                        ),
+                    )
+                    .await?;
+                    if focused.as_str() != Some("ok") {
+                        return Err(anyhow!(
+                            "{}",
+                            errcode::code_with(
+                                "runner.pressKeyNoFocus",
+                                &[("selector", &selector)]
+                            )
+                        ));
+                    }
+                }
+            }
+            for event in events {
+                cdp::page_call(profile_id, "Input.dispatchKeyEvent", event).await?;
+            }
+            Ok(())
+        }
+
         "setVariable" => {
             let name = block
                 .params
@@ -1291,6 +1387,71 @@ async fn wait_for_selector(profile_id: &str, selector: &str) -> Result<()> {
     }
 }
 
+/// Choose an option in a `<select>` by value.
+///
+/// The value is set the way `type` sets an input -- the native setter plus the
+/// `input`/`change` events a framework listens for -- so a `<select>` bound to
+/// React or Vue registers the choice. A dependent dropdown (a province list an
+/// XHR fills in after the country is picked) has the `<select>` on the page
+/// before its options arrive, so a value that is not there yet is retried until
+/// the step's deadline rather than failed at once, exactly as
+/// `wait_for_selector` waits for an element.
+///
+/// shortcut: a `<select multiple>` is set to this one value only; selecting
+/// several at once is not modelled. Add a multi-value block if that is needed.
+async fn select_option(profile_id: &str, selector: &str, value: &str) -> Result<()> {
+    wait_for_selector(profile_id, selector).await?;
+    let expr = format!(
+        "(() => {{ const el = document.querySelector({}); \
+         if (!el) return 'missing'; \
+         if (el.tagName !== 'SELECT') return 'notselect'; \
+         const val = {}; \
+         if (!Array.from(el.options || []).some(o => o.value === val)) return 'nooption'; \
+         const d = Object.getOwnPropertyDescriptor(el.constructor.prototype,'value'); \
+         if (d && d.set) d.set.call(el, val); else el.value = val; \
+         el.dispatchEvent(new Event('input', {{bubbles:true}})); \
+         el.dispatchEvent(new Event('change', {{bubbles:true}})); \
+         return 'ok'; }})()",
+        js_string(selector),
+        js_string(value)
+    );
+    let deadline = Instant::now() + STEP_TIMEOUT;
+    loop {
+        match evaluate(profile_id, &expr).await?.as_str() {
+            Some("ok") => return Ok(()),
+            // A `<datalist>` or a plain `<div>` matched the selector: the step
+            // cannot select on it, and saying "no option" would send the
+            // operator hunting for a value that was never the problem.
+            Some("notselect") => {
+                return Err(anyhow!(
+                    "{}",
+                    errcode::code_with("runner.selectNotASelect", &[("selector", selector)])
+                ))
+            }
+            Some("missing") => {
+                return Err(anyhow!(
+                    "{}",
+                    errcode::code_with("runner.selectNoMatch", &[("selector", selector)])
+                ))
+            }
+            // The option is not there yet: a dependent list may still be
+            // loading, so keep polling until the deadline before giving up.
+            Some("nooption") if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+            _ => {
+                return Err(anyhow!(
+                    "{}",
+                    errcode::code_with(
+                        "runner.selectNoOption",
+                        &[("selector", selector), ("value", value)]
+                    )
+                ))
+            }
+        }
+    }
+}
+
 /// Evaluate an expression in the page and return its value.
 /// The `with` parameter of an `evaluate` block: names to hand the page as
 /// arguments.
@@ -1457,6 +1618,68 @@ async fn evaluate(profile_id: &str, expression: &str) -> Result<Value> {
         .and_then(|r| r.get("value"))
         .cloned()
         .unwrap_or(Value::Null))
+}
+
+/// The CDP fields `Input.dispatchKeyEvent` needs for a named key: its DOM
+/// `key`, its physical `code`, the Windows virtual key-code handlers read, and
+/// the `text` the key inserts, if any.
+///
+/// Only the keys an automation commonly presses are here -- Enter to submit,
+/// Tab to move on, Escape to dismiss, the arrows and the navigation block. A
+/// name outside the list is refused rather than sent as an event the page
+/// quietly ignores. Matching is case-insensitive with a few everyday aliases.
+///
+/// `text` is what sets Enter and Space apart from the rest: a key that produces
+/// a character has to carry it, or Chromium emits no `keypress` and the page
+/// never sees the submit or the typed space. See `key_events`.
+fn named_key(name: &str) -> Option<(&'static str, &'static str, i64, Option<&'static str>)> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "enter" | "return" => ("Enter", "Enter", 13, Some("\r")),
+        "tab" => ("Tab", "Tab", 9, None),
+        "escape" | "esc" => ("Escape", "Escape", 27, None),
+        "backspace" => ("Backspace", "Backspace", 8, None),
+        "delete" | "del" => ("Delete", "Delete", 46, None),
+        "arrowup" | "up" => ("ArrowUp", "ArrowUp", 38, None),
+        "arrowdown" | "down" => ("ArrowDown", "ArrowDown", 40, None),
+        "arrowleft" | "left" => ("ArrowLeft", "ArrowLeft", 37, None),
+        "arrowright" | "right" => ("ArrowRight", "ArrowRight", 39, None),
+        "home" => ("Home", "Home", 36, None),
+        "end" => ("End", "End", 35, None),
+        "pageup" => ("PageUp", "PageUp", 33, None),
+        "pagedown" => ("PageDown", "PageDown", 34, None),
+        "space" => (" ", "Space", 32, Some(" ")),
+        _ => return None,
+    })
+}
+
+/// The pair of `Input.dispatchKeyEvent` payloads that press and release a key.
+///
+/// Puppeteer's rule, and the reason keyDown alone was not enough: a key that
+/// produces text dispatches `keyDown` carrying that `text`, so Chromium raises
+/// the `keypress`/`input` that makes Enter submit a form and Space type a
+/// space; a key with no text dispatches `rawKeyDown`, which moves focus or
+/// scrolls without inserting a stray character. The release is always a plain
+/// `keyUp` with no text. An unknown name yields no events.
+fn key_events(name: &str) -> Option<Vec<Value>> {
+    let (key, code, vk, text) = named_key(name)?;
+    let mut down = json!({
+        "type": if text.is_some() { "keyDown" } else { "rawKeyDown" },
+        "key": key,
+        "code": code,
+        "windowsVirtualKeyCode": vk,
+        "nativeVirtualKeyCode": vk,
+    });
+    if let Some(text) = text {
+        down["text"] = json!(text);
+    }
+    let up = json!({
+        "type": "keyUp",
+        "key": key,
+        "code": code,
+        "windowsVirtualKeyCode": vk,
+        "nativeVirtualKeyCode": vk,
+    });
+    Some(vec![down, up])
 }
 
 /// A JS string literal that cannot break out of its quotes, whatever the
@@ -2014,5 +2237,115 @@ mod tests {
         assert_eq!(value_to_text(&json!(null)), "");
         assert_eq!(value_to_text(&json!(42)), "42");
         assert_eq!(value_to_text(&json!(true)), "true");
+    }
+
+    #[test]
+    fn the_new_page_blocks_are_ones_this_build_will_run() {
+        // The same contract as every other block: a kind the editor can build
+        // must be one `run` will accept, or the project saves and cannot start.
+        let p = project(vec![
+            block("b1", "scrollIntoView", json!({ "selector": "#x" })),
+            block(
+                "b2",
+                "selectOption",
+                json!({ "selector": "#s", "value": "a" }),
+            ),
+            block("b3", "pressKey", json!({ "key": "Enter" })),
+        ]);
+        assert!(unsupported_blocks(&p).is_empty());
+    }
+
+    #[tokio::test]
+    async fn scrolling_without_a_selector_says_which_field_is_missing() {
+        let b = block("b1", "scrollIntoView", json!({}));
+        let e = perform_alone(&b).await.unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("runner.blockNeedsField"), "got: {msg}");
+        assert!(msg.contains("selector"), "got: {msg}");
+    }
+
+    #[tokio::test]
+    async fn selecting_an_option_without_a_value_says_which_field_is_missing() {
+        // The selector is present, so the failure must name the value box the
+        // operator left empty rather than the selector they filled in.
+        let b = block("b1", "selectOption", json!({ "selector": "#country" }));
+        let e = perform_alone(&b).await.unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("runner.blockNeedsField"), "got: {msg}");
+        assert!(msg.contains("value"), "got: {msg}");
+    }
+
+    #[tokio::test]
+    async fn pressing_an_unknown_key_is_refused_before_the_page_is_touched() {
+        // "F13" is not in the map, so the step fails with a clear error instead
+        // of dispatching an event the page silently ignores -- and because the
+        // check runs before any CDP call, it fails without a browser at all.
+        let b = block("b1", "pressKey", json!({ "key": "F13" }));
+        let e = perform_alone(&b).await.unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("runner.pressKeyUnknownKey"), "got: {msg}");
+    }
+
+    #[tokio::test]
+    async fn pressing_a_blank_key_reports_a_missing_field_not_an_unknown_key() {
+        // A box left empty is a field the operator forgot, so it must read as a
+        // missing field rather than "  is not a key this build can press".
+        let b = block("b1", "pressKey", json!({ "key": "   " }));
+        let e = perform_alone(&b).await.unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("runner.blockNeedsField"), "got: {msg}");
+        assert!(!msg.contains("runner.pressKeyUnknownKey"), "got: {msg}");
+    }
+
+    #[test]
+    fn named_key_maps_the_common_keys_and_rejects_the_rest() {
+        assert_eq!(named_key("Enter"), Some(("Enter", "Enter", 13, Some("\r"))));
+        // Case and surrounding space do not matter, and aliases resolve.
+        assert_eq!(
+            named_key("  enter "),
+            Some(("Enter", "Enter", 13, Some("\r")))
+        );
+        assert_eq!(named_key("esc"), Some(("Escape", "Escape", 27, None)));
+        assert_eq!(
+            named_key("down"),
+            Some(("ArrowDown", "ArrowDown", 40, None))
+        );
+        assert_eq!(named_key("space"), Some((" ", "Space", 32, Some(" "))));
+        // A key the build does not model is refused, not guessed at.
+        assert_eq!(named_key("F13"), None);
+        assert_eq!(named_key(""), None);
+    }
+
+    #[test]
+    fn key_events_send_text_on_a_character_key_and_none_on_the_rest() {
+        // Enter carries its "\r" on the keyDown so Chromium raises the keypress
+        // that submits a form; the keyUp never carries text. This is the exact
+        // contract the HIGH review finding turned on.
+        let enter = key_events("Enter").expect("Enter is a known key");
+        assert_eq!(enter.len(), 2);
+        assert_eq!(enter[0]["type"], json!("keyDown"));
+        assert_eq!(enter[0]["text"], json!("\r"));
+        assert_eq!(enter[0]["windowsVirtualKeyCode"], json!(13));
+        assert_eq!(enter[1]["type"], json!("keyUp"));
+        assert_eq!(enter[1].get("text"), None, "a keyUp must not carry text");
+
+        // Space is the other character key: keyDown carries a single space.
+        let space = key_events("space").expect("Space is a known key");
+        assert_eq!(space[0]["type"], json!("keyDown"));
+        assert_eq!(space[0]["text"], json!(" "));
+
+        // Tab produces no character, so it is a rawKeyDown with no text, or the
+        // page would receive a stray character where it expected a tab.
+        let tab = key_events("Tab").expect("Tab is a known key");
+        assert_eq!(tab[0]["type"], json!("rawKeyDown"));
+        assert_eq!(
+            tab[0].get("text"),
+            None,
+            "a non-character key sends no text"
+        );
+        assert_eq!(tab[1]["type"], json!("keyUp"));
+        assert_eq!(tab[1].get("text"), None);
+
+        assert!(key_events("F13").is_none(), "an unknown key has no events");
     }
 }
