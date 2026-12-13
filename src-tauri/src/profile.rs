@@ -1,3 +1,4 @@
+use crate::last_launch::LastLaunch;
 use crate::store;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 /// Launcher-side view of a profile (wraps raw FingerprintConfig JSON).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProfileMeta {
     pub id: String,
     pub name: String,
@@ -35,6 +36,16 @@ pub struct ProfileMeta {
     /// Whether a launch stops when the proxy exits from this computer's own IP.
     #[serde(default = "default_true")]
     pub leak_check: bool,
+    /// What the last launch resolved; None before the first launch.
+    #[serde(default)]
+    pub last_launch: Option<LastLaunch>,
+    /// Where a proxied profile leaves from, and the other profiles leaving
+    /// from the same IP. Only the interface list fills them, from the last
+    /// launches and the proxy tests.
+    #[serde(default)]
+    pub exit: Option<crate::last_launch::Exit>,
+    #[serde(default)]
+    pub shared_exit_with: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -93,6 +104,10 @@ pub struct StoredMeta {
     /// launch even when its proxy exits from this computer's own IP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leak_check: Option<bool>,
+    /// Owned by the launcher: written when the browser starts, carried through
+    /// edits. Absent until the first launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_launch: Option<LastLaunch>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -328,6 +343,7 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
         stored.meta.id.clear();
         // An imported profile always starts with the real-IP guard on.
         stored.meta.leak_check = None;
+        stored.meta.last_launch = None;
         let normalized = normalize_profile_name(stored_profile_name(stored))?;
         if existing
             .iter()
@@ -585,6 +601,9 @@ pub fn list_all() -> Result<Vec<ProfileMeta>> {
             extensions: stored.meta.extensions,
             tags: stored.meta.tags,
             leak_check: stored.meta.leak_check.unwrap_or(true),
+            last_launch: stored.meta.last_launch,
+            exit: None,
+            shared_exit_with: Vec::new(),
         });
     }
     // Pinned first, then newest-first by created_at; name fallback for same-second ties.
@@ -743,6 +762,12 @@ fn clear_noise_seeds(config: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 pub fn save_raw(stored: &mut StoredProfile) -> Result<()> {
+    save_record(stored, false)
+}
+
+/// `launching` is the launcher recording a launch: the only write allowed to
+/// bring its own `last_launch`.
+fn save_record(stored: &mut StoredProfile, launching: bool) -> Result<()> {
     let is_new = stored.meta.id.is_empty();
     if is_new {
         stored.meta.id = uuid::Uuid::new_v4().to_string();
@@ -757,6 +782,10 @@ pub fn save_raw(stored: &mut StoredProfile) -> Result<()> {
             stored.meta.pinned = existing.meta.pinned;
             stored.meta.tags = existing.meta.tags;
             stored.meta.leak_check = existing.meta.leak_check;
+            // Written at launch only; an edit never carries one of its own.
+            if !launching {
+                stored.meta.last_launch = existing.meta.last_launch;
+            }
             if stored.meta.folder.is_empty() {
                 stored.meta.folder = existing.meta.folder;
             }
@@ -834,14 +863,22 @@ pub fn add_runtime(id: &str, ms: u64) -> Result<()> {
     Ok(())
 }
 
-/// Touch last_launched_at; optionally switch bound proxy.
-pub fn touch_launched(id: &str, proxy_id: Option<String>) -> Result<()> {
+/// Touch last_launched_at and record what the launch resolved; optionally
+/// switch bound proxy.
+pub fn touch_launched(
+    id: &str,
+    proxy_id: Option<String>,
+    mut last_launch: LastLaunch,
+) -> Result<()> {
     let mut p = load_raw(id)?;
-    p.meta.last_launched_at = Some(chrono_now_iso());
+    let now = chrono_now_iso();
+    last_launch.resolved_at = now.clone();
+    p.meta.last_launched_at = Some(now);
+    p.meta.last_launch = Some(last_launch);
     if proxy_id.is_some() {
         p.meta.proxy_id = proxy_id;
     }
-    save_raw(&mut p)?;
+    save_record(&mut p, true)?;
     Ok(())
 }
 
@@ -856,6 +893,7 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
     let clone_name = next_available_clone_name(&old_name)?;
     src.meta.id.clear();
     src.meta.last_launched_at = None;
+    src.meta.last_launch = None;
     src.meta.created_at = None;
     src.meta.pinned = false;
     src.config
@@ -887,6 +925,9 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
         extensions: src.meta.extensions,
         tags: src.meta.tags,
         leak_check: src.meta.leak_check.unwrap_or(true),
+        last_launch: None,
+        exit: None,
+        shared_exit_with: Vec::new(),
     })
 }
 
@@ -1582,6 +1623,64 @@ mod tests {
         let mut batch = [incoming];
         prepare_import_batch(&mut batch).unwrap();
         assert_eq!(batch[0].meta.leak_check, None);
+    }
+
+    #[test]
+    fn a_record_without_a_last_launch_loads_and_is_written_back_without_one() {
+        let old: StoredProfile =
+            serde_json::from_str(r#"{"_meta":{"id":"x","leak_check":false},"name":"old"}"#)
+                .unwrap();
+        assert!(old.meta.last_launch.is_none());
+        let body = serde_json::to_string(&old).unwrap();
+        assert!(!body.contains("\"last_launch\""), "{body}");
+    }
+
+    #[test]
+    fn a_launch_is_recorded_and_edits_clones_and_imports_do_not_disturb_it() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let id = new_profile("Launched", &[]);
+        let resolved = LastLaunch {
+            timezone: "Pacific/Honolulu".into(),
+            exit_ip: "203.0.113.9".into(),
+            ..LastLaunch::default()
+        };
+        touch_launched(&id, None, resolved.clone()).unwrap();
+        let stored = load_raw(&id).unwrap();
+        let recorded = stored.meta.last_launch.clone().unwrap();
+        assert_eq!(recorded.timezone, resolved.timezone);
+        assert!(recorded.resolved_at.starts_with('@'));
+        assert_eq!(stored.meta.last_launched_at, Some(recorded.resolved_at));
+        assert_eq!(list_all().unwrap()[0].last_launch, stored.meta.last_launch);
+
+        // An edit that arrives without a record, or with a forged one, keeps ours.
+        let mut edit = load_raw(&id).unwrap();
+        edit.meta.last_launch = None;
+        edit.config.insert("notes".into(), "edited".into());
+        save_raw(&mut edit).unwrap();
+        assert_eq!(
+            load_raw(&id).unwrap().meta.last_launch,
+            stored.meta.last_launch
+        );
+        let mut forged = load_raw(&id).unwrap();
+        forged.meta.last_launch = Some(LastLaunch {
+            timezone: "Mars/Olympus".into(),
+            ..LastLaunch::default()
+        });
+        save_raw(&mut forged).unwrap();
+        assert_eq!(
+            load_raw(&id).unwrap().meta.last_launch,
+            stored.meta.last_launch
+        );
+
+        // A clone has not launched; an imported record never claims it did.
+        let copy = clone_profile(&id).unwrap();
+        assert!(copy.last_launch.is_none());
+        assert!(load_raw(&copy.id).unwrap().meta.last_launch.is_none());
+        let mut incoming = load_raw(&id).unwrap();
+        incoming.config.insert("name".into(), "Imported".into());
+        let mut batch = [incoming];
+        prepare_import_batch(&mut batch).unwrap();
+        assert!(batch[0].meta.last_launch.is_none());
     }
 
     #[test]

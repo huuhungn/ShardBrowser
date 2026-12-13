@@ -9,12 +9,13 @@ import { SelectField } from "../../../shared/ui/SelectField";
 import { ColorSwatches } from "../../../shared/ui/ColorSwatches";
 import { ExtensionPicker } from "./ExtensionPicker";
 import { ProxySelect } from "./ProxySelect";
+import { ResolvedExit, ResolvedFacts, ResolvedHint } from "./ResolvedHint";
 import { HOST_OS } from "../../../shared/lib/utils";
 import {
-  AUTO_TZ, TIMEZONES, locales,
+  AUTO_TZ, AUTO_LANG, TIMEZONES, locales,
   MEMORY_OPTIONS, CPU_OPTIONS, MEDIA_COUNT_OPTIONS, OS_OPTIONS,
 } from "../../../shared/constants";
-import type { ProfileForm, GeoMode, WebRtcMode } from "../../../entities/profile";
+import type { ProfileForm, GeoMode, LastLaunch, WebRtcMode } from "../../../entities/profile";
 import type { FingerprintEntry } from "../../../entities/fingerprint";
 import type { ProxyEntry } from "../../../entities/proxy";
 import { claimsMobile, enrichPicksForPreset } from "../../../entities/profile";
@@ -31,11 +32,13 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 }
 
 export function InlineEditor({
-  draft, setDraft, proxies, fingerprints, onSave, onCancel, error,
+  draft, setDraft, proxies, fingerprints, onSave, onCancel, error, lastLaunch,
 }: {
   draft: ProfileForm;
   setDraft: (f: ProfileForm) => void;
   proxies: ProxyEntry[];
+  /// What the profile's last launch resolved; absent before its first launch.
+  lastLaunch?: LastLaunch | null;
   fingerprints: FingerprintEntry[];
   onSave: () => void;
   /// Save rejection to show inline; the toast alone is too easy to miss.
@@ -45,6 +48,15 @@ export function InlineEditor({
   const t = useT();
   const f = draft;
   const u = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => setDraft({ ...f, [k]: v });
+  const isNew = !f.id;
+  const ll = lastLaunch ?? null;
+  // A new profile that gets a proxy starts with everything the proxy can decide
+  // on auto; an existing profile keeps what it has.
+  const pickProxy = (id: string | null) =>
+    setDraft(isNew && id
+      ? { ...f, proxy_id: id, timezone: AUTO_TZ, language: AUTO_LANG, geo_mode: "auto" }
+      : { ...f, proxy_id: id });
+  const geoText = (lat: number, lng: number) => `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
 
   // OS filter init from bound fingerprint's platform; new profile uses host OS.
   const currentFp = fingerprints.find((x) => x.id === f.gpu_preset_id);
@@ -170,14 +182,32 @@ export function InlineEditor({
             />
           </div>
 
-          <label className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("profile.proxy")}</span>
-            <ProxySelect
-              value={f.proxy_id}
-              proxies={proxies}
-              onChange={(id) => u("proxy_id", id)}
-            />
-          </label>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex flex-col gap-1">
+              <span className="text-label-base font-medium text-text-strong-900">{t("profile.proxy")}</span>
+              <ProxySelect
+                value={f.proxy_id}
+                proxies={proxies}
+                onChange={pickProxy}
+              />
+            </label>
+            {isNew && !f.proxy_id && proxies.length > 0 && (
+              <div className="flex flex-col gap-1.5" data-testid="new-profile-proxy-picks">
+                <p className="m-0 text-paragraph-xs text-text-soft-400">{t("profile.noProxyHint")}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {proxies.slice(0, 4).map((p) => (
+                    <Button key={p.id} variant="neutral" mode="stroke" size="xsmall" onClick={() => pickProxy(p.id)}>
+                      {t("profile.useSavedProxy", { name: p.name || `${p.host}:${p.port}` })}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {isNew && f.proxy_id && (
+              <p className="m-0 text-paragraph-xs text-text-soft-400">{t("profile.newProxyHint")}</p>
+            )}
+            {ll && <ResolvedExit last={ll} />}
+          </div>
 
           <ColorSwatches
             label={t("profile.colour")}
@@ -211,6 +241,25 @@ export function InlineEditor({
                 options={locales(t).map((l) => ({ value: l.code, label: l.label }))}
               />
             </label>
+          </div>
+          <div className="-mt-2 flex flex-col gap-1" data-testid="resolved-values">
+            <ResolvedHint
+              label={t("profile.timezone")}
+              auto={f.timezone === AUTO_TZ}
+              current={f.timezone}
+              resolved={ll?.timezone}
+              viaProxy={!!f.proxy_id}
+              launched={!!ll}
+            />
+            <ResolvedHint
+              label={t("common.language")}
+              auto={f.language === AUTO_LANG}
+              current={f.language}
+              resolved={ll?.locale}
+              viaProxy={!!f.proxy_id}
+              launched={!!ll}
+            />
+            {ll && <ResolvedFacts last={ll} />}
           </div>
 
           <div className="mt-1.5">
@@ -309,6 +358,14 @@ export function InlineEditor({
               <NumField label={t("profile.accuracyM")} value={f.geo_accuracy} onChange={(v) => u("geo_accuracy", v)} />
             </div>
           )}
+          <ResolvedHint
+            label={t("profile.geolocation")}
+            auto={f.geo_mode === "auto"}
+            current={geoText(f.geo_lat, f.geo_lng)}
+            resolved={ll?.latitude != null && ll?.longitude != null ? geoText(ll.latitude, ll.longitude) : null}
+            viaProxy={!!f.proxy_id}
+            launched={!!ll}
+          />
 
           <div className="mt-2.5">
             <SectionHeading>{t("profile.mediaDevices")}</SectionHeading>

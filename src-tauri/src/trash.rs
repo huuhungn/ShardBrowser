@@ -239,6 +239,9 @@ pub fn restore(id: &str) -> Result<profile::ProfileMeta> {
         extensions: stored.meta.extensions.clone(),
         tags: stored.meta.tags.clone(),
         leak_check: stored.meta.leak_check.unwrap_or(true),
+        last_launch: stored.meta.last_launch.clone(),
+        exit: None,
+        shared_exit_with: Vec::new(),
     })
 }
 

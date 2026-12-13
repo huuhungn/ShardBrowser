@@ -42,6 +42,12 @@ export function ProfileRow({ profile, proxy, onMenu }: {
   const copyDevToolsInspectUrl = useProfile((s) => s.copyDevToolsInspectUrl);
   const bringVerificationToFront = useProfile((s) => s.bringVerificationToFront);
   const launchError = useProfile((s) => s.launchError[p.id]);
+  // Names of the other profiles on this profile's exit IP; "" when it is alone.
+  const sharedWith = useProfile((s) => p.shared_exit_with
+    .map((id) => s.profiles.find((x) => x.id === id)?.name ?? id)
+    .join(", "));
+  // Where the traffic really leaves: the last launch or proxy test, else the proxy's label.
+  const exitCc = (p.exit?.country || proxy?.country || "").toUpperCase();
 
   // Shift-presses are handled in mousedown only: a click on the checkbox's
   // <label> reaches the row twice, and applying the range twice would undo it.
@@ -225,13 +231,28 @@ export function ProfileRow({ profile, proxy, onMenu }: {
                 {proxy.kind.toUpperCase()}
               </Badge>
               <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                {proxy.country && (
-                  <>
-                    <CountryFlag cc={proxy.country} />
-                    <span className="inline-block rounded-4 bg-bg-weak-50 px-1.5 py-0.5 text-[10.5px] font-bold tracking-[0.5px] text-text-sub-600">{proxy.country}</span>
-                  </>
+                {exitCc && (
+                  <span
+                    className="flex items-center gap-1.5"
+                    data-testid="row-exit-country"
+                    title={p.exit ? t("profileTable.exitIp", { ip: p.exit.ip }) : undefined}
+                  >
+                    <CountryFlag cc={exitCc} />
+                    <span className="inline-block rounded-4 bg-bg-weak-50 px-1.5 py-0.5 text-[10.5px] font-bold tracking-[0.5px] text-text-sub-600">{exitCc}</span>
+                  </span>
                 )}
                 <span className="mono small min-w-0 truncate text-text-sub-600" title={`${proxy.host}:${proxy.port}`}>{proxy.host}:{proxy.port}</span>
+                {sharedWith && (
+                  <Badge
+                    color="warning"
+                    variant="lighter"
+                    size="small"
+                    data-testid="row-shared-exit"
+                    title={t("profileTable.sharedExitHint", { ip: p.exit?.ip ?? "", names: sharedWith })}
+                  >
+                    {t("profileTable.sharedExit")}
+                  </Badge>
+                )}
               </span>
             </div>
           ) : <span className="text-paragraph-xs text-text-soft-400">{t("profileTable.direct")}</span>}

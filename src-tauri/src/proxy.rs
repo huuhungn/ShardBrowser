@@ -1128,6 +1128,33 @@ pub fn history(proxy_id: &str) -> Result<Vec<TestSnapshot>> {
     Ok(hs.by_proxy.get(proxy_id).cloned().unwrap_or_default())
 }
 
+/// Proxy id -> the exit of its latest test that connected, one history read for
+/// all of them.
+pub fn latest_exits() -> std::collections::HashMap<String, crate::last_launch::Exit> {
+    let Ok(hs) = load_history() else {
+        return Default::default();
+    };
+    hs.by_proxy
+        .into_iter()
+        .filter_map(|(id, snaps)| {
+            let last = snaps.into_iter().next_back()?;
+            let connected = match last.status {
+                Some(status) => status != TestStatus::Failed,
+                None => last.tcp_ms.is_some(),
+            };
+            (connected && !last.ip.is_empty()).then(|| {
+                (
+                    id,
+                    crate::last_launch::Exit {
+                        ip: last.ip,
+                        country: last.country_code.to_ascii_uppercase(),
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
 pub fn latest_test(proxy_id: &str) -> Option<TestSnapshot> {
     load_history()
         .ok()

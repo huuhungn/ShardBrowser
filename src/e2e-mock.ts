@@ -13,6 +13,24 @@ type Profile = {
   total_runtime_ms: number;
   tags: string[];
   leak_check: boolean;
+  last_launch: LastLaunch | null;
+  exit: { ip: string; country: string } | null;
+  shared_exit_with: string[];
+};
+
+type LastLaunch = {
+  resolved_at: string;
+  source: string;
+  proxy_id: string;
+  timezone: string;
+  locale: string;
+  icu_locale: string;
+  languages: string[];
+  voices: string[];
+  latitude: number | null;
+  longitude: number | null;
+  exit_ip: string;
+  exit_country: string;
 };
 
 type Proxy = {
@@ -47,6 +65,9 @@ const fixtureProfiles: Profile[] = [
     total_runtime_ms: 120_000,
     tags: [],
     leak_check: true,
+    last_launch: null,
+    exit: null,
+    shared_exit_with: [],
   },
   {
     id: "profile-beta",
@@ -60,9 +81,62 @@ const fixtureProfiles: Profile[] = [
     total_runtime_ms: 0,
     tags: [],
     leak_check: true,
+    last_launch: null,
+    exit: null,
+    shared_exit_with: [],
   },
 ];
-const profiles = scenario === "profiles-empty" ? [] : fixtureProfiles;
+
+// "proxy-ux": what the launcher shows once launches and proxy tests have
+// happened. Alpha (auto fields) and Gamma (fixed fields) leave from one IP;
+// Beta has no proxy.
+const SHARED_EXIT = "198.51.100.7";
+const launched = (over: Partial<LastLaunch>): LastLaunch => ({
+  resolved_at: "@1767225600",
+  source: "proxy-live",
+  proxy_id: "proxy-us",
+  timezone: "Pacific/Honolulu",
+  locale: "en-US",
+  icu_locale: "en-US",
+  languages: ["en-US", "en"],
+  voices: ["Microsoft Zira - English (United States)"],
+  latitude: 21.31,
+  longitude: -157.86,
+  exit_ip: SHARED_EXIT,
+  exit_country: "US",
+  ...over,
+});
+const proxyUxProfiles: Profile[] = [
+  {
+    ...fixtureProfiles[0],
+    last_launch: launched({}),
+    exit: { ip: SHARED_EXIT, country: "US" },
+    shared_exit_with: ["profile-gamma"],
+  },
+  fixtureProfiles[1],
+  {
+    ...fixtureProfiles[0],
+    id: "profile-gamma",
+    name: "Gamma Fixed Locale",
+    pinned: false,
+    proxy_id: "proxy-hma",
+    last_launch: launched({
+      proxy_id: "proxy-hma", timezone: "Europe/Berlin", locale: "de-DE", icu_locale: "de-DE",
+      languages: ["de-DE", "de"], exit_country: "DE", latitude: null, longitude: null,
+      voices: [], source: "cached-snapshot",
+    }),
+    exit: { ip: SHARED_EXIT, country: "DE" },
+    shared_exit_with: ["profile-alpha"],
+  },
+];
+// What the editor reads back for each profile: Alpha leaves everything on
+// auto, Gamma fixes timezone and language to values the launch did not use.
+const storedLocale: Record<string, { timezone: string; language: string }> = {
+  "profile-gamma": { timezone: "Europe/Warsaw", language: "pl-PL" },
+};
+const profiles = scenario === "profiles-empty" ? []
+  : scenario === "proxy-ux" ? proxyUxProfiles
+    : fixtureProfiles;
 
 // Tags behave like the launcher's: names on each profile, colors on the side,
 // kept in sessionStorage so a reload shows what was saved.
@@ -122,7 +196,29 @@ const proxies: Proxy[] = scenario === "proxies-empty" ? [] : [
     country: "US",
     notes: "RFC 5737 test-net address",
   },
+  ...(scenario === "proxy-ux" ? [{
+    id: "proxy-hma",
+    name: "HMA Germany",
+    kind: "socks5" as const,
+    host: "203.0.113.20",
+    port: 1081,
+    username: "",
+    password: "",
+    country: "DE",
+    notes: "",
+  }] : []),
 ];
+
+// "proxy-ux": the latest test of each proxy, the way proxy_last_test returns it.
+const testedSnapshot = (ip: string, country_code: string, country: string, city: string) => ({
+  first_seen: "@1767225000", last_seen: "@1767225600", ip, country_code, country, region: "",
+  city, isp: "Fixture ISP", timezone: "", latitude: 0, longitude: 0, tcp_ms: 40, udp_ms: 55,
+  udp_error: null, provider: "fixture", status: "working", attempts: 1,
+});
+const proxySnapshots: Record<string, ReturnType<typeof testedSnapshot>> = scenario === "proxy-ux" ? {
+  "proxy-us": testedSnapshot("203.0.113.10", "US", "United States", "New York"),
+  "proxy-hma": testedSnapshot(SHARED_EXIT, "DE", "Germany", "Frankfurt"),
+} : {};
 
 const settings = {
   browser_path: null,
@@ -319,11 +415,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         },
         name: profile.name,
         notes: profile.notes,
+        timezone: storedLocale[profile.id]?.timezone ?? "auto",
         navigator: {
           user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/148.0.0.0 Safari/537.36",
           hardware_concurrency: 8,
           device_memory: 16,
-          language: "auto",
+          language: storedLocale[profile.id]?.language ?? "auto",
         },
         custom_fonts: {
           mode: "append",
@@ -338,6 +435,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       const stored = (payload as { payload?: Record<string, unknown> } | undefined)?.payload ?? {};
       document.documentElement.dataset.e2eSavedCustomFonts = JSON.stringify(stored.custom_fonts ?? null);
       const meta = (stored._meta ?? {}) as { id?: string; proxy_id?: string | null };
+      document.documentElement.dataset.e2eSavedLocale = JSON.stringify({
+        proxy_id: meta.proxy_id ?? null,
+        timezone: stored.timezone ?? null,
+        language: (stored.navigator as { language?: string } | undefined)?.language ?? null,
+        geolocation: stored.geolocation ?? null,
+      });
       // As prepare_profile_name_for_save: no two profiles share a name, case aside.
       if (typeof stored.name === "string" && profiles.some((p) => p.id !== meta.id && same(p.name, stored.name as string))) {
         throw new Error(`[[shardx:profile.nameTaken|name=${stored.name}]]`);
@@ -350,7 +453,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         proxy_id: meta.proxy_id ?? null,
       };
       // A new profile is listed from now on, as the launcher's would be.
-      if (!meta.id) profiles.push({ ...saved, pinned: false, folder: "", tags: [], leak_check: true });
+      if (!meta.id) {
+        profiles.push({
+          ...saved, pinned: false, folder: "", tags: [], leak_check: true,
+          last_launch: null, exit: null, shared_exit_with: [],
+        });
+      }
       return saved;
     }
     case "profile_delete": {
@@ -370,8 +478,15 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     }
     case "profile_bind_proxy":
       return null;
+    case "proxy_full_test": {
+      // A fresh test lands on a new address, so the row has to show the new one.
+      const entry = (payload as { entry: Proxy }).entry;
+      const fresh = testedSnapshot("203.0.113.55", "US", "United States", "Chicago");
+      proxySnapshots[entry.id] = fresh;
+      return fresh;
+    }
     case "proxy_last_test":
-      return null;
+      return proxySnapshots[(payload as { id?: string } | undefined)?.id ?? ""] ?? null;
     case "settings_get":
       return settings;
     case "settings_load_error":

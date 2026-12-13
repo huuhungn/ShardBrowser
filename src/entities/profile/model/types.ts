@@ -23,6 +23,33 @@ export type ProfileMeta = {
   tags: string[];
   /// A proxied profile does not start when its proxy exits from this computer's own IP.
   leak_check: boolean;
+  /// What the last launch resolved; null before the first launch.
+  last_launch: LastLaunch | null;
+  /// Where a proxied profile leaves from: the last launch's exit through its
+  /// current proxy, else that proxy's latest test. Null for a direct profile.
+  exit: { ip: string; country: string } | null;
+  /// Ids of the other profiles that leave from this profile's exit IP.
+  shared_exit_with: string[];
+};
+
+/// What a launch settled, as the page saw it: the stored template can say
+/// "auto", this is what that became. Fields are empty when unknown.
+export type LastLaunch = {
+  resolved_at: string;
+  /// proxy-live | cached-snapshot | country-tag | direct-live | host | "" (nothing was auto).
+  source: string;
+  proxy_id: string;
+  timezone: string;
+  locale: string;
+  icu_locale: string;
+  languages: string[];
+  /// Names of the local speech voices the page can list.
+  voices: string[];
+  latitude: number | null;
+  longitude: number | null;
+  exit_ip: string;
+  /// ISO 3166-1 alpha-2, upper case.
+  exit_country: string;
 };
 
 export type ProfileForm = {
