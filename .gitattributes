@@ -1,6 +1,8 @@
 # rust-anything hashes each recorded case byte for byte: keep them as recorded.
 rust/app-cases/** -text
 rust/app/vendor/** -text
+# Sent as the initialize instructions and compared byte for byte in the HTTP goldens.
+rust/app/instructions.txt text eol=lf
 
 # The legacy backup fixture is opened byte for byte as recorded.
 shared/tests/fixtures/*.shxbak -text
