@@ -23,6 +23,12 @@
 - Changed: when the system has disabled or removed the login entry (for example in
   Task Manager), Settings says so instead of showing it as never registered, and
   shows "Checking" rather than "not registered" while the status loads.
+- Fixed: saving Settings after "Regenerate token" no longer writes the old API secret back
+  (which revived a revoked token after a restart). The secret is not sent to the page at all.
+- Fixed: a startup change made through the API while Settings is open is now picked up by
+  the page, and no longer overwritten by the next save.
+- Changed: when the system has switched the login entry off, Settings offers a "Re-register"
+  button; turning the switch off and on again could never fix it.
 
 ## v2.15.0
 
