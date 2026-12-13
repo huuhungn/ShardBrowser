@@ -112,14 +112,14 @@ fn a_profile_survives_backup_and_restore_byte_for_byte() {
     for ((kb, vb), (_, va)) in pb.iter().zip(pa.iter()) {
         assert_eq!(vb, va, "content differs for {kb}");
     }
-    // `Local State` at the destination must be the destination's own, never a
-    // copy of the source's: unpack carries over the live file, and on Windows
-    // mints one so cookies can be re-sealed with this machine's key.
+    // The source's `Local State` file is never copied into the backup: unpack carries over the
+    // live file, and on Windows mints one and wraps the profile's key into it for this user,
+    // so the bytes always differ. (The key itself travels, but only inside the sealed payload.)
     if dst.join("Local State").exists() {
         assert_ne!(
             fs::read(dst.join("Local State")).unwrap(),
             fs::read(src.join("Local State")).unwrap(),
-            "the source machine key must not travel in a backup"
+            "the source machine's Local State file must not travel in a backup"
         );
     }
     assert!(
@@ -290,5 +290,27 @@ fn two_backups_of_the_same_profile_differ() {
         backup_file::restore(&b, &base.join("db"), PASSPHRASE).is_ok(),
         "second backup must still open"
     );
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A backup written before the os_crypt key was carried (fixture recorded with the previous
+/// build) must still open, and its cookie must still come back readable under this machine's key.
+#[test]
+fn a_backup_written_before_the_key_travelled_still_restores() {
+    use shardx_core::{cookies, LocalCrypt};
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-v1.shxbak");
+    let base = scratch("legacy");
+    let dst = base.join("dst");
+
+    backup_file::restore(&fixture, &dst, "legacy-fixture-passphrase").expect("restore legacy");
+
+    assert_eq!(
+        fs::read(dst.join("Default/Preferences")).unwrap(),
+        br#"{"profile":{"name":"legacy"}}"#
+    );
+    let crypt = LocalCrypt::open(&dst).unwrap();
+    let got = cookies::read(&cookies::cookies_db_path(&dst), &crypt).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].value, "LEGACY-COOKIE-VALUE");
     let _ = fs::remove_dir_all(&base);
 }

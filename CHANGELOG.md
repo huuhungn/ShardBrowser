@@ -5,6 +5,13 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: restoring an encrypted profile backup on another Windows machine or user now
+  brings back everything Chromium sealed with the profile's key, not only the cookies,
+  saved passwords and cards the launcher re-keys itself (for example extension cookies
+  and sign-in tokens). The backup carries the profile's os_crypt key inside its
+  encrypted payload and the restore wraps it again for the new user; the key is never
+  written in the clear or logged. Backups made before this change still restore as
+  before. Idea from CarterLeeAlt/ShardBrowser (MIT), reimplemented.
 
 ## v2.15.0
 

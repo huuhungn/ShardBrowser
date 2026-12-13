@@ -108,7 +108,7 @@ fn seal_with_fkek(
     fkek: &[u8; 32],
     salt: [u8; BACKUP_SALT_LEN],
 ) -> Result<SealedProfile> {
-    let plaintext = snapshot::pack(udd).context("pack profile for backup")?;
+    let plaintext = snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?;
     let fkek = *fkek;
 
     // Per-backup secrets, all from the OS CSPRNG. None of these are reused
@@ -280,6 +280,40 @@ mod tests {
     fn sample_profile(dir: &Path) {
         fs::create_dir_all(dir.join("Default")).expect("mkdir");
         fs::write(dir.join("Default").join("Preferences"), b"{\"k\":1}").expect("write");
+    }
+
+    /// A backup carries the profile's os_crypt key inside the sealed payload only, and the
+    /// restore wraps it for this user: raw data the profile sealed opens, and no byte of the
+    /// key sits in the backup file or in the restored tree.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_backup_carries_the_os_crypt_key_only_inside_the_seal() {
+        use crate::oscrypt::LocalCrypt;
+        let tmp = std::env::temp_dir().join(format!("shx-backup-key-{}", std::process::id()));
+        let (src, dst) = (tmp.join("src"), tmp.join("dst"));
+        let _ = fs::remove_dir_all(&tmp);
+        sample_profile(&src);
+        let crypt = LocalCrypt::open(&src).expect("source key");
+        let key = crypt.portable_key().expect("a Windows key").key.clone();
+        let raw = crypt.encrypt_secret(b"raw-sign-in-token");
+        fs::write(src.join("Default").join("raw.bin"), &raw).expect("write raw");
+        fs::create_dir_all(&dst).expect("mkdir");
+        LocalCrypt::open(&dst).expect("a key of the destination's own");
+
+        let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        assert!(
+            !sealed.bytes.windows(key.len()).any(|w| w == key.as_slice()),
+            "the key must not be readable in the file"
+        );
+        open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
+
+        let restored = LocalCrypt::open(&dst).expect("restored key");
+        assert_eq!(restored.portable_key().unwrap().key, key);
+        assert_eq!(
+            restored.decrypt_secret(&raw).as_deref(),
+            Some(&b"raw-sign-in-token"[..])
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     /// A backup opens with its passphrase and with no other.
