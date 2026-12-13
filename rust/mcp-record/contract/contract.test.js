@@ -51,6 +51,15 @@ test("stdio server exposes the versioned ShardX tool contract", async () => {
     const lines = (await readFile(recorded, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
     const order = lines.find((l) => l.id === 1).result.tools.map((t) => t.name);
     assert.deepEqual(tools.map((t) => t.name), order);
+    for (const tool of tools) {
+      const a = tool.annotations;
+      assert(a?.title, `${tool.name} has no annotations`);
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+        assert.equal(typeof a[hint], "boolean", `${tool.name}.${hint}`);
+      }
+    }
+    assert.equal(tools.find((t) => t.name === "list_profiles").annotations.readOnlyHint, true);
+    assert.equal(tools.find((t) => t.name === "delete_profile").annotations.destructiveHint, true);
     for (const name of [
       "health_check",
       "startup_status",
