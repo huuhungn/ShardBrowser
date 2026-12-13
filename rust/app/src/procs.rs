@@ -112,14 +112,22 @@ fn spawn_code(e: &std::io::Error) -> &'static str {
 }
 
 fn launcher_data_dir() -> String {
-    let var = |k| std::env::var(k).ok().filter(|v| !v.is_empty());
+    data_dir_from(|k| std::env::var(k).ok())
+}
+
+/// The launcher's `dirs::config_dir()`: on Linux `$XDG_CONFIG_HOME` when absolute, else
+/// `~/.config` (not `~/.local/share`, where the Node server looked and never found a profile).
+fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> String {
+    let var = |k| env(k).filter(|v| !v.is_empty());
     let home = || var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
     if cfg!(windows) {
         var("APPDATA").unwrap_or_else(|| format!("{}\\AppData\\Roaming", home()))
     } else if cfg!(target_os = "macos") {
         format!("{}/Library/Application Support", home())
     } else {
-        var("XDG_DATA_HOME").unwrap_or_else(|| format!("{}/.local/share", home()))
+        var("XDG_CONFIG_HOME")
+            .filter(|v| v.starts_with('/'))
+            .unwrap_or_else(|| format!("{}/.config", home()))
     }
 }
 
@@ -345,6 +353,36 @@ mod tests {
             ),
         ];
         assert_eq!(stale(&others, &[], &dir), [6.0, 7.0]);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn linux_data_dir_is_the_launchers_config_dir() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(
+            data_dir_from(env(&[("HOME", "/home/u")])),
+            "/home/u/.config"
+        );
+        assert_eq!(
+            data_dir_from(env(&[("HOME", "/home/u"), ("XDG_CONFIG_HOME", "/x/cfg")])),
+            "/x/cfg"
+        );
+        // dirs ignores a relative XDG path, and XDG_DATA_HOME never applied.
+        assert_eq!(
+            data_dir_from(env(&[
+                ("HOME", "/home/u"),
+                ("XDG_CONFIG_HOME", "rel"),
+                ("XDG_DATA_HOME", "/x/data"),
+            ])),
+            "/home/u/.config"
+        );
     }
 
     #[test]
