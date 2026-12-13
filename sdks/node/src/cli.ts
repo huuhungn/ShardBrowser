@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 // `shardx` command line: fetch the engine ahead of the first launch.
 //   shardx install [--force] [--cache-dir DIR]
+//   shardx launcher <health|profiles|running|start <id>|stop <id>>
 // Useful in a Docker image, where the first launch should not be the one that
 // downloads several hundred megabytes.
 import { Runtime } from "./runtime.js";
+import { launcherCommand } from "./launcher.js";
 
-const USAGE = "usage: shardx install [--force] [--cache-dir DIR]";
+const USAGE =
+  "usage: shardx install [--force] [--cache-dir DIR]\n" +
+  "       shardx launcher <health|profiles|running|start <id>|stop <id>>";
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === "launcher") return launcherCommand(rest);
   if (command !== "install") {
     console.error(USAGE);
     return 2;

@@ -322,6 +322,36 @@ npx shardx install --force     # download again even when up to date
 npx shardx install --cache-dir /opt/shardx
 ```
 
+## Control a running Launcher (`shardx launcher`)
+
+The rest of this SDK is independent of the desktop Launcher. This one command
+group is the exception: it talks to a **running** ShardX Launcher over its
+local Automation API (`127.0.0.1:<api_port>`) so you can drive profiles from a
+shell.
+
+```bash
+npx shardx launcher health          # GET /health — prints name + version (no auth)
+npx shardx launcher profiles        # list profiles as "<id>\t<name>"
+npx shardx launcher running         # running profiles as "<id>\tpid=<pid>"
+npx shardx launcher start <id>      # launch a profile, prints its pid
+npx shardx launcher stop  <id>      # stop a profile
+```
+
+It reads `api_port` and `api_secret` from the Launcher's `settings.json`
+(read-only) and mints a short-lived JWT to authenticate — the secret and the
+token are never printed. The settings file is resolved per OS the same way the
+app writes it:
+
+| OS      | Path                                                        |
+| ------- | ----------------------------------------------------------- |
+| Windows | `%APPDATA%\shardx-launcher\settings.json`                   |
+| macOS   | `~/Library/Application Support/shardx-launcher/settings.json` |
+| Linux   | `$XDG_CONFIG_HOME/shardx-launcher/settings.json` (or `~/.config/...`) |
+
+Enable the Automation API in the Launcher's **Settings** first. If the
+Launcher is not running, or the settings file is missing, the command prints an
+actionable error naming that path and exits non-zero.
+
 ## Update the runtime
 
 The SDK auto-checks remote etags on the first `session`/`launch`/`listProfiles`
