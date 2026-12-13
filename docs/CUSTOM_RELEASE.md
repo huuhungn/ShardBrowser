@@ -1,6 +1,6 @@
 # Custom integration release
 
-The fork release workflow builds the three Launcher platforms and packages the
+The fork release workflow builds the Windows x64 Launcher and packages the
 matching `mcp/` source as `ShardX-MCP.tar.gz`. Launcher Settings downloads that
 asset from:
 
@@ -16,8 +16,9 @@ not exactly match `v<package version>`.
 The MCP archive is also gated by exact entry equality against
 `scripts/stage-mcp-release.mjs`: missing, duplicate, nested-extra, and other
 unexpected entries fail before checksums, provenance, or publication. It holds
-the `shardx-mcp` front door each build job compiles for its platform (Linux and
-Windows) next to the MCP source; those binaries ship only inside the archive.
+the `shardx-mcp` front door compiled for both platforms — the Windows build job
+produces `shardx-mcp.exe`, the `build-mcp-linux` job produces `shardx-mcp` —
+next to the MCP source; those binaries ship only inside the archive.
 
 ## Updater signing inputs
 
@@ -32,11 +33,11 @@ key embedded in `src-tauri/tauri.conf.json` before native builds start. Each
 platform updater bundle then receives a matching `.sig`, and `latest.json`
 publishes those signatures for the in-app updater.
 
-This follows the Youwee-style release model: Windows installers and portable
-executables are intentionally **not Authenticode-signed**. Windows can show
-SmartScreen or **Unknown Publisher** during a manual install. A `.exe.sig` or
-`.msi.sig` is a Tauri updater signature; it verifies update bytes inside the
-app and does not establish a trusted Windows publisher.
+This follows the Youwee-style release model: the Windows NSIS setup installer is
+intentionally **not Authenticode-signed**. Windows can show SmartScreen or
+**Unknown Publisher** during a manual install. The `.exe.sig` is a Tauri updater
+signature; it verifies update bytes inside the app and does not establish a
+trusted Windows publisher.
 
 ## Internal and public runs
 
@@ -47,9 +48,10 @@ app and does not establish a trusted Windows publisher.
   requested tag does not match the package versions, and artifact names include
   the tag to avoid confusing multiple internal builds.
 - **Public release:** push a version tag such as `v0.1.29`, or manually run the
-  workflow with `publish_release` enabled. The release receives native bundles,
-  `ShardX-MCP.tar.gz`, `SHA256SUMS.txt`, and GitHub build-provenance
-  attestations.
+  workflow with `publish_release` enabled. The release receives exactly five
+  assets: the Windows NSIS setup installer and its `.sig`, `latest.json`,
+  `ShardX-MCP.tar.gz`, `SHA256SUMS.txt`, and a GitHub build-provenance
+  attestation.
 
 Do not create a release tag until the updater signing secrets are configured.
 The workflow intentionally blocks artifacts that are missing updater
