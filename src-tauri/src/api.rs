@@ -145,6 +145,10 @@ fn profile_api_error(error: anyhow::Error, fallback: StatusCode) -> ApiError {
             crate::profile::ProfileErrorKind::InvalidName
             | crate::profile::ProfileErrorKind::NameConflict,
         ) => StatusCode::BAD_REQUEST,
+        // The profile is fine; this engine cannot start it, which is a state to change, not a bad request.
+        None if crate::errcode::has_code(&format!("{error:#}"), "launch.linuxProxyEngineCrash") => {
+            StatusCode::CONFLICT
+        }
         None => fallback,
     };
     err(status, error.to_string())
@@ -557,6 +561,15 @@ mod temp_profile_tests {
             axum::http::StatusCode::CONFLICT
         );
         drop(claim);
+    }
+
+    #[test]
+    fn the_linux_proxy_engine_block_answers_conflict() {
+        let blocked = anyhow::anyhow!(crate::errcode::code("launch.linuxProxyEngineCrash"));
+        assert_eq!(
+            super::profile_api_error(blocked, axum::http::StatusCode::INTERNAL_SERVER_ERROR).0,
+            axum::http::StatusCode::CONFLICT
+        );
     }
 
     fn operation_block<'a>(spec: &'a str, start: &str, end: &str) -> &'a str {

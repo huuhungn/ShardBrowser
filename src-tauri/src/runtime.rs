@@ -19,7 +19,7 @@ const PUB_BASE: &str = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
 const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/huuhungn/ShardBrowser/main/runtime.json";
 /// Chromium version baked into the current bundle (used for Mac Framework path).
-pub const CHROMIUM_VERSION: &str = "158.0.8127.36";
+pub const CHROMIUM_VERSION: &str = "159.0.8154.58";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ArchiveSpec {
@@ -223,6 +223,22 @@ fn installed_engine_build(local: &Manifest) -> Option<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     from_disk.or_else(|| local.installed_engine_build.clone())
+}
+
+/// Build stamp of the engine on disk: a rebuild of the same Chromium has its own.
+pub fn engine_build() -> Option<String> {
+    installed_engine_build(&load_manifest())
+}
+
+/// The version an install records and migrates profiles to: the manifest's, else
+/// the engine already on disk (a launcher newer than its engine must not label
+/// it with its own constant), else the constant.
+fn target_version(manifest: &RemoteManifest, local: &Manifest) -> String {
+    manifest
+        .chromium_version
+        .clone()
+        .or_else(|| effective_installed_version(local))
+        .unwrap_or_else(|| CHROMIUM_VERSION.to_string())
 }
 
 fn effective_installed_version(local: &Manifest) -> Option<String> {
@@ -935,6 +951,7 @@ pub async fn runtime_install(window: Window, force: bool) -> Result<RuntimeStatu
     let installed_now = binary_path().map(|p| p.exists()).unwrap_or(false);
     let local = load_manifest();
     let manifest = fetch_manifest().await;
+    let target_ver = target_version(&manifest, &local);
 
     // Refused rather than installed: this build could not configure it.
     if engine_needs_newer_launcher(&manifest) {
@@ -1019,10 +1036,6 @@ pub async fn runtime_install(window: Window, force: bool) -> Result<RuntimeStatu
     // Migrate already-created profiles AND the fingerprint library (incl.
     // user-added) to the new engine descriptor (UA + client_hints incl. grease).
     // Runs only when the version-or-grease signature changed since last time.
-    let target_ver = manifest
-        .chromium_version
-        .clone()
-        .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
     let sig = migration_signature(&target_ver, &manifest);
     let mut migrated = true;
     if local.applied_signature.as_deref() != Some(sig.as_str()) {
@@ -1811,6 +1824,21 @@ mod tests {
         assert_eq!(framework_version(&dir), None, "two versions: not a guess");
         assert_eq!(framework_version(&dir.join("missing")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_install_without_a_manifest_keeps_the_version_on_disk() {
+        let on_disk = Manifest {
+            installed_chromium_version: Some("158.0.8127.36".into()),
+            ..Manifest::default()
+        };
+        let silent = RemoteManifest::default();
+        assert_eq!(target_version(&silent, &on_disk), "158.0.8127.36");
+        let named = RemoteManifest {
+            chromium_version: Some("159.0.8154.58".into()),
+            ..RemoteManifest::default()
+        };
+        assert_eq!(target_version(&named, &on_disk), "159.0.8154.58");
     }
 
     #[test]

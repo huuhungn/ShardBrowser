@@ -21,7 +21,7 @@ from typing import Callable, Optional
 import httpx
 
 PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev"
-CHROMIUM_VERSION = "158.0.8127.36"
+CHROMIUM_VERSION = "159.0.8154.58"
 # This SDK's own version, compared against the manifest's `min_sdk_version`.
 SDK_VERSION = "2.1.0"
 # Version manifest (GitHub raw) — one tiny GET tells us every archive's current
@@ -213,6 +213,16 @@ def apply_apple_webgpu_features(config: dict) -> None:
         features.insert(i, feat)
 
 
+# Engines, as (Chromium version, engine build), that crash when a profile claiming
+# desktop Linux runs behind a proxy (ProxyShard/ShardBrowser#234).
+LINUX_PROXY_CRASH_ENGINES = (("159.0.8154.58", "1"), ("159.0.8154.59", "1"))
+
+
+def linux_proxy_crashes(version: str, build: Optional[str] = None) -> bool:
+    """Whether an engine is in the list; an unknown build matches on the version alone."""
+    return any(v == version and (build or b) == b for v, b in LINUX_PROXY_CRASH_ENGINES)
+
+
 class Runtime:
     """Owns the cache dir and the install/update lifecycle."""
 
@@ -350,6 +360,12 @@ class Runtime:
         except OSError:
             pass
         return local.get("installed_engine_build") or None
+
+    def installed_engine(self) -> Optional[tuple[str, Optional[str]]]:
+        """The engine on disk as (Chromium version, engine build), from what the install recorded."""
+        local = self._load_manifest()
+        version = self._effective_installed_version(local)
+        return (version, self._installed_engine_build(local)) if version else None
 
     def _effective_installed_version(self, local: dict) -> Optional[str]:
         """Effective installed version. Trusts the version recorded at install

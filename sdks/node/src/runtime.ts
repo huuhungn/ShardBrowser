@@ -12,7 +12,16 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 
 export const PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
-export const CHROMIUM_VERSION = "158.0.8127.36";
+export const CHROMIUM_VERSION = "159.0.8154.58";
+/** Engines, as [Chromium version, engine build], that crash when a profile claiming desktop Linux
+ *  runs behind a proxy (ProxyShard/ShardBrowser#234). */
+const LINUX_PROXY_CRASH_ENGINES: ReadonlyArray<readonly [string, string]> = [
+  ["159.0.8154.58", "1"], ["159.0.8154.59", "1"],
+];
+/** Whether an engine is in the list; an unknown build matches on the version alone. */
+export function linuxProxyCrashes(version: string, build?: string): boolean {
+  return LINUX_PROXY_CRASH_ENGINES.some(([v, b]) => v === version && (build ?? b) === b);
+}
 /** This SDK's own version, compared against the manifest's `min_sdk_version`. */
 export const SDK_VERSION = "2.1.0";
 // Version manifest (GitHub raw) — one tiny GET yields every archive's current
@@ -232,6 +241,13 @@ export class Runtime {
    *  detection is the fallback for legacy installs with no recorded version. */
   private effectiveInstalledVersion(local: Manifest): string | undefined {
     return local.installed_chromium_version ?? this.installedEngineVersion();
+  }
+
+  /** The engine on disk as recorded by the install: its Chromium version and engine build. */
+  installedEngine(): { version: string; build?: string } | undefined {
+    const local = this.loadManifest();
+    const version = this.effectiveInstalledVersion(local);
+    return version ? { version, build: this.installedEngineBuild(local) } : undefined;
   }
 
   /** Build stamp on disk: `<engine>/shardx-build` when the archive ships one,

@@ -29,7 +29,9 @@ from .auto_resolve import has_auto_fields, resolve_auto_fields
 from .geo import GeoInfo, geo_check_via
 from .profile import Profile, user_data_dir as _user_data_dir
 from .proxy import ParsedProxy, parse_proxy, probe_udp
-from .runtime import Runtime, apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version
+from .runtime import (
+    Runtime, apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, linux_proxy_crashes,
+)
 from .screen import apply_screen_strategy, default_mode_for
 
 _NOISE_DEFAULT = {
@@ -158,6 +160,13 @@ class Browser:
         self.runtime.install()
 
         parsed: Optional[ParsedProxy] = parse_proxy(proxy) if proxy else None
+
+        # ProxyShard/ShardBrowser#234: these engines crash on a Linux claim behind a proxy.
+        engine = self.runtime.installed_engine() if parsed and profile.claims_linux_desktop else None
+        if engine and linux_proxy_crashes(*engine):
+            raise RuntimeError(
+                f"engine {engine[0]} crashes when a profile claims Linux and uses a proxy "
+                "(ProxyShard/ShardBrowser#234); use a Windows or macOS fingerprint, or remove the proxy")
 
         # ---- pre-launch: auto-resolve, screen strategy, UDP probe ------
         geo: Optional[GeoInfo] = None
