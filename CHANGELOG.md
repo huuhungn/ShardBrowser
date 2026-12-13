@@ -136,7 +136,6 @@ Launcher network through a saved proxy, a real-IP guard and location warning for
   has the secrets in its URLs masked. patchright 1.66 has no incremental
   snapshot, so the server compares the two snapshots itself.
 
-||||||| 9094d643
 - Resolved values: every launch now records what it settled for the profile:
   timezone, language and locale, the local speech voices, the geolocation
   (rounded to two decimals), the proxy exit IP and country, and where the auto
