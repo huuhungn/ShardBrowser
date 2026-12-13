@@ -140,6 +140,13 @@ pub fn is_mcp_dir(dir: &Path) -> bool {
             .is_some_and(|package| package["name"] == "shardx-mcp")
 }
 
+/// The version of the MCP server in `dir`, read from its `package.json`.
+///
+/// The server binary has no `--version` flag and only reports its version in
+/// the MCP `initialize` reply, which is compiled in from this same
+/// `mcp/package.json` (`rust/app/src/main.rs`) and shipped beside it by the
+/// release staging script. So the file answers what the binary would, without
+/// launching an unknown executable from a user-chosen folder.
 pub fn package_version(dir: &Path) -> Option<String> {
     let body = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let package = serde_json::from_str::<serde_json::Value>(&body).ok()?;

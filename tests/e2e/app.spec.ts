@@ -198,8 +198,7 @@ test("settings dirty state and MCP readiness render from fixture", async ({ page
   await expect(page.getByLabel("Start in the system tray")).toBeEnabled();
   await expect(page.getByText("MCP ready", { exact: true })).toBeVisible();
   await expect(page.getByLabel("MCP setup readiness")).toContainText("API reachable");
-  await expect(page.getByRole("button", { name: "Check Hermes registration" })).toBeVisible();
-  await page.getByRole("button", { name: "Check Hermes registration" }).click();
+  // Hermes is looked up when the card opens, so nothing waits on a click.
   await expect(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   const advanced = page.getByText("Advanced actions", { exact: true });
   await advanced.click();
@@ -347,6 +346,80 @@ test("startup setting registers the Launcher while MCP stays client-spawned", as
   await expect(page.getByText("All changes saved")).toBeVisible();
 });
 
+test("the sign-in startup choice survives a save and a reload", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Start ShardX Launcher when I sign in").check();
+  await page.getByLabel("Start in the system tray").uncheck();
+  await page.getByRole("button", { name: /Save settings/ }).click();
+  await expect(page.getByText("Startup entry registered", { exact: true })).toBeVisible();
+
+  // What the page reads back after a restart is what the backend kept.
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByLabel("Start ShardX Launcher when I sign in")).toBeChecked();
+  await expect(page.getByLabel("Start in the system tray")).not.toBeChecked();
+  await expect(page.getByText("Startup entry registered", { exact: true })).toBeVisible();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+});
+
+test("saving an unrelated setting leaves the sign-in startup entry alone", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Start ShardX Launcher when I sign in").check();
+  await page.getByRole("button", { name: /Save settings/ }).click();
+  await expect(page.getByText("Startup entry registered", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Port").fill("40326");
+  await page.getByRole("button", { name: /Save settings/ }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByLabel("Start ShardX Launcher when I sign in")).toBeChecked();
+  await expect(page.getByLabel("Port")).toHaveValue("40326");
+});
+
+test("the Automation API port refuses a value the backend would reject", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const port = page.getByLabel("Port");
+  const save = page.getByRole("button", { name: /Save settings/ });
+
+  // Emptying the box to type a new number must not snap back to the default.
+  await port.fill("");
+  await expect(port).toHaveValue("");
+  await expect(page.getByText("Enter a port from 1 to 65535.")).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await port.fill("70000");
+  await expect(page.getByText("Enter a port from 1 to 65535.")).toBeVisible();
+  await expect(save).toBeDisabled();
+
+  await port.fill("40326");
+  await expect(page.getByText("Enter a port from 1 to 65535.")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+});
+
+test("a saved port change keeps saying the app must restart", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Port").fill("40326");
+  await page.getByRole("button", { name: /Save settings/ }).click();
+
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  // The listener still holds the old port, so saving does not clear the notice.
+  await expect(page.getByText("Restart required for Automation API changes")).toBeVisible();
+});
+
+test("a startup entry the system disabled is explained, not shown as a fresh install", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=startup-disabled-by-os");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByText("Startup entry not registered")).toBeVisible();
+  await expect(page.getByText(/the system has the entry disabled or missing/)).toBeVisible();
+  await expect(page.getByText(/Enable this option and save settings/)).toHaveCount(0);
+});
+
 test("Settings exposes one honest Codex repair action", async ({ page }) => {
   await gotoMocked(page, "/?e2e=codex-needs-repair");
 
@@ -362,7 +435,7 @@ test("Advanced actions stay collapsed until opened", async ({ page }) => {
   await gotoMocked(page, "/?e2e=hermes-registered");
 
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("button", { name: "Check Hermes registration" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeHidden();
 
   await page.getByText("Advanced actions", { exact: true }).click();
@@ -373,10 +446,52 @@ test("Settings reports Hermes registration alongside Codex", async ({ page }) =>
   await gotoMocked(page, "/?e2e=hermes-not-registered");
 
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Check Hermes registration" }).click();
 
-  await expect(page.getByText("Hermes MCP fixture is not registered.")).toBeVisible();
+  await expect(page.getByText("Hermes has no shardbrowser MCP entry yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Hermes add command" })).toHaveCount(1);
+});
+
+test("Hermes registration is checked when Settings opens, with no click", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry.")).toBeVisible();
+  await expect(page.getByText("Not checked yet")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-e2e-hermes-status", "1");
+});
+
+test("an outdated MCP folder says which version is installed and which the Launcher wants", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=mcp-outdated");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByText("Installed MCP is v0.1.28; this Launcher is v0.1.29.")).toBeVisible();
+  await expect(page.getByLabel("MCP setup readiness")).toContainText("Installed v0.1.28; Launcher is v0.1.29");
+  // The backend's own English sentence is not what the card shows.
+  await expect(page.getByText(/download\/repair/)).toHaveCount(0);
+});
+
+test("the MCP card is fully Vietnamese in Vietnamese", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=mcp-outdated");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: "Tiếng Việt" }).click();
+
+  await expect(page.getByText("MCP đã cài là v0.1.28, còn Launcher là v0.1.29.")).toBeVisible();
+  await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Phiên bản MCP");
+  await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Đã cài v0.1.28; Launcher là v0.1.29");
+  await expect(page.getByText("Hermes đã có mục MCP shardbrowser khớp.")).toBeVisible();
+  await expect(page.getByText(/download\/repair|Not checked|Hermes has a matching/)).toHaveCount(0);
+});
+
+test("Hermes problems are listed in Vietnamese in Vietnamese", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=hermes-not-registered");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: "Tiếng Việt" }).click();
+
+  await expect(page.getByText("Hermes chưa có mục MCP shardbrowser.")).toBeVisible();
+  await expect(page.getByText(/shardbrowser chưa được đăng ký với Hermes\. Hãy dùng/)).toBeVisible();
+  await expect(page.getByText(/Use Copy Hermes|is not registered with Hermes/)).toHaveCount(0);
 });
 
 test("pages without search do not expose a fake shortcut", async ({ page }) => {

@@ -5,6 +5,24 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: turning on "Start ShardX Launcher when I sign in" in Settings now sticks.
+  The page never told the backend that a save carried the startup choice, so the
+  switch reverted and the login entry was never registered. A save that does not
+  change the startup switches still leaves the login entry alone.
+- Fixed: saving Settings no longer puts back an older MCP folder after one was
+  adopted or downloaded while the page was open.
+- Fixed: Settings > Automation API: the port box accepts only 1 to 65535, keeps a
+  half-typed value instead of snapping back to the default, and "Restart required"
+  stays visible after saving until the app has restarted.
+- Fixed: Settings > MCP: status sentences, the Hermes registration row and its
+  listed problems follow the interface language instead of showing English in the
+  Vietnamese UI. The version row says which MCP version is installed and which the
+  Launcher expects (the old Vietnamese label read as "latest version" for "version current").
+- Changed: Settings checks the Hermes registration when the page opens instead of
+  waiting for a button press.
+- Changed: when the system has disabled or removed the login entry (for example in
+  Task Manager), Settings says so instead of showing it as never registered, and
+  shows "Checking" rather than "not registered" while the status loads.
 
 ## v2.15.0
 

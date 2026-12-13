@@ -246,6 +246,25 @@ pub fn parse_extra_args(raw: &str) -> Vec<String> {
     out
 }
 
+/// Settings the form does not own, carried over from what is on disk so a form
+/// that round-trips the whole struct cannot overwrite them with a stale copy.
+pub fn keep_backend_owned(value: &mut Settings, current: Settings) {
+    // Owned by the migration, not the form, while the data sits on another disk.
+    value.data_root = current.data_root;
+    // Adopted, downloaded or discovered by the MCP card, never typed into the form.
+    value.mcp_path = current.mcp_path;
+    if value.api_secret.is_empty() {
+        value.api_secret = current.api_secret;
+    }
+    // Startup registration is a desktop-integration fact, not a form field.
+    // A client that omits these (an older UI, or a save that did not touch
+    // them) must not silently unregister the launcher from login.
+    if !value.startup_fields_present {
+        value.launch_at_login = current.launch_at_login;
+        value.start_minimized = current.start_minimized;
+    }
+}
+
 pub fn save(s: &Settings) -> Result<()> {
     // Every caller saves a struct that started from `load`; while the file is
     // unreadable that struct is defaults, and writing it would destroy the only
@@ -282,6 +301,51 @@ mod tests {
         assert!(parsed.start_minimized);
         assert!(parsed.api_enabled);
         assert_eq!(parsed.launcher_proxy_id, None);
+    }
+
+    fn on_disk() -> Settings {
+        Settings {
+            data_root: Some("D:\\data".into()),
+            api_secret: "disk-secret".into(),
+            mcp_path: Some("C:\\MCP\\adopted".into()),
+            launch_at_login: true,
+            start_minimized: false,
+            ..Default::default()
+        }
+    }
+
+    /// The form was opened before the MCP folder was adopted, so it still holds
+    /// the old one; saving any other field must not bring it back.
+    #[test]
+    fn a_form_save_keeps_the_mcp_folder_chosen_since_it_opened() {
+        let mut form = Settings {
+            mcp_path: Some("C:\\MCP\\old".into()),
+            ..Default::default()
+        };
+        keep_backend_owned(&mut form, on_disk());
+        assert_eq!(form.mcp_path.as_deref(), Some("C:\\MCP\\adopted"));
+        assert_eq!(form.data_root.as_deref(), Some("D:\\data"));
+        assert_eq!(form.api_secret, "disk-secret");
+    }
+
+    #[test]
+    fn a_save_without_the_startup_fields_keeps_the_login_entry() {
+        let mut form = Settings::default();
+        assert!(!form.startup_fields_present);
+        keep_backend_owned(&mut form, on_disk());
+        assert!(form.launch_at_login);
+        assert!(!form.start_minimized);
+    }
+
+    #[test]
+    fn a_save_that_carries_the_startup_fields_changes_them() {
+        let mut form: Settings = serde_json::from_str(
+            r#"{"launch_at_login": false, "start_minimized": true, "startup_fields_present": true}"#,
+        )
+        .unwrap();
+        keep_backend_owned(&mut form, on_disk());
+        assert!(!form.launch_at_login);
+        assert!(form.start_minimized);
     }
 
     #[test]

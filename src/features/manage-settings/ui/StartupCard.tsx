@@ -46,13 +46,17 @@ export function StartupCard({
             ? t("settings.startupEntryRegistered")
             : error
               ? t("settings.startupStatusUnavailable")
-              : t("settings.startupEntryNotRegistered")}
+              : !status
+                ? t("busy.checking")
+                : t("settings.startupEntryNotRegistered")}
         </strong>
         <span className="text-paragraph-xs text-text-sub-600">
           {error ??
             (status?.registered
               ? t("settings.launcherAndAutomationAPIWillStartAtDes")
-              : t("settings.enableThisOptionAndSaveSettingsToReg"))}
+              : status?.configured
+                ? t("settings.startupEntryDisabledByOs")
+                : t("settings.enableThisOptionAndSaveSettingsToReg"))}
         </span>
       </div>
     </div>

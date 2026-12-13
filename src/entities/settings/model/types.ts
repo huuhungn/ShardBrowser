@@ -17,6 +17,9 @@ export type Settings = {
   launch_at_login?: boolean;
   /** Start hidden in the tray rather than showing the window. */
   start_minimized?: boolean;
+  /** Send-only: tells the backend this save carries the two startup fields
+   *  above on purpose. Without it a save keeps what the login entry already is. */
+  startup_fields_present?: boolean;
   /** Which field kinds it reacts to. Empty means all of them. */
   helper_triggers?: string[];
   /** Profile's camera is ShardX's rather than the machine's. */
@@ -75,11 +78,16 @@ export type ApiInfo = {
   runtime_base_url?: string | null;
   /** Set when the listener failed to bind, so readiness can say why. */
   error?: string | null;
+  /** The saved enable/port differ from what the running listener is bound to. */
+  restart_required?: boolean;
 };
 
 /** Whether the OS runs the Launcher at sign-in for the current user. */
 export type StartupStatus = {
   registered: boolean;
+  /** What the saved settings ask for; differs from `registered` when the entry
+   *  was disabled or removed in the OS's own startup list. */
+  configured?: boolean;
   scope: string | null;
   detail: string | null;
 };

@@ -24,6 +24,13 @@ pub struct StartupStatus {
     pub mcp_mode: &'static str,
 }
 
+/// Arguments the OS login entry (HKCU Run on Windows) launches the Launcher
+/// with. Without them a login launch is indistinguishable from a manual one
+/// and "Start in the system tray" has nothing to act on.
+pub fn login_entry_args() -> Vec<&'static str> {
+    vec![AUTOSTART_ARG]
+}
+
 pub fn args_request_autostart<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
@@ -195,6 +202,20 @@ mod tests {
             "launcher.exe",
             "--shardx-autostart-extra"
         ]));
+    }
+
+    /// The login entry's own arguments are what `should_start_hidden` is keyed
+    /// on, so the tray start works end to end for a launch from that entry.
+    #[test]
+    fn the_login_entry_launch_is_recognised_and_starts_in_the_tray() {
+        let argv = std::iter::once("launcher.exe").chain(login_entry_args());
+        assert!(args_request_autostart(argv));
+        let configured = Settings {
+            launch_at_login: true,
+            start_minimized: true,
+            ..Default::default()
+        };
+        assert!(should_start_hidden(&configured, true));
     }
 
     #[test]

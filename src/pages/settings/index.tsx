@@ -18,6 +18,8 @@ import { DataRootCard } from "../../features/manage-profiles/ui/DataRootCard";
 import { LANG_OPTIONS, useLang, useT } from "../../shared/i18n";
 import { Rich } from "../../shared/i18n/Rich";
 
+const validPort = (text: string) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
+
 function SettingsCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-3.5 rounded-lg bg-bg-white-0 p-[18px] shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
@@ -54,6 +56,9 @@ export function SettingsPage() {
   const [hermes, setHermes] = useState<HermesMcpStatus | null>(null);
   const [hermesError, setHermesError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // What is typed in the port box. null = show the saved value; a half-typed or
+  // out-of-range entry stays visible (and blocks Save) instead of snapping back.
+  const [portDraft, setPortDraft] = useState<string | null>(null);
   // null until the list has loaded (or when it failed), so a slow or failed load
   // is not read as "proxy deleted".
   const [proxies, setProxies] = useState<ProxyEntry[] | null>(null);
@@ -76,12 +81,14 @@ export function SettingsPage() {
 
 
   useEffect(() => {
-    settingsGet().then((v) => { setS(v); setBaseline(v); });
+    settingsGet().then((v) => { setS(v); setBaseline(v); }).catch((e) => toast.err(safeUiError(e)));
     settingsLoadError().then(setLoadError).catch(() => {});
     proxyList().then(setProxies).catch((e) => { setProxiesFailed(true); toast.err(safeUiError(e)); });
     void refreshApi();
     void refreshStartup();
     void refreshMcp();
+    // A local, short-lived lookup: show the answer instead of a "not checked" row.
+    void checkHermes();
   }, []);
   const regenToken = async () => {
     try { setApi(await apiRegenerateToken()); toast.ok(t("settings.api.tokenRegenerated")); }
@@ -116,8 +123,14 @@ export function SettingsPage() {
   };
   const save = async () => {
     try {
-      await settingsSave(s);
+      // The backend ignores the startup fields unless told they were chosen, so
+      // an unrelated save never undoes a change made in the OS or through the API.
+      const startupChanged = !!baseline &&
+        ((s.launch_at_login ?? false) !== (baseline.launch_at_login ?? false) ||
+         (s.start_minimized ?? true) !== (baseline.start_minimized ?? true));
+      await settingsSave({ ...s, startup_fields_present: startupChanged });
       setBaseline({ ...s });
+      setPortDraft(null);
       // Saving is what registers the startup entry, so re-read the truth.
       await Promise.all([refreshApi(), refreshStartup()]);
       toast.ok(t("settings.save.saved"));
@@ -132,8 +145,12 @@ export function SettingsPage() {
     ? t("settings.network.unavailable")
     : proxies ? t("settings.network.missing") : t("settings.network.loading");
   const dirty = !!baseline && JSON.stringify(s) !== JSON.stringify(baseline);
+  const portInvalid = portDraft !== null && !validPort(portDraft);
+  // `restart_required` outlives the save: the listener keeps its old port until
+  // the app restarts, however many times the form is saved.
   const restartPending =
-    !!api && ((s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
+    !!api && (!!api.restart_required ||
+      (s.api_enabled ?? true) !== api.enabled || (s.api_port ?? 40325) !== api.port);
   return (
     <section className="flex flex-col">
       <Topbar crumbs={[t("settings.crumb.system"), t("settings.crumb.settings")]} />
@@ -394,8 +411,13 @@ export function SettingsPage() {
             label={t("settings.api.port")}
             inputSize="small"
             type="number"
-            value={s.api_port ?? 40325}
-            onChange={(e) => setS({ ...s, api_port: Number(e.target.value) || 40325 })}
+            value={portDraft ?? s.api_port ?? 40325}
+            error={portInvalid ? t("settings.api.portInvalid") : undefined}
+            onChange={(e) => {
+              const text = e.target.value;
+              setPortDraft(text);
+              if (validPort(text)) setS({ ...s, api_port: Number(text) });
+            }}
           />
           {api && (
             <>
@@ -438,7 +460,7 @@ export function SettingsPage() {
             </span>
           )}
         </div>
-        <Button size="xsmall" onClick={save} disabled={!dirty}>{t("settings.save.button")}</Button>
+        <Button size="xsmall" onClick={save} disabled={!dirty || portInvalid}>{t("settings.save.button")}</Button>
       </div>
 </section>
   );
