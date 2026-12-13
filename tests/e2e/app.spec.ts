@@ -198,11 +198,13 @@ test("settings dirty state and MCP readiness render from fixture", async ({ page
   await expect(page.getByLabel("Start in the system tray")).toBeEnabled();
   await expect(page.getByText("MCP ready", { exact: true })).toBeVisible();
   await expect(page.getByLabel("MCP setup readiness")).toContainText("API reachable");
-  // Hermes is looked up when the card opens, so nothing waits on a click.
+  // Claude Code is looked up when the card opens, so nothing waits on a click.
   await expect(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   const advanced = page.getByText("Advanced actions", { exact: true });
   await advanced.click();
-  await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeVisible();
+  // The repair command Rust never emitted is gone, not merely disabled.
+  await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Refresh status" })).toHaveCount(1);
   await page.getByLabel("Port").fill("40326");
   await expect(page.getByText("Unsaved changes")).toBeVisible();
@@ -589,7 +591,7 @@ test("the sidebar MCP shortcut still lands on the card when the page fills in la
   await page.getByRole("button", { name: "Set up MCP" }).click();
   // The status reads answer after 600 ms and the cards above grow.
   await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
-  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await expect(page.getByText("Claude Code has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
   await page.waitForTimeout(400);
   const heading = page.locator("#settings-mcp-title");
   const landed = (await heading.boundingBox())!.y;
@@ -615,7 +617,7 @@ test("the MCP shortcut jumps again after the page has loaded, not only at mount"
   await gotoMocked(page, "/?e2e=slow-loads");
   await page.getByRole("button", { name: "Set up MCP" }).click();
   await expect(page.locator("#settings-mcp").getByText("MCP ready", { exact: true })).toBeVisible();
-  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
+  await expect(page.getByText("Claude Code has a matching shardbrowser MCP entry", { exact: false })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __mcpJumps: number }).__mcpJumps)).toBe(2);
 });
 
@@ -643,14 +645,16 @@ test("Settings: sticky nav and controls keep a visible keyboard focus", async ({
   expect(outline).not.toBe("none");
 });
 
-test("Settings exposes one honest Codex repair action", async ({ page }) => {
+test("Settings drops the dead Codex repair button and still inspects Codex", async ({ page }) => {
   await gotoMocked(page, "/?e2e=codex-needs-repair");
 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Advanced actions", { exact: true }).click();
   await page.getByRole("button", { name: "Check Codex registration" }).click();
-  await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toHaveCount(1);
+  // Rust never emitted a repair command, so the button that copied it is gone.
+  await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toHaveCount(0);
+  // The live inspector still reports the needs-repair state.
+  await expect(page.getByText("needs repair", { exact: false })).toBeVisible();
   await expect(page.getByText("no config is changed automatically")).toBeVisible();
 });
 
@@ -665,22 +669,24 @@ test("Advanced actions stay collapsed until opened", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeVisible();
 });
 
-test("Settings reports Hermes registration alongside Codex", async ({ page }) => {
+test("Advanced inspects Hermes registration on demand", async ({ page }) => {
   await gotoMocked(page, "/?e2e=hermes-not-registered");
 
   await page.getByRole("button", { name: "Settings" }).click();
+  // Hermes sits under Advanced now; opening it looks the client up.
+  await page.getByText("Advanced actions", { exact: true }).click();
 
   await expect(page.getByText("Hermes has no shardbrowser MCP entry yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Hermes add command" })).toHaveCount(1);
 });
 
-test("Hermes registration is checked when Settings opens, with no click", async ({ page }) => {
+test("Claude Code registration is checked when Settings opens, with no click", async ({ page }) => {
   await gotoMocked(page);
   await page.getByRole("button", { name: "Settings" }).click();
 
-  await expect(page.getByText("Hermes has a matching shardbrowser MCP entry.")).toBeVisible();
+  await expect(page.getByText("Claude Code has a matching shardbrowser MCP entry.")).toBeVisible();
   await expect(page.getByText("Not checked yet")).toHaveCount(0);
-  await expect(page.locator("html")).toHaveAttribute("data-e2e-hermes-status", "1");
+  await expect(page.locator("html")).toHaveAttribute("data-e2e-claude-status", "1");
 });
 
 test("an outdated MCP folder says which version is installed and which the Launcher wants", async ({ page }) => {
@@ -702,8 +708,8 @@ test("the MCP card is fully Vietnamese in Vietnamese", async ({ page }) => {
   await expect(page.getByText("MCP đã cài là v0.1.28, còn Launcher là v0.1.29.")).toBeVisible();
   await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Phiên bản MCP");
   await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Đã cài v0.1.28; Launcher là v0.1.29");
-  await expect(page.getByText("Hermes đã có mục MCP shardbrowser khớp.")).toBeVisible();
-  await expect(page.getByText(/download\/repair|Not checked|Hermes has a matching/)).toHaveCount(0);
+  await expect(page.getByText("Claude Code đã có mục MCP shardbrowser khớp.")).toBeVisible();
+  await expect(page.getByText(/download\/repair|Not checked|Claude Code has a matching/)).toHaveCount(0);
 });
 
 test("Hermes problems are listed in Vietnamese in Vietnamese", async ({ page }) => {
@@ -711,6 +717,8 @@ test("Hermes problems are listed in Vietnamese in Vietnamese", async ({ page }) 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "Tiếng Việt" }).click();
+  // Hermes sits under Advanced; its label reads "Thao tác nâng cao" in Vietnamese.
+  await page.getByText("Thao tác nâng cao", { exact: true }).click();
 
   await expect(page.getByText("Hermes chưa có mục MCP shardbrowser.")).toBeVisible();
   await expect(page.getByText(/shardbrowser chưa được đăng ký với Hermes\. Hãy dùng/)).toBeVisible();

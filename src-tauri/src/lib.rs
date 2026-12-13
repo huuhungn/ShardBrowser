@@ -6,6 +6,7 @@ mod backup_cmd;
 mod bookmarks;
 pub mod cdp;
 mod chrome_languages;
+mod claude_mcp;
 mod codex_mcp;
 mod cookie_import;
 mod cookies;
@@ -375,6 +376,11 @@ async fn mcp_status() -> Result<Value, String> {
             discovered: false,
         },
     ))
+}
+
+#[tauri::command]
+async fn claude_mcp_status() -> Result<Value, String> {
+    claude_mcp::status().await
 }
 
 #[tauri::command]
@@ -2425,6 +2431,7 @@ pub fn run() {
             mcp_download,
             mcp_set_path,
             mcp_status,
+            claude_mcp_status,
             codex_mcp_status,
             hermes_mcp_status,
             runtime::runtime_status,

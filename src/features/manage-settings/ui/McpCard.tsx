@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@proxyshard/shardx-ui-kit";
 import { clip } from "../../../shared/lib/clipboard";
-import type { ApiInfo, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
+import type { ApiInfo, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
 import { useT } from "../../../shared/i18n";
 import { Rich } from "../../../shared/i18n/Rich";
 import type { CardStatus } from "./SettingsCard";
@@ -18,6 +18,7 @@ const ISSUE_KEYS: Record<string, string> = {
   "shardx-api-is-not-configured": "mcp.issue.apiMissing",
   "shardx-token-is-stored-in-hermes-config": "mcp.issue.tokenInHermes",
   "shardx-token-is-stored-in-codex-config": "mcp.issue.tokenInCodex",
+  "shardx-token-is-stored-in-claude-config": "mcp.issue.tokenInClaude",
   "shardbrowser-is-not-registered-with-hermes": "mcp.issue.hermesNotRegistered",
   "hermes-command-not-found": "mcp.issue.hermesNotFound",
   "hermes-config-get-failed": "mcp.issue.hermesConfigFailed",
@@ -26,6 +27,10 @@ const ISSUE_KEYS: Record<string, string> = {
   "codex-command-not-found": "mcp.issue.codexNotFound",
   "codex-command-failed-to-launch": "mcp.issue.codexLaunchFailed",
   "codex-mcp-get-timed-out": "mcp.issue.codexTimeout",
+  "shardbrowser-is-not-registered-with-claude-code": "mcp.issue.claudeNotRegistered",
+  "claude-command-not-found": "mcp.issue.claudeNotFound",
+  "claude-mcp-get-failed": "mcp.issue.claudeGetFailed",
+  "claude-mcp-get-timed-out": "mcp.issue.claudeTimeout",
 };
 
 /// The card's header chip: where the MCP server stands, in one word or two.
@@ -45,6 +50,28 @@ export function mcpChip(
 
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+const CLAUDE_STATE_KEYS: Record<string, string> = {
+  registered: "mcp.claude.registered",
+  disabled: "mcp.claude.disabled",
+  needs_repair: "mcp.claude.needsRepair",
+  unsupported_transport: "mcp.claude.unsupportedTransport",
+  not_registered: "mcp.claude.notRegistered",
+  claude_not_found: "mcp.claude.notFound",
+  timeout: "mcp.claude.timeout",
+  error: "mcp.claude.error",
+};
+
+const CODEX_STATE_KEYS: Record<string, string> = {
+  registered: "mcp.codex.registered",
+  disabled: "mcp.codex.disabled",
+  needs_repair: "mcp.codex.needsRepair",
+  unsupported_transport: "mcp.codex.unsupportedTransport",
+  not_registered: "mcp.codex.notRegistered",
+  codex_not_found: "mcp.codex.notFound",
+  timeout: "mcp.codex.timeout",
+  error: "mcp.codex.error",
+};
+
 const HERMES_STATE_KEYS: Record<string, string> = {
   registered: "mcp.hermes.registered",
   disabled: "mcp.hermes.disabled",
@@ -55,22 +82,26 @@ const HERMES_STATE_KEYS: Record<string, string> = {
   timeout: "mcp.hermes.timeout",
 };
 
-/// MCP readiness, plus the single honest Codex action for the current state.
+/// MCP readiness, plus the single honest primary action for the current state.
 ///
 /// Every prerequisite is listed separately: "not working" is not useful when
 /// four different things can be missing.
 ///
-/// Codex and Hermes are reported side by side: either can host this MCP
-/// server, so a problem in one must not be drawn as a global failure.
+/// Claude Code leads because it is what the owner uses; Hermes and Codex host
+/// the same stdio server and stay available under Advanced. A problem in one
+/// client must not read as a global failure.
 export function McpCard({
   status,
   statusError,
+  claude,
+  claudeError,
   codex,
   codexError,
   hermes,
   hermesError,
   api,
   onRefresh,
+  onCheckClaude,
   onCheckCodex,
   onCheckHermes,
   actions,
@@ -78,12 +109,15 @@ export function McpCard({
 }: {
   status: McpStatus | null;
   statusError: string | null;
+  claude: ClaudeMcpStatus | null;
+  claudeError: string | null;
   codex: CodexMcpStatus | null;
   codexError: string | null;
   hermes: HermesMcpStatus | null;
   hermesError: string | null;
   api: ApiInfo | null;
   onRefresh: () => Promise<void>;
+  onCheckClaude: () => Promise<void>;
   onCheckCodex: () => Promise<void>;
   onCheckHermes: () => Promise<void>;
   /** Extra buttons that sit beside the primary one. */
@@ -110,42 +144,59 @@ export function McpCard({
       : status.state === "missing" ? t("mcp.msg.missing")
       : status.state === "not_downloaded" ? t("mcp.msg.notDownloaded")
       : t("mcp.msg.apiUnavailable");
-  const hermesMessage = hermes
-    ? (HERMES_STATE_KEYS[hermes.state] ? t(HERMES_STATE_KEYS[hermes.state]) : (hermes.message ?? ""))
-    : t("busy.checkingHermes");
+  const stateMessage = (
+    map: Record<string, string>,
+    entry: { state: string; message?: string } | null,
+    pending: string,
+  ) => (entry ? (map[entry.state] ? t(map[entry.state]) : (entry.message ?? "")) : pending);
+  const claudeMessage = stateMessage(CLAUDE_STATE_KEYS, claude, t("busy.checkingClaude"));
+  const codexMessage = stateMessage(CODEX_STATE_KEYS, codex, t("busy.checkingCodex"));
+  const hermesMessage = stateMessage(HERMES_STATE_KEYS, hermes, t("busy.checkingHermes"));
   const runtimeApiUrl = api?.runtime_base_url ?? api?.base_url ?? "";
+  const claudeChecked = !!claude || !!claudeError;
+  const codexChecked = !!codex || !!codexError;
   const hermesChecked = !!hermes || !!hermesError;
 
-  const copyRepair = async () => {
-    if (codex?.repair_command) await clip.write(codex.repair_command);
-  };
+  // The copied command and config are built from the same values the Rust side
+  // compares against, and never carry SHARDX_TOKEN: the server reaches the
+  // loopback API with its HKCU token fallback, so a stored token is only a leak.
+  const expectedIndex =
+    claude?.expected_index_path ?? claude?.index_path ??
+    hermes?.expected_index_path ?? codex?.expected_index_path ?? status?.path ?? "";
+  const expectedApi =
+    claude?.expected_api ?? hermes?.expected_api ?? codex?.expected_api ?? runtimeApiUrl;
 
-  // Built from the same values the Rust side compares against, so the copied
-  // command repairs exactly the mismatch that was reported.
-  const hermesAddCommand = () => {
-    const index = hermes?.expected_index_path ?? hermes?.index_path ?? "";
-    const apiUrl = hermes?.expected_api ?? "";
-    return `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${apiUrl}" --command "${index}"`;
-  };
+  const claudeAddCommand = () => `claude mcp add shardbrowser -e SHARDX_API=${expectedApi} -- "${expectedIndex}"`;
+  const genericConfig = () =>
+    JSON.stringify(
+      { mcpServers: { shardbrowser: { command: expectedIndex, env: { SHARDX_API: expectedApi } } } },
+      null,
+      2,
+    );
+  const hermesAddCommand = () =>
+    `hermes mcp remove shardbrowser; hermes mcp add shardbrowser --env "SHARDX_API=${hermes?.expected_api ?? expectedApi}" --command "${hermes?.expected_index_path ?? hermes?.index_path ?? expectedIndex}"`;
 
-  const copyHermesAdd = async () => {
-    await clip.write(hermesAddCommand());
-  };
+  const copyClaudeAdd = async () => { await clip.write(claudeAddCommand()); };
+  const copyConfig = async () => { await clip.write(genericConfig()); };
+  const copyHermesAdd = async () => { await clip.write(hermesAddCommand()); };
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try { await fn(); } finally { setBusy(false); }
   };
 
-  const hermesNeedsRepair =
-    hermes?.state === "needs_repair" || hermes?.state === "disabled";
+  const claudeNeedsRepair =
+    claude?.state === "needs_repair" ||
+    claude?.state === "disabled" ||
+    claude?.state === "unsupported_transport";
 
-  // One primary action, chosen by what is actually missing. Hermes is the
-  // primary host, so its check leads; Codex stays available under Advanced.
-  const primary = !hermesChecked
-    ? { label: busy ? t("busy.checkingHermes") : t("mcp.checkHermesRegistration"), run: onCheckHermes }
-    : hermesNeedsRepair || hermes?.state === "not_registered"
-      ? { label: t("settings.copyHermesAddCommand"), run: copyHermesAdd }
+  // One primary action, chosen by what is actually missing. Claude Code leads,
+  // so its check runs first; once checked, the primary action adds or repairs
+  // its entry, then settles on a plain refresh.
+  const primary = !claudeChecked
+    ? { label: busy ? t("busy.checkingClaude") : t("mcp.checkClaudeRegistration"), run: onCheckClaude }
+    : claudeNeedsRepair || claude?.state === "not_registered"
+      ? { label: t("mcp.copyClaudeAddCommand"), run: copyClaudeAdd }
       : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh };
 
   const items: [boolean, string, ReactNode][] = [
@@ -167,9 +218,9 @@ export function McpCard({
       status?.api_reachable ? runtimeApiUrl : api?.error ? t("mcp.bindFailed") : t("mcp.unavailable"),
     ],
     [
-      !!hermes?.ready,
-      t("mcp.hermesRegistration"),
-      hermesError ? hermesError : <Rich text={hermesMessage} />,
+      !!claude?.ready,
+      t("mcp.claudeRegistration"),
+      claudeError ? claudeError : <Rich text={claudeMessage} />,
     ],
   ];
 
@@ -188,17 +239,9 @@ export function McpCard({
         ))}
       </div>
 
-      {!!codex?.issues?.length && (
+      {!!claude?.issues?.length && (
         <p className="m-0 text-paragraph-xs text-text-sub-600">
-          <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues), action: t("mcp.copyCodexRepairCommand") })} />
-        </p>
-      )}
-      {codexError && (
-        <p role="alert" className="m-0 text-paragraph-xs text-text-sub-600">{codexError}</p>
-      )}
-      {!!hermes?.issues?.length && (
-        <p className="m-0 text-paragraph-xs text-text-sub-600">
-          <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("mcp.copyHermesAddCommand") })} />
+          <Rich text={t("mcp.claudeIssueHint", { issues: issueText(claude.issues), action: t("mcp.copyClaudeAddCommand") })} />
         </p>
       )}
 
@@ -212,23 +255,63 @@ export function McpCard({
         <Button size="xsmall" disabled={busy} onClick={() => void run(primary.run)}>
           {primary.label}
         </Button>
+        <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyConfig}>
+          {t("mcp.copyConfig")}
+        </Button>
         {actions}
       </div>
 
-      <details open={advanced} onToggle={(e) => setAdvanced((e.target as HTMLDetailsElement).open)}>
+      <details
+        open={advanced}
+        onToggle={(e) => {
+          const open = (e.target as HTMLDetailsElement).open;
+          setAdvanced(open);
+          // The secondary clients are inspected only when the operator opens
+          // this section, so a Settings visit spawns no process for a client
+          // they do not use.
+          if (open) {
+            if (!hermesChecked) void onCheckHermes();
+            if (!codexChecked) void onCheckCodex();
+          }
+        }}
+      >
         <summary className="cursor-pointer rounded-6 text-label-xs text-text-sub-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base">{t("mcp.advancedActions")}</summary>
-        <div className="mt-2 flex flex-col gap-2">
-          <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyRepair} disabled={!codex?.repair_command}>
-            {t("settings.copyCodexRepairCommand")}
-          </Button>
-          <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(onCheckCodex)}>
-            {busy ? t("busy.checkingCodex") : t("mcp.checkCodexRegistration")}
-          </Button>
-          {primary.label !== t("mcp.copyHermesAddCommand") && (
-            <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyHermesAdd} disabled={!hermesChecked}>
-              {t("settings.copyHermesAddCommand")}
-            </Button>
-          )}
+        <div className="mt-2 flex flex-col gap-3">
+          <p className="m-0 text-paragraph-xs text-text-sub-600">{t("mcp.configHint")}</p>
+
+          <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
+            <strong className="text-label-xs text-text-strong-950">{hermes?.ready ? "✓" : "○"} {t("mcp.hermesRegistration")}</strong>
+            <span className="text-paragraph-xs text-text-sub-600">{hermesError ? hermesError : <Rich text={hermesMessage} />}</span>
+            {!!hermes?.issues?.length && (
+              <p className="m-0 text-paragraph-xs text-text-sub-600">
+                <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("settings.copyHermesAddCommand") })} />
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(onCheckHermes)}>
+                {busy ? t("busy.checkingHermes") : t("mcp.checkHermesRegistration")}
+              </Button>
+              <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyHermesAdd} disabled={!hermesChecked}>
+                {t("settings.copyHermesAddCommand")}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
+            <strong className="text-label-xs text-text-strong-950">{codex?.ready ? "✓" : "○"} {t("mcp.codexRegistration")}</strong>
+            <span className="text-paragraph-xs text-text-sub-600">{codexError ? codexError : <Rich text={codexMessage} />}</span>
+            {!!codex?.issues?.length && (
+              <p className="m-0 text-paragraph-xs text-text-sub-600">
+                <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues) })} />
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(onCheckCodex)}>
+                {busy ? t("busy.checkingCodex") : t("mcp.checkCodexRegistration")}
+              </Button>
+            </div>
+          </div>
+
           <p className="m-0 text-paragraph-xs text-text-sub-600">
             {t("settings.theCommandIsCopiedForYouToRunNoConfi")}
           </p>

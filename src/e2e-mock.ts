@@ -373,7 +373,7 @@ let createdProfiles = 0;
 
 // "slow-loads": the status reads the Settings page makes on open answer late,
 // so the cards fill in (and grow) after the first paint.
-const SLOW_READS = new Set(["settings_get", "startup_status", "mcp_status", "hermes_mcp_status", "api_info"]);
+const SLOW_READS = new Set(["settings_get", "startup_status", "mcp_status", "claude_mcp_status", "hermes_mcp_status", "api_info"]);
 
 mockIPC(async (cmd: string, payload?: InvokeArgs) => {
   // "status-errors": the startup and MCP status reads fail.
@@ -616,6 +616,66 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       }
       return null;
     }
+    case "claude_mcp_status":
+      count("ClaudeStatus");
+      if (scenario === "claude-needs-repair") {
+        return {
+          available: true,
+          registered: true,
+          enabled: false,
+          transport_type: "stdio",
+          command: "C:\\Users\\Example\\Old-ShardX-MCP\\shardx-mcp.exe",
+          index_path: "C:\\Users\\Example\\Old-ShardX-MCP\\shardx-mcp.exe",
+          expected_index_path: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+          path_matches: false,
+          api: "http://127.0.0.1:40326",
+          expected_api: "http://127.0.0.1:40325",
+          api_matches: false,
+          token_in_config: false,
+          ready: false,
+          state: "needs_repair",
+          message: "Claude Code MCP fixture needs repair.",
+          issues: ["Path and API do not match the selected Launcher settings."],
+        };
+      }
+      if (scenario === "claude-not-registered") {
+        return {
+          available: true,
+          registered: false,
+          enabled: false,
+          transport_type: null,
+          command: null,
+          index_path: null,
+          expected_index_path: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+          path_matches: null,
+          api: null,
+          expected_api: "http://127.0.0.1:40325",
+          api_matches: null,
+          token_in_config: false,
+          ready: false,
+          state: "not_registered",
+          message: "Claude Code MCP fixture is not registered.",
+          issues: ["shardbrowser is not registered with Claude Code"],
+        };
+      }
+      return {
+        available: true,
+        registered: true,
+        enabled: true,
+        transport_type: "stdio",
+        command: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+        index_path: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+        expected_index_path: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+        path_matches: true,
+        api: "http://127.0.0.1:40325",
+        expected_api: "http://127.0.0.1:40325",
+        api_matches: true,
+        token_in_config: false,
+        ready: true,
+        state: "registered",
+        message: "Claude Code MCP fixture ready.",
+        issues: [],
+      };
     case "codex_mcp_status":
       if (scenario === "codex-needs-repair") {
         return {
