@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 // `shardx` command line: fetch the engine ahead of the first launch.
 //   shardx install [--force] [--cache-dir DIR]
+//   shardx launcher <health|profiles|running|start <id>|stop <id>>
 // Useful in a Docker image, where the first launch should not be the one that
 // downloads several hundred megabytes.
 import { Runtime } from "./runtime.js";
+import { launcherCommand, USAGE as LAUNCHER_USAGE } from "./launcher.js";
 
-const USAGE = "usage: shardx install [--force] [--cache-dir DIR]";
+const USAGE =
+  "usage: shardx install [--force] [--cache-dir DIR]\n" +
+  `       ${LAUNCHER_USAGE.replace("usage: ", "")}`;
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === "launcher") return launcherCommand(rest);
   if (command !== "install") {
     console.error(USAGE);
     return 2;
@@ -41,10 +46,14 @@ async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
+// Set exitCode rather than calling process.exit, so buffered stdout from a
+// multi-line listing flushes before the process ends.
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => {
+    process.exitCode = code;
+  },
   (e) => {
     console.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
+    process.exitCode = 1;
   },
 );
