@@ -266,6 +266,9 @@ jobs:
       - name: Profile form round-trip tests
         run: npm run test:profile-form
 
+      - name: Chrome language list tests
+        run: npm run test:chrome-languages
+
       - name: Updater signature verification tests
         run: npm run test:updater-signatures
 

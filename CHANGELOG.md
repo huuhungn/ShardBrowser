@@ -5,6 +5,12 @@
 - Fixed: the launcher's own calls to this computer (the Automation API status check
   and the DevTools page lookup of a running profile) no longer go through an
   `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+- Fixed: a profile whose language is set to Auto, or chosen in the profile editor,
+  now gets the `navigator.languages` list and `Accept-Language` header Chrome itself
+  builds for that language (for example `vi-VN,vi,fr-FR,fr,en-US,en`, or
+  `es-PE,es-419,es` for Peruvian Spanish) instead of one fixed English tail. Ported
+  from ProxyShard/ShardBrowser (MIT). Existing profiles with a fixed language keep
+  the list stored in them.
 
 ## v2.15.0
 

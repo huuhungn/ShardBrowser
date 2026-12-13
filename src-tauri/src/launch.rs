@@ -1036,29 +1036,11 @@ async fn resolve_auto_fields(
     }
 
     if want_lang_auto {
-        let base = resolved_locale
-            .split('-')
-            .next()
-            .unwrap_or(&resolved_locale)
-            .to_string();
-        let accept = if resolved_locale == "en-US" {
-            "en-US,en;q=0.9".to_string()
-        } else {
-            format!("{resolved_locale},{base};q=0.9,en-US;q=0.8,en;q=0.7")
-        };
-        let languages = if resolved_locale == "en-US" {
-            vec![
-                serde_json::Value::String("en-US".into()),
-                serde_json::Value::String("en".into()),
-            ]
-        } else {
-            vec![
-                serde_json::Value::String(resolved_locale.clone()),
-                serde_json::Value::String(base),
-                serde_json::Value::String("en-US".into()),
-                serde_json::Value::String("en".into()),
-            ]
-        };
+        // Chrome's own list for that language, not a fixed English tail.
+        let list = crate::chrome_languages::chrome_languages(&resolved_locale);
+        let accept = crate::chrome_languages::accept_language_header(&list);
+        let languages: Vec<serde_json::Value> =
+            list.into_iter().map(serde_json::Value::String).collect();
         if let Some(nav) = cfg.get_mut("navigator").and_then(|v| v.as_object_mut()) {
             nav.insert(
                 "language".into(),
