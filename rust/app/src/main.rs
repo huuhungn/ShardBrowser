@@ -451,6 +451,9 @@ mod tests {
             "browser_evaluate",
             "browser_set_cookies",
             "browser_wait_for_download",
+            // They write and delete verification checkpoint files.
+            "challenge_status",
+            "wait_for_human_verification",
         ];
         for name in writes {
             assert_eq!(annotations(name)["readOnlyHint"], false, "{name}");
@@ -464,6 +467,8 @@ mod tests {
             "delete_bookmark",
             "purge_profile",
             "browser_clear_cookies",
+            // Overwrites a cookie of the same name.
+            "browser_set_cookies",
         ];
         for name in deletes {
             assert_eq!(annotations(name)["destructiveHint"], true, "{name}");

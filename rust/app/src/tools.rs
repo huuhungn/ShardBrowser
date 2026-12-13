@@ -1538,6 +1538,15 @@ mod tests {
     }
 
     #[test]
+    fn every_limited_tool_has_max_chars_and_filename_in_its_shape() {
+        for tool in crate::limit::TOOLS {
+            let keys: Vec<_> = shape(tool).iter().map(|(k, ..)| *k).collect();
+            assert!(keys.contains(&"max_chars"), "{tool}");
+            assert!(keys.contains(&"filename"), "{tool}");
+        }
+    }
+
+    #[test]
     fn the_content_tools_take_max_chars_filename_and_depth() {
         let ok = validate(
             "browser_aria_snapshot",

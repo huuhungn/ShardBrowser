@@ -1,12 +1,12 @@
 //! `max_chars` and `filename` of the tools that return page content: a cap on what goes back to
-//! the client, or the whole output written to a file the caller names.
+//! the client, or the whole output written to a file in the server's output folder.
 
 use crate::js;
 use serde_json::{Map, Value, json};
 use std::path::{Component, Path, PathBuf};
 
 /// The tools that take `max_chars` and `filename`.
-const TOOLS: &[&str] = &[
+pub const TOOLS: &[&str] = &[
     "browser_content",
     "browser_text",
     "browser_links",
@@ -20,6 +20,8 @@ const DEFAULT_MAX_CHARS: usize = 50_000;
 pub struct Limit {
     max_chars: usize,
     filename: Option<String>,
+    /// `browser_links` returns its array as JSON text.
+    json_text: bool,
 }
 
 impl Limit {
@@ -34,11 +36,13 @@ impl Limit {
                 .get("filename")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            json_text: tool == "browser_links",
         })
     }
 
-    /// `result` as the tool returned it when it fits; otherwise the cut text with a marker, or
-    /// the path and size of the file it was written to.
+    /// `result` as the tool returned it when it fits; otherwise the cut text (a list keeps whole
+    /// elements and stays valid JSON) with a marker, or the path and size of the file it was
+    /// written to.
     pub fn apply(&self, result: Result<Value, String>) -> Result<Value, String> {
         let value = result?;
         let text = match &value {
@@ -46,11 +50,21 @@ impl Limit {
             other => js::stringify(other, true),
         };
         if let Some(name) = &self.filename {
-            return write(name, &text);
+            return write(&output_dir(), name, &text);
         }
         let total = text.chars().count();
         if total <= self.max_chars {
             return Ok(value);
+        }
+        let list = match &value {
+            Value::Array(items) => Some(items.clone()),
+            Value::String(s) if self.json_text && s.starts_with('[') => {
+                serde_json::from_str::<Vec<Value>>(s).ok()
+            }
+            _ => None,
+        };
+        if let Some(items) = list {
+            return Ok(cut_list(&items, self.max_chars, total));
         }
         let end = text
             .char_indices()
@@ -64,15 +78,44 @@ impl Limit {
     }
 }
 
-/// Writes `text` to the file the caller named: absolute, or relative to the working directory
-/// and never through `..`. Parent folders are created; nothing but that file is written.
-fn write(name: &str, text: &str) -> Result<Value, String> {
-    let path = target(name)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("filename: cannot create {}: {e}", parent.display()))?;
+/// The elements of `items` that fit in `max_chars`, then a marker element with the counts.
+fn cut_list(items: &[Value], max_chars: usize, total_chars: usize) -> Value {
+    let mut used = 2;
+    let mut kept = Vec::new();
+    for item in items {
+        // The element's own text plus its indent, comma and line break.
+        let size = js::stringify(item, true).chars().count() + 4;
+        if used + size > max_chars {
+            break;
+        }
+        used += size;
+        kept.push(item.clone());
     }
-    std::fs::write(&path, text)
+    kept.push(json!({
+        "output_cut": true,
+        "shown": kept.len(),
+        "total": items.len(),
+        "total_chars": total_chars,
+        "note": "Call again with a larger max_chars, or with filename to write the whole list to a file.",
+    }));
+    Value::Array(kept)
+}
+
+/// The one folder `filename` is resolved under (as the download artifacts, in the OS temp folder).
+fn output_dir() -> PathBuf {
+    std::env::temp_dir().join("shardx-mcp").join("output")
+}
+
+/// Writes `text` to `name` under `base`. `name` is a plain relative name or sub-path: nothing
+/// that is absolute, drive- or share-qualified, a stream, a device or `..`. Parent folders are
+/// created; a symlink on the way (or at the file) is refused. Returns the file's absolute path.
+fn write(base: &Path, name: &str, text: &str) -> Result<Value, String> {
+    let path = target(base, name)?;
+    refuse_links(base, &path)?;
+    std::fs::create_dir_all(path.parent().unwrap_or(base))
+        .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
+    open(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
         .map_err(|e| format!("filename: cannot write {}: {e}", path.display()))?;
     Ok(json!({
         "path": path.display().to_string(),
@@ -81,31 +124,137 @@ fn write(name: &str, text: &str) -> Result<Value, String> {
     }))
 }
 
-fn target(name: &str) -> Result<PathBuf, String> {
-    let path = Path::new(name);
-    if name.trim().is_empty() {
-        return Err("filename must not be empty".to_owned());
+/// Where `name` lands under `base`, or why it may not.
+fn target(base: &Path, name: &str) -> Result<PathBuf, String> {
+    let refuse = |why: &str| {
+        Err(format!(
+            "filename {name:?} {why}: give a plain relative name such as page.html or run1/page.html; it is saved under {}",
+            base.display()
+        ))
+    };
+    if name.is_empty() {
+        return refuse("is empty");
     }
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err("filename must not contain '..'".to_owned());
+    let mut path = base.to_owned();
+    for part in name.split(['/', '\\']) {
+        if part.is_empty() || part == "." || part == ".." {
+            return refuse("has an empty, `.` or `..` part, or is absolute");
+        }
+        if part.contains(':') {
+            return refuse("has a `:` (drive, stream or share)");
+        }
+        if part
+            .chars()
+            .any(|c| c.is_control() || "<>\"|?*".contains(c))
+        {
+            return refuse("has a character that is not allowed in a file name");
+        }
+        if part.ends_with(['.', ' ']) {
+            return refuse("has a part ending in a dot or space");
+        }
+        if reserved(part) {
+            return refuse("names a reserved device");
+        }
+        path.push(part);
     }
-    if path.is_absolute() {
-        return Ok(path.to_owned());
+    // Belt and braces: whatever the platform parses out of the name must be a plain part.
+    let plain = path
+        .strip_prefix(base)
+        .is_ok_and(|rest| rest.components().all(|c| matches!(c, Component::Normal(_))));
+    if !plain {
+        return refuse("does not stay inside the output folder");
     }
-    std::env::current_dir()
-        .map(|dir| dir.join(path))
-        .map_err(|e| format!("filename: no working directory: {e}"))
+    Ok(path)
+}
+
+/// A Windows device name, with or without an extension (`NUL`, `com1.txt`, `CONOUT$`).
+fn reserved(part: &str) -> bool {
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or(part)
+        .trim_end()
+        .to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "0" | "1"
+                    | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        })
+    };
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
+}
+
+/// Refuses a symlink at any step from `base` (not `base` itself, the OS temp folder may be one)
+/// down to `path`.
+fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
+    let mut at = base.to_owned();
+    for part in path
+        .strip_prefix(base)
+        .map_err(|e| e.to_string())?
+        .components()
+    {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "filename: {} is a symlink; refusing to follow it",
+                at.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn limit(max_chars: usize, filename: Option<&str>) -> Limit {
+    fn limit(max_chars: usize) -> Limit {
         Limit {
             max_chars,
-            filename: filename.map(str::to_owned),
+            filename: None,
+            json_text: false,
         }
+    }
+
+    fn scratch() -> PathBuf {
+        std::env::temp_dir().join(format!("shardx-limit-{}", uuid::Uuid::new_v4()))
     }
 
     #[test]
@@ -123,43 +272,133 @@ mod tests {
     #[test]
     fn a_small_result_is_returned_as_it_was() {
         let list = json!(["a", "b"]);
-        assert_eq!(limit(100, None).apply(Ok(list.clone())).unwrap(), list);
+        assert_eq!(limit(100).apply(Ok(list.clone())).unwrap(), list);
         let text = json!("héllo");
-        assert_eq!(limit(5, None).apply(Ok(text.clone())).unwrap(), text);
+        assert_eq!(limit(5).apply(Ok(text.clone())).unwrap(), text);
     }
 
     #[test]
-    fn a_long_result_is_cut_on_a_character_with_the_total() {
-        let out = limit(3, None).apply(Ok(json!("héllo wörld"))).unwrap();
+    fn a_long_text_is_cut_on_a_character_with_the_total() {
+        let out = limit(3).apply(Ok(json!("héllo wörld"))).unwrap();
         let out = out.as_str().unwrap();
         assert!(out.starts_with("hél\n\n[Output cut: showing the first 3 of 11 characters."));
         assert!(out.contains("max_chars") && out.contains("filename"));
-        assert!(limit(3, None).apply(Err("boom".into())).is_err());
+        assert!(limit(3).apply(Err("boom".into())).is_err());
     }
 
     #[test]
-    fn a_filename_gets_the_whole_output_and_reports_the_size() {
-        let dir = std::env::temp_dir().join(format!("shardx-limit-{}", uuid::Uuid::new_v4()));
-        let file = dir.join("deep").join("page.html");
-        let out = limit(3, file.to_str())
-            .apply(Ok(json!("héllo wörld")))
-            .unwrap();
+    fn a_long_list_keeps_whole_elements_and_stays_valid_json() {
+        let items: Vec<Value> = (0..50)
+            .map(|i| json!({ "text": format!("link {i}"), "href": "https://a.test/" }))
+            .collect();
+        let out = limit(300).apply(Ok(Value::Array(items.clone()))).unwrap();
+        let out = out.as_array().unwrap();
+        let (marker, kept) = out.split_last().unwrap();
+        assert!(!kept.is_empty() && kept.len() < 50);
+        assert_eq!(kept, &items[..kept.len()]);
+        assert_eq!(marker["output_cut"], true);
+        assert_eq!(marker["shown"], kept.len());
+        assert_eq!(marker["total"], 50);
+        assert!(marker["note"].as_str().unwrap().contains("filename"));
+        // browser_links hands its list over as JSON text: the cut is JSON text again.
+        let text = js::stringify(&Value::Array(items), true);
+        let links = Limit {
+            max_chars: 300,
+            filename: None,
+            json_text: true,
+        };
+        let cut = links.apply(Ok(Value::String(text))).unwrap();
+        assert_eq!(cut.as_array().unwrap().last().unwrap()["output_cut"], true);
+        // One element bigger than the cap leaves only the marker.
+        let one = limit(10).apply(Ok(json!(["x".repeat(100)]))).unwrap();
+        assert_eq!(one.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_filename_gets_the_whole_output_under_the_base() {
+        let base = scratch();
+        let out = write(&base, "deep/sub\\page.html", "héllo wörld").unwrap();
+        let file = base.join("deep").join("sub").join("page.html");
         assert_eq!(out["chars"], 11);
         assert_eq!(out["bytes"], 13);
         assert_eq!(out["path"], file.display().to_string());
+        assert!(Path::new(out["path"].as_str().unwrap()).is_absolute());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "héllo wörld");
-        std::fs::remove_dir_all(&dir).unwrap();
+        // The named file is replaced, nothing else.
+        write(&base, "deep/sub/page.html", "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
-    fn a_filename_that_escapes_or_is_empty_is_refused() {
-        for name in ["../x.txt", "a/../../x.txt", "", "  "] {
-            assert!(
-                limit(1, Some(name)).apply(Ok(json!("x"))).is_err(),
-                "{name}"
-            );
+    fn a_filename_that_leaves_the_output_folder_is_refused() {
+        let base = scratch();
+        for name in [
+            "",
+            "/etc/passwd",
+            "\\windows\\x",
+            "C:\\x.txt",
+            "C:x.txt",
+            "D:/x",
+            "\\\\server\\share\\x",
+            "\\\\.\\COM1",
+            "//host/share/x",
+            "../x.txt",
+            "a/../../x.txt",
+            "a/./b",
+            "a//b",
+            "dir/",
+            "page.html:stream",
+            "a/b:c/d",
+            "CON",
+            "nul.txt",
+            "Com1",
+            "lpt9.log",
+            "a/AUX/b",
+            "CONOUT$",
+            "COM\u{b9}",
+            "x.",
+            "x ",
+            "a\0b",
+            "a\nb",
+            "a|b",
+            "a*b",
+        ] {
+            assert!(target(&base, name).is_err(), "{name:?}");
         }
-        let rel = target("out/page.html").unwrap();
-        assert_eq!(rel, std::env::current_dir().unwrap().join("out/page.html"));
+        for name in [
+            "page.html",
+            "run1/page.html",
+            "com10.txt",
+            "console.log",
+            "a b/c.d",
+        ] {
+            let path = target(&base, name).unwrap();
+            assert!(path.starts_with(&base), "{name}");
+        }
+        assert!(!base.exists(), "a refusal creates nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_on_the_way_or_at_the_file_is_not_followed() {
+        let base = scratch();
+        let outside = scratch();
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, base.join("dir")).unwrap();
+        std::fs::write(outside.join("secret.txt"), "keep").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), base.join("file.txt")).unwrap();
+        let through_dir = write(&base, "dir/new.txt", "x").unwrap_err();
+        assert!(through_dir.contains("symlink"), "{through_dir}");
+        let at_file = write(&base, "file.txt", "x").unwrap_err();
+        assert!(at_file.contains("symlink"), "{at_file}");
+        assert!(!outside.join("new.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "keep"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
     }
 }

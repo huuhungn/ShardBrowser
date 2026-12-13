@@ -239,22 +239,32 @@ headless) if it isn't running; actions target the profile's *active* tab:
 **Big pages.** The six tools that return page content (`browser_content`,
 `browser_text`, `browser_get_html`, `browser_get_texts`, `browser_links`,
 `browser_aria_snapshot`) cut their output at `max_chars` characters (default
-50000) and end it with a marker giving the total size. Raise `max_chars`, or
-pass `filename` to write the whole output to that file and get back its
-`path`, `bytes` and `chars` instead of the content. A relative `filename`
-resolves against the server's working directory, one containing `..` is
-refused, and missing parent folders are created. `browser_aria_snapshot`
-also takes `depth` to render only the top levels of the tree.
+50000) and end it with a marker giving the total size; a list
+(`browser_links`, `browser_get_texts`) keeps whole elements, stays valid JSON
+and ends with a marker element. Raise `max_chars`, or pass `filename` to save
+the whole output and get back its absolute `path`, `bytes` and `chars` instead
+of the content. Files go under one folder, `shardx-mcp/output` in the OS temp
+folder, and `filename` must be a plain relative name or sub-path such as
+`page.html` or `run1/page.html`: absolute paths, drive or share prefixes
+(`C:x`, `\\host\share`), `..`, `:` (streams), device names such as `NUL` or
+`COM1`, and any symlink on the way are refused. Missing sub-folders are
+created and the named file is replaced. `browser_aria_snapshot` also takes
+`depth` to render only the top levels of the tree.
 
 **Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,
 `browser_list_tabs`, `browser_links`, `browser_capture_stop`, `safe_open_url`,
 `devtools_context`, `record_profile_traffic` and the other tools that echo a
 page or request URL) have the value of these query and fragment parameters
-replaced by `REDACTED`: `access_token`, `id_token`, `refresh_token`, `code`,
-`state`, `token`, `auth`, `sig`, `signature`, `password`, `passwd`, `key`,
-`api_key`, `apikey`, `secret`, `session`, `sessionid`. Only what is returned
-to the client changes; the browser still gets the real URL. Page content
-(`browser_content`, `browser_evaluate`, ...) is returned as it is.
+replaced by `REDACTED` when the name (case-insensitive, percent-decoded, `-`
+and `_` ignored) contains `token`, `secret`, `signature`, `password`, `passwd`,
+`apikey`, `credential` or `sessionid`, starts with `xamz` (AWS signed URLs), or
+is `sig`, `jwt`, `auth` or `authorization`. This covers the query, `;name=value`
+path parameters, a fragment such as `#access_token=...` or `#/cb?id_token=...`,
+and the password in `user:password@host`. Generic names (`code`, `state`, `key`,
+`session`) are left so an agent can still reuse a URL. Only what is returned to
+the client changes; the browser still gets the real URL. Page content
+(`browser_content`, `browser_evaluate`, ...) is returned as it is. Set
+`SHARDX_MCP_REDACT_URLS=0` in the server's environment to turn this off.
 
 **Annotations.** Every tool carries MCP `annotations` (`title`,
 `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) so a
