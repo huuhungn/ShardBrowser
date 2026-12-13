@@ -444,6 +444,8 @@ export const useProfile = create<ProfileStore>((set, get) => ({
         }
       }
       // Don't optimistically flip `running`; the 2s poll picks up the new child.
+      // The launch recorded what it resolved: show it without waiting for an exit.
+      get().reload();
     } catch (e) {
       if (String(e).includes("launch.cancelled")) {
         toast.ok(t("profile.startCancelled"));

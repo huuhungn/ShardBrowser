@@ -36,6 +36,14 @@ export function filterProxies(
     });
 }
 
+/// The profile list reads each proxy's exit from its latest test, so a finished
+/// test tells the other stores; one notice per burst, not one per proxy.
+let announceTimer: ReturnType<typeof setTimeout> | undefined;
+function announceTested() {
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => storeBus.emit('proxies'), 400);
+}
+
 export type ProxyStore = {
 
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -106,6 +114,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
             set({ snapshots: { ...get().snapshots, [p.id]: snap } });
             // Refresh: backend may have just populated the country tag.
             get().reload();
+            announceTested();
         } catch (e) {
             return 'error';
         } finally {

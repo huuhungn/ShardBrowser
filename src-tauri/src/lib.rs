@@ -19,6 +19,7 @@ mod fingerprints;
 pub mod gpu_caps;
 mod hermes_mcp;
 pub mod http_session;
+mod last_launch;
 mod launch;
 mod platform_version;
 mod profile_icon;
@@ -387,7 +388,9 @@ async fn hermes_mcp_status() -> Result<Value, String> {
 
 #[tauri::command]
 fn profile_list() -> Result<Vec<profile::ProfileMeta>, String> {
-    profile::list_all().map_err(|e| e.to_string())
+    let mut metas = profile::list_all().map_err(|e| e.to_string())?;
+    exit_guard::mark_exits(&mut metas, &proxy::latest_exits());
+    Ok(metas)
 }
 
 #[tauri::command]
@@ -787,6 +790,9 @@ pub(crate) fn persist_profile_core_claimed(
         extensions: stored.meta.extensions,
         tags: stored.meta.tags,
         leak_check: stored.meta.leak_check.unwrap_or(true),
+        last_launch: stored.meta.last_launch,
+        exit: None,
+        shared_exit_key: None,
     })
 }
 
