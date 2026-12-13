@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- MCP server: AI snapshots with refs. `browser_aria_snapshot` takes `mode: "ai"`,
+  which marks the elements a client can act on with `[ref=e12]`, and every browser
+  tool that takes a `selector` (and `browser_drag`'s `from` and `to`) now also takes
+  `ref` (`from_ref`, `to_ref`) as an alternative: give exactly one. A ref that is
+  unknown, or stale because the page navigated or took another snapshot, or whose
+  element is gone, fails with an error that asks for a new snapshot instead of
+  waiting for a selector to time out. Calls without the new arguments behave as
+  before.
+- MCP server: `browser_aria_snapshot` takes `diff: true`, which returns only the
+  lines that changed since the tab's previous AI snapshot, and the action tools
+  (`browser_navigate`, `browser_click`, `browser_double_click`,
+  `browser_right_click`, `browser_hover`, `browser_fill`, `browser_type`,
+  `browser_press`, `browser_press_on`, `browser_select_option`,
+  `browser_set_checkbox`) take `snapshot_after: "diff" | "full"` to append the
+  page's AI snapshot to their result. The snapshot is cut at 50000 characters and
+  has the secrets in its URLs masked. patchright 1.66 has no incremental
+  snapshot, so the server compares the two snapshots itself.
+
+||||||| 9094d643
 - Resolved values: every launch now records what it settled for the profile:
   timezone, language and locale, the local speech voices, the geolocation
   (rounded to two decimals), the proxy exit IP and country, and where the auto

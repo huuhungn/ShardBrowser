@@ -11,6 +11,7 @@ mod lifecycle;
 mod limit;
 mod procs;
 mod redact;
+mod snapshot;
 mod tools;
 
 use serde_json::{Map, Value, json};

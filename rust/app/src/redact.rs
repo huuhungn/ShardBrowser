@@ -77,6 +77,15 @@ pub fn result(tool: &str, result: Result<Value, String>) -> Result<Value, String
     }
 }
 
+/// `snapshot` with the URLs in it masked, for page text that rides along with a tool's result.
+pub fn urls_in(snapshot: &str) -> String {
+    if enabled(std::env::var("SHARDX_MCP_REDACT_URLS").ok().as_deref()) {
+        text(snapshot)
+    } else {
+        snapshot.to_owned()
+    }
+}
+
 fn value(v: Value) -> Value {
     match v {
         Value::String(s) => Value::String(text(&s)),

@@ -10,10 +10,10 @@ use crate::cdp::motion::{self, Motion};
 use crate::cdp::net::{self, Handler, Log, Route};
 use crate::cdp::selector::Resolved;
 use crate::cdp::{self, browser::Browser, conn::CLOSED, eval::Target, media, selector::Search};
-use crate::checkpoint;
 use crate::js::{self, prop, truthy};
 use crate::lifecycle::{find_running, opt};
 use crate::tools::{Api, encode, profile_summary};
+use crate::{checkpoint, limit, redact, snapshot};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -84,7 +84,10 @@ const LOCAL_STORAGE: &str = r#"({ action, key, value }) => {
 const CHECK_VISIBLE_STABLE: &str =
     r#"function(node) { return this.checkElementStates(node, ["visible", "stable"], true); }"#;
 const ARIA_SNAPSHOT: &str = r#"(injected, elements, depth) => injected.ariaSnapshot(elements[0], depth ? { mode: "default", depth } : { mode: "default" })"#;
+/// The same in `ai` mode: `[ref=eN]` on the elements a client can act on.
+const ARIA_SNAPSHOT_AI: &str = r#"(injected, elements, depth) => injected.ariaSnapshot(elements[0], depth ? { mode: "ai", depth } : { mode: "ai" })"#;
 
+#[derive(Clone)]
 struct Ctx {
     profile: String,
     browser: Arc<Browser>,
@@ -92,6 +95,11 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// Where the page's AI snapshot is remembered.
+    fn key(&self) -> (String, String) {
+        (self.profile.clone(), self.page.clone())
+    }
+
     fn main(&self) -> Result<String, String> {
         Ok(self.browser.main_frame(&self.page)?.0)
     }
@@ -441,6 +449,7 @@ async fn run_profile_tool(api: &Api, tool: &str, a: Map<String, Value>) -> Resul
             let id = js::string(a.get("id"));
             cdp::close(&id).await;
             motion::forget(&id);
+            snapshot::forget(&id);
             api.call(
                 reqwest::Method::POST,
                 &format!("/profiles/{}/stop", encode(&id)),
@@ -688,7 +697,7 @@ async fn devtools_context(api: &Api, a: &Map<String, Value>) -> Result<Value, St
 }
 
 /// Runs a validated call of a ported browser tool.
-pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, String> {
+pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Value, String> {
     if matches!(
         tool,
         "safe_open_url"
@@ -699,8 +708,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
     ) {
         return run_profile_tool(api, tool, a).await;
     }
-    let s = |k: &str| js::string(a.get(k));
-    let profile = s("profile_id");
+    let profile = js::string(a.get("profile_id"));
     if matches!(
         tool,
         "browser_list_tabs"
@@ -721,8 +729,14 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
     }
     let headless = tool == "browser_navigate" && truthy(a.get("headless"));
     let c = page_for(api, &profile, headless).await?;
+    resolve_refs(&c, tool, &mut a).await?;
+    let after = a
+        .get("snapshot_after")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let s = |k: &str| js::string(a.get(k));
     let first = |selector: &str| format!("{selector} >> nth=0");
-    match tool {
+    let result = match tool {
         "browser_navigate" => {
             let headers = cdp::goto(&c.browser, &c.page, &s("url"), 60000)
                 .await
@@ -949,22 +963,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             }
             Ok(json!("condition met"))
         }
-        "browser_aria_snapshot" => {
-            let selector = match a.get("selector").filter(|v| truthy(Some(v))) {
-                Some(sel) => first(&js::string(Some(sel))),
-                None => "body".to_owned(),
-            };
-            let r = c
-                .locate(
-                    "locator.ariaSnapshot",
-                    &selector,
-                    Search::Wait(DEFAULT_TIMEOUT),
-                    ARIA_SNAPSHOT,
-                    a.get("depth").cloned().unwrap_or(Value::Null),
-                )
-                .await?;
-            Ok(r.unwrap_or_default())
-        }
+        "browser_aria_snapshot" => aria_snapshot(&c, &a).await,
         "browser_click" | "browser_double_click" | "browser_right_click" | "browser_hover" => {
             let sel = s("selector");
             let (api, selector, what, wait_after, done) = match tool {
@@ -1325,6 +1324,7 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
         }
         "browser_element_screenshot" => {
             let selector = first(&s("selector"));
+            let c = c.clone();
             detached(async move { element_screenshot(&c, &selector).await })
                 .await
                 .map(Value::String)
@@ -1377,6 +1377,155 @@ pub async fn run(api: &Api, tool: &str, a: Map<String, Value>) -> Result<Value, 
             Ok(json!({ "filled": sel, "at": t.at(), "move_ms": moved, "type_ms": duration(&r) }))
         }
         _ => Err(format!("MCP error -32602: Tool {tool} not found")),
+    };
+    match (after, result) {
+        (Some(kind), Ok(done)) => Ok(append_snapshot(&c, &kind, done).await),
+        (_, result) => result,
+    }
+}
+
+/// `ref` of a call (`from_ref` and `to_ref` of a drag) as the `aria-ref=` selector in its place,
+/// once the server knows the ref: a ref of the page's latest `mode: "ai"` snapshot, of its
+/// current document, and still on the page. The checks that follow from the page changing are
+/// not made where an element going away is a fine answer (`browser_exists`, `browser_count`,
+/// `browser_element_state`, waiting for a selector to go).
+async fn resolve_refs(c: &Ctx, tool: &str, a: &mut Map<String, Value>) -> Result<(), String> {
+    for (selector, by_ref) in [("selector", "ref"), ("from", "from_ref"), ("to", "to_ref")] {
+        let Some(r) = a.remove(by_ref) else {
+            continue;
+        };
+        let r = js::string(Some(&r));
+        let waits_for_it_to_go = tool == "browser_wait_for_selector"
+            && matches!(
+                a.get("state").and_then(Value::as_str),
+                Some("detached" | "hidden")
+            );
+        if !waits_for_it_to_go {
+            snapshot::check_ref(&c.key(), &c.browser.doc_key(&c.page), &r)?;
+        }
+        let selector_of = format!("aria-ref={r}");
+        let may_be_gone = waits_for_it_to_go
+            || matches!(
+                tool,
+                "browser_exists"
+                    | "browser_count"
+                    | "browser_element_state"
+                    | "browser_wait_for_selector"
+            );
+        if !may_be_gone && c.count(&selector_of).await? == 0 {
+            return Err(snapshot::gone(&r));
+        }
+        a.insert(selector.to_owned(), json!(selector_of));
+    }
+    Ok(())
+}
+
+/// A `mode: "ai"` snapshot of `locator` (`body` for the page), remembered as the page's latest.
+/// With it, the text of the snapshot it replaces when that was of the same document and scope.
+async fn ai_snapshot(
+    c: &Ctx,
+    scope: &str,
+    locator: &str,
+    depth: Value,
+) -> Result<(String, Option<String>), String> {
+    let doc = c.browser.doc_key(&c.page);
+    let r = c
+        .locate(
+            "locator.ariaSnapshot",
+            locator,
+            Search::Wait(DEFAULT_TIMEOUT),
+            ARIA_SNAPSHOT_AI,
+            depth,
+        )
+        .await?;
+    let text = js::string(r.as_ref());
+    // A document that changed meanwhile may be the one the tree was read from: none of its refs
+    // can be trusted.
+    let moved = c.browser.doc_key(&c.page) != doc;
+    let before = snapshot::record(c.key(), doc, scope.to_owned(), &text);
+    if moved {
+        snapshot::drop_refs(&c.key());
+    }
+    snapshot::prune(&c.profile, |page| !c.browser.is_closed(page));
+    Ok((text, before))
+}
+
+/// `browser_aria_snapshot`: the tree as it always was, or with `mode: "ai"` (`diff` implies it)
+/// one with refs, or only what changed since the page's previous one.
+async fn aria_snapshot(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
+    let scope = a
+        .get("selector")
+        .filter(|v| truthy(Some(v)))
+        .map(|v| js::string(Some(v)));
+    let locator = scope
+        .as_ref()
+        .map_or("body".to_owned(), |sel| format!("{sel} >> nth=0"));
+    let depth = a.get("depth").cloned().unwrap_or(Value::Null);
+    let diff = truthy(a.get("diff"));
+    if !diff && a.get("mode").and_then(Value::as_str) != Some("ai") {
+        let r = c
+            .locate(
+                "locator.ariaSnapshot",
+                &locator,
+                Search::Wait(DEFAULT_TIMEOUT),
+                ARIA_SNAPSHOT,
+                depth,
+            )
+            .await?;
+        // This tree has no refs and takes the page's place of the last one that had.
+        snapshot::drop_refs(&c.key());
+        return Ok(r.unwrap_or_default());
+    }
+    // The refs are looked up in the main frame, so a tree of a frame's elements has none to give.
+    if scope
+        .as_deref()
+        .is_some_and(|sel| sel.contains("enter-frame"))
+    {
+        return Err(
+            "mode \"ai\" refs cover the main frame only: the selector enters a frame. Snapshot the frame element in the main frame instead."
+                .to_owned(),
+        );
+    }
+    let (text, before) = ai_snapshot(c, scope.as_deref().unwrap_or(""), &locator, depth).await?;
+    let shown = match (diff, before) {
+        (true, Some(before)) => snapshot::diff(&before, &text),
+        (true, None) => format!(
+            "[no earlier snapshot of this page and scope to compare with: the whole snapshot follows]\n{text}"
+        ),
+        (false, _) => text,
+    };
+    Ok(json!(redact::urls_in(&shown)))
+}
+
+/// `snapshot_after`: what the action returned, and the page as it is now (`kind` `diff`: what
+/// changed since the page's previous snapshot, the whole of it when there is none). Page text
+/// has its URLs masked and is cut as `max_chars` cuts by default. The action is done: a
+/// snapshot that can not be taken is reported, not raised.
+async fn append_snapshot(c: &Ctx, kind: &str, done: Value) -> Value {
+    let taken = ai_snapshot(c, "", "body", Value::Null).await;
+    let (label, body) = match taken {
+        Ok((text, Some(before))) if kind == "diff" => ("diff", snapshot::diff(&before, &text)),
+        Ok((text, _)) => ("full", text),
+        Err(e) => {
+            return match done {
+                Value::String(text) => json!(format!("{text}\n\nSnapshot after unavailable: {e}")),
+                Value::Object(mut fields) => {
+                    fields.insert("snapshot_error".to_owned(), json!(e));
+                    Value::Object(fields)
+                }
+                other => other,
+            };
+        }
+    };
+    let body = limit::cap(&redact::urls_in(&body));
+    match done {
+        Value::String(text) => json!(format!("{text}\n\nSnapshot after ({label}):\n{body}")),
+        Value::Object(mut fields) => {
+            fields.insert("snapshot_kind".to_owned(), json!(label));
+            fields.insert("snapshot".to_owned(), json!(body));
+            Value::Object(fields)
+        }
+        other => other,
     }
 }
 
@@ -1663,6 +1812,7 @@ async fn context_tool(
                 })
                 .await;
             }
+            snapshot::forget_page(&(profile.to_owned(), page));
             b.with(|s| s.active = None);
             Ok(json!("closed tab"))
         }

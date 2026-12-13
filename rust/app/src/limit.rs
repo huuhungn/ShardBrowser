@@ -66,16 +66,39 @@ impl Limit {
         if let Some(items) = list {
             return Ok(cut_list(&items, self.max_chars, total));
         }
-        let end = text
-            .char_indices()
-            .nth(self.max_chars)
-            .map_or(text.len(), |(i, _)| i);
-        Ok(Value::String(format!(
-            "{}\n\n[Output cut: showing the first {} of {total} characters. Call again with a larger max_chars, or with filename to write the whole output to a file.]",
-            &text[..end],
-            self.max_chars
+        Ok(Value::String(cut(
+            &text,
+            self.max_chars,
+            total,
+            "Call again with a larger max_chars, or with filename to write the whole output to a file.",
         )))
     }
+}
+
+/// The first `max_chars` characters of `text` (`total` long) and a marker with `hint`.
+fn cut(text: &str, max_chars: usize, total: usize, hint: &str) -> String {
+    let end = text
+        .char_indices()
+        .nth(max_chars)
+        .map_or(text.len(), |(i, _)| i);
+    format!(
+        "{}\n\n[Output cut: showing the first {max_chars} of {total} characters. {hint}]",
+        &text[..end]
+    )
+}
+
+/// `text` cut at the default `max_chars`, for output that rides along with another tool's result.
+pub fn cap(text: &str) -> String {
+    let total = text.chars().count();
+    if total <= DEFAULT_MAX_CHARS {
+        return text.to_owned();
+    }
+    cut(
+        text,
+        DEFAULT_MAX_CHARS,
+        total,
+        "Call browser_aria_snapshot with mode \"ai\" and max_chars or filename for the whole snapshot.",
+    )
 }
 
 /// The elements of `items` that fit in `max_chars`, then a marker element with the counts.

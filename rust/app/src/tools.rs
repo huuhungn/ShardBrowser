@@ -84,6 +84,8 @@ use Ty::*;
 
 /// `max_chars` of the page-content tools: `z.number().int().min(1).max(100000000)`.
 const MAX_CHARS: Ty = IntIn(1, 100_000_000);
+/// `snapshot_after` of the tools that act on the page.
+const AFTER: Ty = OneOf(&["diff", "full"]);
 const OPT: bool = true;
 const REQ: bool = false;
 
@@ -204,6 +206,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("profile_id", Str, REQ),
             ("url", Str, REQ),
             ("headless", Bool, OPT),
+            ("snapshot_after", AFTER, OPT),
         ],
         "browser_current_url"
         | "browser_back"
@@ -307,28 +310,38 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("depth", IntIn(1, 100), OPT),
             ("max_chars", MAX_CHARS, OPT),
             ("filename", Str, OPT),
+            ("mode", OneOf(&["default", "ai"]), OPT),
+            ("diff", Bool, OPT),
         ],
-        "browser_click"
-        | "browser_double_click"
-        | "browser_right_click"
-        | "browser_hover"
-        | "browser_focus" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
+        "browser_click" | "browser_double_click" | "browser_right_click" | "browser_hover" => &[
+            ("profile_id", Str, REQ),
+            ("selector", Str, REQ),
+            ("snapshot_after", AFTER, OPT),
+        ],
+        "browser_focus" => &[("profile_id", Str, REQ), ("selector", Str, REQ)],
         "browser_fill" => &[
             ("profile_id", Str, REQ),
             ("selector", Str, REQ),
             ("text", Str, REQ),
+            ("snapshot_after", AFTER, OPT),
         ],
         "browser_type" => &[
             ("profile_id", Str, REQ),
             ("selector", Str, REQ),
             ("text", Str, REQ),
             ("delay_ms", Num, OPT),
+            ("snapshot_after", AFTER, OPT),
         ],
-        "browser_press" => &[("profile_id", Str, REQ), ("key", Str, REQ)],
+        "browser_press" => &[
+            ("profile_id", Str, REQ),
+            ("key", Str, REQ),
+            ("snapshot_after", AFTER, OPT),
+        ],
         "browser_press_on" => &[
             ("profile_id", Str, REQ),
             ("selector", Str, REQ),
             ("key", Str, REQ),
+            ("snapshot_after", AFTER, OPT),
         ],
         "browser_insert_text" => &[("profile_id", Str, REQ), ("text", Str, REQ)],
         "browser_select_option" => &[
@@ -336,11 +349,13 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("selector", Str, REQ),
             ("value", Str, REQ),
             ("by", OneOf(&["value", "label"]), OPT),
+            ("snapshot_after", AFTER, OPT),
         ],
         "browser_set_checkbox" => &[
             ("profile_id", Str, REQ),
             ("selector", Str, REQ),
             ("checked", Bool, REQ),
+            ("snapshot_after", AFTER, OPT),
         ],
         "browser_scroll" => &[
             ("profile_id", Str, REQ),
@@ -479,13 +494,35 @@ fn one_of(values: &[&str]) -> String {
     format!("Invalid option: expected one of {}", quoted.join("|"))
 }
 
-/// Parses `args` as the tool's zod object does: unknown keys dropped, shape order kept.
+/// The argument that names the same element as `key` by the ref of a `mode: "ai"` snapshot.
+fn ref_of(key: &str) -> Option<&'static str> {
+    match key {
+        "selector" => Some("ref"),
+        "from" => Some("from_ref"),
+        "to" => Some("to_ref"),
+        _ => None,
+    }
+}
+
+/// Parses `args` as the tool's zod object does: unknown keys dropped, shape order kept. An
+/// element argument may be given as its ref instead: not both, and (as before) not neither.
 pub fn validate(tool: &str, args: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let mut issues = Vec::new();
     let mut out = Map::new();
     for &(key, ty, optional) in shape(tool) {
+        let by_ref = ref_of(key);
+        let given = by_ref.and_then(|r| args.get(r));
+        if let (Some(r), Some(v)) = (by_ref, given) {
+            out.insert(r.to_owned(), check(Str, v, r, &mut issues));
+            if v.as_str().is_some_and(|v| !crate::snapshot::valid_ref(v)) {
+                issues.push(crate::snapshot::bad_ref(v.as_str().unwrap_or_default()));
+            }
+            if args.contains_key(key) {
+                issues.push(format!("Provide exactly one of {key} or {r}, got both"));
+            }
+        }
         match args.get(key) {
-            None if optional => {}
+            None if optional || given.is_some() => {}
             None => {
                 let message = match ty {
                     Bool => invalid_type("boolean", None),
@@ -1650,6 +1687,94 @@ mod tests {
             issue("human_fill", json!({"profile_id": "p", "text": "t"})),
             "Invalid input: expected string, received undefined at selector"
         );
+    }
+
+    #[test]
+    fn an_element_is_named_by_selector_or_ref_not_both() {
+        let ok = |tool: &str, v: Value| validate(tool, &args(v));
+        let err = |tool: &str, v: Value| ok(tool, v).unwrap_err();
+        let by_ref = ok("browser_click", json!({"profile_id": "p", "ref": "e12"})).unwrap();
+        assert_eq!(by_ref["ref"], "e12");
+        assert!(!by_ref.contains_key("selector"));
+        assert!(ok("browser_click", json!({"profile_id": "p", "selector": "a"})).is_ok());
+        let both = err(
+            "browser_click",
+            json!({"profile_id": "p", "selector": "a", "ref": "e1"}),
+        );
+        assert!(
+            both.ends_with("Provide exactly one of selector or ref, got both"),
+            "{both}"
+        );
+        let neither = err("browser_fill", json!({"profile_id": "p", "text": "t"}));
+        // The message the recorded goldens hold.
+        assert!(
+            neither.ends_with("expected string, received undefined at selector"),
+            "{neither}"
+        );
+        // Where the selector is optional, neither is the old behavior and both is still refused.
+        assert!(ok("browser_scroll", json!({"profile_id": "p"})).is_ok());
+        assert!(ok("browser_scroll", json!({"profile_id": "p", "ref": "e3"})).is_ok());
+        assert!(ok("human_click", json!({"profile_id": "p", "x": 1, "y": 2})).is_ok());
+        let both = err(
+            "browser_scroll",
+            json!({"profile_id": "p", "selector": "a", "ref": "e3"}),
+        );
+        assert!(both.contains("got both"), "{both}");
+        // A ref is a plain token, never a selector.
+        let bad = err(
+            "browser_click",
+            json!({"profile_id": "p", "ref": "e1 >> nth=1"}),
+        );
+        assert!(bad.contains("is not a ref"), "{bad}");
+        let empty = err("browser_click", json!({"profile_id": "p", "ref": ""}));
+        assert!(empty.contains("is not a ref"), "{empty}");
+        let number = err("browser_click", json!({"profile_id": "p", "ref": 5}));
+        assert!(
+            number.contains("expected string, received number at ref"),
+            "{number}"
+        );
+        // Drag names two elements.
+        let drag = ok(
+            "browser_drag",
+            json!({"profile_id": "p", "from_ref": "e1", "to": "#b"}),
+        );
+        assert!(drag.is_ok());
+        let drag = err("browser_drag", json!({"profile_id": "p", "from_ref": "e1"}));
+        assert!(
+            drag.ends_with("expected string, received undefined at to"),
+            "{drag}"
+        );
+    }
+
+    #[test]
+    fn the_snapshot_arguments_are_checked() {
+        let ok = |tool: &str, v: Value| validate(tool, &args(v));
+        let click = json!({"profile_id": "p", "ref": "e1", "snapshot_after": "diff"});
+        assert!(ok("browser_click", click).is_ok());
+        let bad = ok(
+            "browser_click",
+            json!({"profile_id": "p", "ref": "e1", "snapshot_after": "yes"}),
+        );
+        assert!(
+            bad.unwrap_err()
+                .contains("expected one of \"diff\"|\"full\" at snapshot_after")
+        );
+        let aria = json!({"profile_id": "p", "mode": "ai", "diff": true});
+        assert!(ok("browser_aria_snapshot", aria).is_ok());
+        assert!(
+            ok(
+                "browser_aria_snapshot",
+                json!({"profile_id": "p", "mode": "x"})
+            )
+            .is_err()
+        );
+        // A tool that does not act on the page does not take it.
+        let out = ok(
+            "browser_get_text",
+            json!({"profile_id": "p", "ref": "e1", "snapshot_after": "diff"}),
+        )
+        .unwrap();
+        assert!(!out.contains_key("snapshot_after"));
     }
 
     #[test]

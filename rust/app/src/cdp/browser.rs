@@ -418,6 +418,20 @@ impl Browser {
         })
     }
 
+    /// Names the main frame's current document: it changes with every new document (not with a
+    /// same-document navigation), also when the frame is swapped to another process.
+    pub fn doc_key(&self, page: &str) -> String {
+        self.with(|s| {
+            let main = s
+                .pages
+                .iter()
+                .find(|p| p.target_id == page)
+                .and_then(Page::main);
+            main.map(|f| format!("{}/{}/{}", f.id, f.loader, f.doc_seq))
+                .unwrap_or_default()
+        })
+    }
+
     pub fn page_url(&self, page: &str) -> String {
         self.with(|s| {
             s.pages
