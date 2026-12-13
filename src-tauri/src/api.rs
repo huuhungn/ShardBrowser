@@ -4,7 +4,7 @@
 use std::sync::{OnceLock, RwLock};
 
 use axum::{
-    extract::{Path, Query, Request},
+    extract::{DefaultBodyLimit, Path, Query, Request},
     http::{header::AUTHORIZATION, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -1576,6 +1576,9 @@ pub async fn serve(secret: String, port: u16) {
     serve_router(router(), port).await
 }
 
+/// The largest project body the automation save and run routes accept.
+const AUTOMATION_BODY_LIMIT: usize = 16 * 1024 * 1024;
+
 /// The API's routes, exactly as [`serve`] mounts them.
 ///
 /// Split out so tests exercise the real routing table -- including which
@@ -1633,14 +1636,20 @@ fn router() -> Router {
             "/automation/projects",
             get(list_automation_projects).post(create_automation_project),
         )
+        // A whole project travels in these bodies, and a large one passes
+        // axum's 2 MB default (ProxyShard/ShardBrowser#240).
         .route(
             "/automation/projects/:id",
             get(get_automation_project)
                 .put(save_automation_project)
-                .delete(delete_automation_project),
+                .delete(delete_automation_project)
+                .layer(DefaultBodyLimit::max(AUTOMATION_BODY_LIMIT)),
         )
         .route("/automation/projects/:id/run", post(run_automation_project))
-        .route("/automation/run", post(run_automation_unsaved))
+        .route(
+            "/automation/run",
+            post(run_automation_unsaved).layer(DefaultBodyLimit::max(AUTOMATION_BODY_LIMIT)),
+        )
         .route_layer(middleware::from_fn(auth));
 
     Router::new().route("/health", get(health)).merge(protected)
@@ -1798,6 +1807,67 @@ mod automation_endpoint_tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .expect("build the request")
+    }
+
+    /// A large project saves and runs over the API instead of failing with
+    /// axum's 2 MB default (ProxyShard/ShardBrowser#240); the raised limit
+    /// still has a ceiling and stays on those routes only.
+    #[tokio::test]
+    async fn a_large_automation_project_is_accepted_up_to_the_limit() {
+        let (_store, token, _lock) = scratch_store();
+        let (status, mut project) = send(authed(
+            "POST",
+            "/automation/projects",
+            &token,
+            json!({ "name": "Big" }),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{project}");
+        let path = format!("/automation/projects/{}", project["id"].as_str().unwrap());
+        let status_of = |method: &str, path: &str, body: Value| {
+            let request = authed(method, path, &token, body);
+            async move { router().oneshot(request).await.unwrap().status() }
+        };
+
+        project["notes"] = json!("x".repeat(3 * 1024 * 1024));
+        assert_eq!(
+            status_of("PUT", &path, project.clone()).await,
+            StatusCode::OK
+        );
+        // An empty project needs no browser, so it runs to the end.
+        let unsaved = json!({ "profile_id": "no-such-profile", "project": project.clone() });
+        assert_eq!(
+            status_of("POST", "/automation/run", unsaved).await,
+            StatusCode::OK
+        );
+        // Auth still answers first: no token, no 16 MiB read.
+        let anonymous = Request::builder()
+            .method("PUT")
+            .uri(&path)
+            .header("content-type", "application/json")
+            .body(Body::from(project.to_string()))
+            .unwrap();
+        assert_eq!(
+            router().oneshot(anonymous).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        // Past the ceiling the body is refused before it is parsed.
+        project["notes"] = json!("x".repeat(super::AUTOMATION_BODY_LIMIT + 1));
+        let unsaved = json!({ "profile_id": "no-such-profile", "project": project.clone() });
+        assert_eq!(
+            status_of("POST", "/automation/run", unsaved).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(
+            status_of("PUT", &path, project).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        // Only the routes that carry a project take the larger limit.
+        let three_mb = json!({ "profile_id": "x".repeat(3 * 1024 * 1024) });
+        assert_eq!(
+            status_of("POST", &format!("{path}/run"), three_mb).await,
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
     }
 
     /// Every automation endpoint sits behind the same auth as the rest of the
