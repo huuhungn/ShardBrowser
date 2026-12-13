@@ -236,7 +236,7 @@ const proxySnapshots: Record<string, ReturnType<typeof testedSnapshot>> = scenar
 const settings = {
   browser_path: null,
   theme: "dark",
-  geo_checker: "ip-api.com",
+  geo_checker: "ipwho.is",
   screen_resolution_mode: "fingerprint",
   minimize_to_tray: true,
   launch_at_login: false,

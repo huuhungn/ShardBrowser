@@ -1618,3 +1618,19 @@ mod auto_language_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod future_size {
+    /// Tauri builds an async command's future on the main thread, which Windows
+    /// gives 1 MB. Upstream's launch outgrew that (a stack overflow on every
+    /// Start, ProxyShard/ShardBrowser 2cdfa350); this one measured about 6 KB
+    /// in a debug build. The cap leaves a wide margin; a failure here means
+    /// something large now lives across an await in the launch: box it, or
+    /// `Box::pin` the launch body as upstream did.
+    #[test]
+    fn launch_future_stays_far_below_the_main_thread_stack() {
+        let future = super::launch_profile_synced("p", false, false, None, 0, "", false);
+        let size = std::mem::size_of_val(&future);
+        assert!(size < 128 * 1024, "launch future is {size} bytes");
+    }
+}

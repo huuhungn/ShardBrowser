@@ -269,6 +269,9 @@ jobs:
       - name: Chrome language list tests
         run: npm run test:chrome-languages
 
+      - name: Visible-poll back-off tests
+        run: npm run test:visible-poll
+
       - name: Updater signature verification tests
         run: npm run test:updater-signatures
 

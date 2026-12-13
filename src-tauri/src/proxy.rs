@@ -732,7 +732,7 @@ pub async fn geo_check(entry: &ProxyEntry, provider_override: Option<String>) ->
     geo_check_via(Some(entry), provider_override).await
 }
 
-/// Probe geo through `entry` if Some, else direct; provider default ip-api.com.
+/// Probe geo through `entry` if Some, else direct; provider default ipwho.is.
 pub async fn geo_check_via(
     entry: Option<&ProxyEntry>,
     provider_override: Option<String>,
@@ -747,26 +747,143 @@ pub async fn geo_check_direct_from(local: std::net::IpAddr) -> Result<GeoInfo> {
     geo_lookup(None, None, Some(local)).await
 }
 
+/// Providers, all over TLS. Plain HTTP is never used: a proxy on the path could
+/// answer an HTTP lookup with any exit IP, and these answers feed the real-IP
+/// guard and the launch values. (ip-api.com's free tier is HTTP only, so it is
+/// not a provider here; a saved choice of it counts as the default.)
+const GEO_PROVIDERS: [&str; 2] = ["ipwho.is", "ipapi.co"];
+const GEO_DEFAULT_PROVIDER: &str = "ipwho.is";
+/// A provider that has not answered by now gets the next one started beside it.
+const GEO_HEDGE_AFTER: std::time::Duration = std::time::Duration::from_millis(1250);
+
+fn geo_url(provider: &str) -> &'static str {
+    match provider {
+        "ipapi.co" => "https://ipapi.co/json/",
+        _ => "https://ipwho.is/",
+    }
+}
+
+/// The chosen provider first (an unknown or retired name counts as the
+/// default), then the other one.
+fn geo_order(chosen: &str) -> Vec<&'static str> {
+    let first = GEO_PROVIDERS
+        .iter()
+        .copied()
+        .find(|p| *p == chosen)
+        .unwrap_or(GEO_DEFAULT_PROVIDER);
+    std::iter::once(first)
+        .chain(GEO_PROVIDERS.iter().copied().filter(|p| *p != first))
+        .collect()
+}
+
+/// One provider's JSON as a `GeoInfo`. A body with no usable IP is an error,
+/// not an empty answer: the real-IP guard reads "no IP" as "cannot tell", and a
+/// provider that answered nothing must let the next one try.
+fn parse_geo(provider: &str, body: &serde_json::Value) -> Result<GeoInfo> {
+    let s = |v: &serde_json::Value, k: &str| {
+        v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let nested = |outer: &str, inner: &str| {
+        body.get(outer)
+            .and_then(|c| c.get(inner))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let provider = provider.to_string();
+    let info = match provider.as_str() {
+        "ipapi.co" => {
+            if body.get("error").and_then(|e| e.as_bool()) == Some(true) {
+                anyhow::bail!("ipapi.co: {}", s(body, "reason"));
+            }
+            GeoInfo {
+                ip: s(body, "ip"),
+                country: s(body, "country_name"),
+                country_code: s(body, "country_code"),
+                region: s(body, "region"),
+                city: s(body, "city"),
+                isp: s(body, "org"),
+                timezone: s(body, "timezone"),
+                latitude: f(body, "latitude"),
+                longitude: f(body, "longitude"),
+                provider,
+            }
+        }
+        _ => {
+            if body.get("success").and_then(|e| e.as_bool()) == Some(false) {
+                anyhow::bail!("ipwho.is: {}", s(body, "message"));
+            }
+            GeoInfo {
+                ip: s(body, "ip"),
+                country: s(body, "country"),
+                country_code: s(body, "country_code"),
+                region: s(body, "region"),
+                city: s(body, "city"),
+                isp: nested("connection", "isp"),
+                timezone: nested("timezone", "id"),
+                latitude: f(body, "latitude"),
+                longitude: f(body, "longitude"),
+                provider,
+            }
+        }
+    };
+    if info.ip.parse::<std::net::IpAddr>().is_err() {
+        anyhow::bail!("{}", errcode::code("proxy.geoNoAnswer"));
+    }
+    Ok(info)
+}
+
+/// Ask `order` in turn: the next provider starts when the one in flight fails,
+/// or has not answered after `hedge_after` (then both run and the first good
+/// answer wins). Errors only when every provider has failed, with the last error.
+async fn hedged_geo<F, Fut>(
+    order: &[&'static str],
+    hedge_after: std::time::Duration,
+    lookup: F,
+) -> Result<GeoInfo>
+where
+    F: Fn(&'static str) -> Fut,
+    Fut: std::future::Future<Output = Result<GeoInfo>>,
+{
+    use futures_util::stream::{FuturesUnordered, StreamExt};
+    let mut running = FuturesUnordered::new();
+    let mut queue = order.iter().copied();
+    let mut last = anyhow::anyhow!("{}", errcode::code("proxy.geoNoAnswer"));
+    loop {
+        if running.is_empty() {
+            match queue.next() {
+                Some(p) => running.push(lookup(p)),
+                None => return Err(last),
+            }
+        }
+        tokio::select! {
+            Some(res) = running.next() => match res {
+                Ok(info) => return Ok(info),
+                Err(e) => last = e,
+            },
+            _ = tokio::time::sleep(hedge_after) => {
+                if let Some(p) = queue.next() {
+                    running.push(lookup(p));
+                }
+            }
+        }
+    }
+}
+
 async fn geo_lookup(
     entry: Option<&ProxyEntry>,
     provider_override: Option<String>,
     local_address: Option<std::net::IpAddr>,
 ) -> Result<GeoInfo> {
-    let provider = provider_override
+    let chosen = provider_override
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             settings::load()
                 .ok()
                 .and_then(|s| s.geo_checker)
-                .unwrap_or_else(|| "ip-api.com".into())
+                .unwrap_or_else(|| GEO_DEFAULT_PROVIDER.into())
         });
-
-    let url = match provider.as_str() {
-        "ip-api.com" => "http://ip-api.com/json/?fields=status,message,query,country,countryCode,regionName,city,isp,timezone,lat,lon",
-        "ipapi.co" => "https://ipapi.co/json/",
-        "ipwho.is" => "https://ipwho.is/",
-        _ => "http://ip-api.com/json/?fields=status,message,query,country,countryCode,regionName,city,isp,timezone,lat,lon",
-    };
 
     let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8));
     if let Some(entry) = entry {
@@ -781,80 +898,23 @@ async fn geo_lookup(
             builder = builder.local_address(local);
         }
     }
+    // One client, so every provider is asked through the same proxy.
     let client = builder.build()?;
 
-    let body: serde_json::Value = client.get(url).send().await?.json().await?;
-
-    let s = |v: &serde_json::Value, k: &str| {
-        v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
-    };
-    let f = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    let info = match provider.as_str() {
-        "ip-api.com" => {
-            if s(&body, "status") == "fail" {
-                anyhow::bail!("ip-api.com: {}", s(&body, "message"));
-            }
-            GeoInfo {
-                ip: s(&body, "query"),
-                country: s(&body, "country"),
-                country_code: s(&body, "countryCode"),
-                region: s(&body, "regionName"),
-                city: s(&body, "city"),
-                isp: s(&body, "isp"),
-                timezone: s(&body, "timezone"),
-                latitude: f(&body, "lat"),
-                longitude: f(&body, "lon"),
-                provider,
-            }
+    hedged_geo(&geo_order(&chosen), GEO_HEDGE_AFTER, |provider| {
+        let client = client.clone();
+        async move {
+            let body: serde_json::Value = client
+                .get(geo_url(provider))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            parse_geo(provider, &body)
         }
-        "ipapi.co" => GeoInfo {
-            ip: s(&body, "ip"),
-            country: s(&body, "country_name"),
-            country_code: s(&body, "country_code"),
-            region: s(&body, "region"),
-            city: s(&body, "city"),
-            isp: s(&body, "org"),
-            timezone: s(&body, "timezone"),
-            latitude: f(&body, "latitude"),
-            longitude: f(&body, "longitude"),
-            provider,
-        },
-        "ipwho.is" => GeoInfo {
-            ip: s(&body, "ip"),
-            country: s(&body, "country"),
-            country_code: s(&body, "country_code"),
-            region: s(&body, "region"),
-            city: s(&body, "city"),
-            isp: body
-                .get("connection")
-                .and_then(|c| c.get("isp"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string(),
-            timezone: body
-                .get("timezone")
-                .and_then(|t| t.get("id"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string(),
-            latitude: f(&body, "latitude"),
-            longitude: f(&body, "longitude"),
-            provider,
-        },
-        _ => GeoInfo {
-            ip: s(&body, "query"),
-            country: s(&body, "country"),
-            country_code: s(&body, "countryCode"),
-            region: String::new(),
-            city: String::new(),
-            isp: String::new(),
-            timezone: String::new(),
-            latitude: 0.0,
-            longitude: 0.0,
-            provider,
-        },
-    };
-    Ok(info)
+    })
+    .await
 }
 
 /// Map ISO-3166 alpha-2 to BCP-47 locale (coarse).
@@ -1843,5 +1903,164 @@ mod tests {
         assert_eq!(parsed[0].name, "proxy-PL-1");
         assert_eq!(parsed[0].country, "PL");
         assert_eq!(parsed[0].notes, "keep");
+    }
+
+    // ---- Geo providers ----
+
+    use serde_json::json;
+
+    #[test]
+    fn each_provider_parses_into_the_same_shape() {
+        let ipwho = json!({"success": true, "ip": "203.0.113.9", "country": "Germany",
+            "country_code": "DE", "region": "Hesse", "city": "Frankfurt",
+            "latitude": 50.1, "longitude": 8.6,
+            "connection": {"isp": "Example GmbH"}, "timezone": {"id": "Europe/Berlin"}});
+        let g = parse_geo("ipwho.is", &ipwho).unwrap();
+        assert_eq!(
+            (
+                g.ip.as_str(),
+                g.country_code.as_str(),
+                g.isp.as_str(),
+                g.timezone.as_str()
+            ),
+            ("203.0.113.9", "DE", "Example GmbH", "Europe/Berlin")
+        );
+        assert_eq!((g.provider.as_str(), g.latitude), ("ipwho.is", 50.1));
+
+        let ipapi = json!({"ip": "2001:db8::1", "country_name": "France", "country_code": "FR",
+            "region": "IDF", "city": "Paris", "org": "Example SAS", "timezone": "Europe/Paris",
+            "latitude": 48.8, "longitude": 2.3});
+        let g = parse_geo("ipapi.co", &ipapi).unwrap();
+        assert_eq!(
+            (
+                g.ip.as_str(),
+                g.country.as_str(),
+                g.isp.as_str(),
+                g.timezone.as_str()
+            ),
+            ("2001:db8::1", "France", "Example SAS", "Europe/Paris")
+        );
+    }
+
+    #[test]
+    fn a_failed_or_empty_answer_is_an_error_not_an_empty_geo() {
+        for (provider, body) in [
+            (
+                "ipwho.is",
+                json!({"success": false, "message": "Invalid IP address"}),
+            ),
+            ("ipapi.co", json!({"error": true, "reason": "RateLimited"})),
+            // Answered, but with nothing the guard could compare.
+            ("ipwho.is", json!({})),
+            ("ipapi.co", json!({"ip": "not an ip"})),
+        ] {
+            assert!(parse_geo(provider, &body).is_err(), "{provider}: {body}");
+        }
+    }
+
+    #[test]
+    fn the_geo_order_is_tls_only_whatever_is_chosen() {
+        assert_eq!(geo_order("ipwho.is"), ["ipwho.is", "ipapi.co"]);
+        assert_eq!(geo_order("ipapi.co"), ["ipapi.co", "ipwho.is"]);
+        // A name from an old or hand-edited settings file, ip-api.com (plain
+        // HTTP, retired as a provider) included, falls back to the default.
+        for retired in ["ip-api.com", "nope", ""] {
+            assert_eq!(geo_order(retired), ["ipwho.is", "ipapi.co"], "{retired}");
+        }
+        for chosen in ["ipwho.is", "ipapi.co", "ip-api.com", "nope"] {
+            for p in geo_order(chosen) {
+                assert!(geo_url(p).starts_with("https://"), "{chosen} -> {p}");
+            }
+        }
+    }
+
+    /// What a plain-HTTP provider returns can no longer become a `GeoInfo`, so
+    /// it cannot satisfy the real-IP guard or a launch value: the body of the
+    /// retired ip-api.com has no `ip` for the parser to find.
+    #[test]
+    fn an_ip_api_com_answer_never_becomes_a_geo() {
+        let body = json!({"status": "success", "query": "198.51.100.4", "country": "Japan",
+            "countryCode": "JP", "timezone": "Asia/Tokyo", "lat": 35.6, "lon": 139.7});
+        assert!(parse_geo("ip-api.com", &body).is_err());
+        assert!(parse_geo("ipwho.is", &body).is_err());
+        assert!(parse_geo("ipapi.co", &body).is_err());
+    }
+
+    fn geo_of(provider: &str) -> GeoInfo {
+        GeoInfo {
+            ip: "203.0.113.9".into(),
+            country: String::new(),
+            country_code: "DE".into(),
+            region: String::new(),
+            city: String::new(),
+            isp: String::new(),
+            timezone: String::new(),
+            latitude: 0.0,
+            longitude: 0.0,
+            provider: provider.into(),
+        }
+    }
+
+    const FAST: std::time::Duration = std::time::Duration::from_millis(40);
+
+    #[tokio::test]
+    async fn a_failing_provider_falls_through_to_the_next() {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let got = hedged_geo(&["ipwho.is", "ipapi.co"], FAST, |p| {
+            asked.lock().unwrap().push(p);
+            async move {
+                if p == "ipapi.co" {
+                    Ok(geo_of(p))
+                } else {
+                    Err(anyhow::anyhow!("{p}: down"))
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got.provider, "ipapi.co");
+        assert_eq!(*asked.lock().unwrap(), ["ipwho.is", "ipapi.co"]);
+    }
+
+    #[tokio::test]
+    async fn a_slow_provider_is_hedged_by_the_next_one() {
+        let started = std::time::Instant::now();
+        let got = hedged_geo(&["ipwho.is", "ipapi.co"], FAST, |p| async move {
+            if p == "ipwho.is" {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            Ok(geo_of(p))
+        })
+        .await
+        .unwrap();
+        assert_eq!(got.provider, "ipapi.co");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn a_prompt_first_answer_never_starts_the_second() {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let got = hedged_geo(
+            &["ipwho.is", "ipapi.co"],
+            std::time::Duration::from_secs(5),
+            |p| {
+                asked.lock().unwrap().push(p);
+                async move { Ok(geo_of(p)) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.provider, "ipwho.is");
+        assert_eq!(*asked.lock().unwrap(), ["ipwho.is"]);
+    }
+
+    #[tokio::test]
+    async fn every_provider_failing_reports_the_last_error() {
+        let err = hedged_geo(&["ipwho.is", "ipapi.co"], FAST, |p| async move {
+            Err::<GeoInfo, _>(anyhow::anyhow!("{p}: down"))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "ipapi.co: down");
     }
 }

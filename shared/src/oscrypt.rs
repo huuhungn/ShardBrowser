@@ -16,6 +16,8 @@ use std::path::Path;
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 
+use crate::portable::PortableOsCrypt;
+
 /// A resolved local os_crypt key plus the per-OS cipher.
 #[derive(Clone)]
 pub struct LocalCrypt {
@@ -28,6 +30,16 @@ impl LocalCrypt {
         Ok(Self {
             key: local_key(udd)?.into(),
         })
+    }
+
+    /// The raw key as a backup carries it, when the platform's key is per profile (Windows).
+    /// POSIX derives a fixed key from a constant, so there is nothing of the profile's to carry.
+    pub fn portable_key(&self) -> Option<PortableOsCrypt> {
+        #[cfg(target_os = "windows")]
+        if self.key.len() == 32 {
+            return Some(PortableOsCrypt::windows(self.key.to_vec()));
+        }
+        None
     }
 
     /// Construct with an explicit key (cross-machine re-keying, tests).
@@ -97,6 +109,30 @@ fn unframe_v10(blob: &[u8]) -> Option<&[u8]> {
         Some(&blob[3..])
     } else {
         None
+    }
+}
+
+/// Make `key` the os_crypt key of the profile at `udd`, wrapped for the user running this: the
+/// `Local State` at `udd` keeps its other fields and only its `os_crypt.encrypted_key` changes.
+/// `Ok(false)` when the key is not one this platform can use (another OS, or a layout this
+/// build does not know): the caller then keeps the key it has, which is the old behaviour.
+pub fn adopt_portable_key(udd: &Path, key: &PortableOsCrypt) -> Result<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        use crate::portable::{OS_CRYPT_KEY_VERSION, OS_CRYPT_OS_WINDOWS};
+        if key.version != OS_CRYPT_KEY_VERSION || key.os != OS_CRYPT_OS_WINDOWS {
+            return Ok(false);
+        }
+        if key.key.len() != 32 {
+            anyhow::bail!("the backup carries a malformed os_crypt key");
+        }
+        cipher::install_key(&udd.join("Local State"), &key.key)?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (udd, key);
+        Ok(false)
     }
 }
 
@@ -266,6 +302,10 @@ mod cipher {
         Ok(Some(unsafe { dpapi(&blob[DPAPI_TAG.len()..], false)? }))
     }
 
+    pub fn install_key(ls_path: &Path, key: &[u8]) -> Result<()> {
+        write_key(ls_path, key)
+    }
+
     fn write_key(ls_path: &Path, key: &[u8]) -> Result<()> {
         let wrapped = unsafe { dpapi(key, true)? };
         let mut tagged = DPAPI_TAG.to_vec();
@@ -338,6 +378,60 @@ mod tests {
         assert_eq!(c.decrypt_cookie(&blob, "", "example.com"), "v=1");
         assert_eq!(c.decrypt_cookie(&blob, "", "evil.com"), "");
         assert!(c.try_decrypt_cookie(&blob, "", "evil.com").is_none());
+    }
+
+    #[test]
+    fn a_key_this_build_cannot_use_is_ignored_not_adopted() {
+        let dir = std::env::temp_dir().join(format!("shardx-adopt-ignored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut future = PortableOsCrypt::windows(vec![5; 32]);
+        future.version = 2;
+        let mut foreign = PortableOsCrypt::windows(vec![5; 32]);
+        foreign.os = "linux".into();
+        for key in [future, foreign] {
+            assert!(!adopt_portable_key(&dir, &key).unwrap());
+        }
+        assert!(
+            !dir.join("Local State").exists(),
+            "an ignored key writes nothing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_malformed_key_is_refused_and_a_good_one_is_wrapped_into_local_state() {
+        let dir = std::env::temp_dir().join(format!("shardx-adopt-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Local State"),
+            r#"{"profile":{"info_cache":{}},"os_crypt":{"audit_enabled":true}}"#,
+        )
+        .unwrap();
+        assert!(adopt_portable_key(&dir, &PortableOsCrypt::windows(vec![5; 31])).is_err());
+        assert!(
+            LocalCrypt::open(&dir).is_ok(),
+            "a refused key leaves a usable Local State"
+        );
+
+        let key = vec![9u8; 32];
+        assert!(adopt_portable_key(&dir, &PortableOsCrypt::windows(key.clone())).unwrap());
+        let opened = LocalCrypt::open(&dir).unwrap();
+        assert_eq!(opened.portable_key().unwrap().key, key);
+        let state = std::fs::read(dir.join("Local State")).unwrap();
+        assert!(
+            !state.windows(32).any(|w| w == key.as_slice()),
+            "the key is wrapped, never written plain"
+        );
+        let json: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        assert!(
+            json["profile"]["info_cache"].is_object(),
+            "other fields stay"
+        );
+        assert_eq!(json["os_crypt"]["audit_enabled"], true);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
