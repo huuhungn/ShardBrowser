@@ -156,6 +156,18 @@ struct Manifest {
 /// and Windows and 158.0.8127.36 for Linux.
 pub type DesktopVersions = std::collections::BTreeMap<String, String>;
 
+/// Engines, as (Chromium version, engine build), that crash when a profile
+/// claiming desktop Linux runs behind a proxy (ProxyShard/ShardBrowser#234).
+const LINUX_PROXY_CRASH_ENGINES: &[(&str, &str)] =
+    &[("159.0.8154.58", "1"), ("159.0.8154.59", "1")];
+
+/// Whether an engine is in `LINUX_PROXY_CRASH_ENGINES`; an unknown build matches on the version alone.
+pub fn linux_proxy_crashes(version: &str, build: Option<&str>) -> bool {
+    LINUX_PROXY_CRASH_ENGINES
+        .iter()
+        .any(|(v, b)| *v == version && build.unwrap_or(b) == *b)
+}
+
 pub struct Runtime {
     pub root: PathBuf,
     pub spec: HostSpec,
@@ -236,6 +248,15 @@ impl Runtime {
     /// Engine chromium version (manifest-driven; set on install()).
     pub fn chromium_version(&self) -> String {
         self.engine_version.lock().unwrap().clone()
+    }
+
+    /// The engine on disk as (Chromium version, engine build), from what the install recorded.
+    pub fn installed_engine(&self) -> Option<(String, Option<String>)> {
+        let local = self.load_manifest();
+        Some((
+            self.effective_installed_version(&local)?,
+            self.installed_engine_build(&local),
+        ))
     }
 
     pub fn manifest_path(&self) -> PathBuf {
@@ -895,6 +916,31 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         assert!(dir.to_string_lossy().contains("Application Support"));
+    }
+
+    #[test]
+    fn a_linux_claim_behind_a_proxy_is_refused_only_on_the_crashing_engines() {
+        for version in ["159.0.8154.58", "159.0.8154.59"] {
+            assert!(linux_proxy_crashes(version, Some("1")));
+            assert!(linux_proxy_crashes(version, None), "unknown build");
+            assert!(!linux_proxy_crashes(version, Some("2")), "a rebuild");
+        }
+        assert!(!linux_proxy_crashes("158.0.8127.36", Some("4")));
+        assert!(!linux_proxy_crashes("159.0.8154.60", Some("1")));
+
+        // The engine is read from what the install recorded, not from the constant.
+        let dir = std::env::temp_dir().join(format!("shardx-lp-{}", std::process::id()));
+        let rt = Runtime::new(Some(dir.clone()), None, None).unwrap();
+        std::fs::write(
+            rt.manifest_path(),
+            r#"{"installed_chromium_version":"159.0.8154.58","installed_engine_build":"1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            rt.installed_engine(),
+            Some(("159.0.8154.58".to_string(), Some("1".to_string())))
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

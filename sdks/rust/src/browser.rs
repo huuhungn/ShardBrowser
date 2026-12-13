@@ -217,6 +217,18 @@ impl Browser {
             None => None,
         };
 
+        // ProxyShard/ShardBrowser#234: these engines crash on a Linux claim behind a proxy.
+        if parsed.is_some() && profile.claims_linux_desktop() {
+            if let Some((version, build)) = self.runtime.installed_engine() {
+                if crate::runtime::linux_proxy_crashes(&version, build.as_deref()) {
+                    anyhow::bail!(
+                        "engine {version} crashes when a profile claims Linux and uses a proxy (ProxyShard/ShardBrowser#234); \
+                         use a Windows or macOS fingerprint, or remove the proxy"
+                    );
+                }
+            }
+        }
+
         // ---- pre-launch: auto-resolve, screen strategy, UDP probe ----
         let mut geo: Option<GeoInfo> = None;
         if has_auto_fields(&profile.config) {

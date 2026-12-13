@@ -5,13 +5,18 @@
 - Engine: the launcher now knows Chromium 159.0.8154.58 (upstream v2.1.9) as
   the engine it installs. The manifest moves in a separate change, after the
   launcher that carries this one is released.
-- Temporary block: a profile that claims a Linux desktop and has a proxy does
-  not start while the installed engine is 159.0.8154.58 or 159.0.8154.59, which
-  crash on that combination (ProxyShard/ShardBrowser#234). The start fails with
-  a message that names the way out: a Windows or macOS fingerprint, or no
-  proxy. Other profiles and other engines are not affected, and a newer engine
-  lifts the block without a launcher release.
-
+- Temporary block: a profile that claims a Linux desktop and uses a proxy
+  (bound to the profile, or given as an engine argument in the settings) does
+  not start while the installed engine is 159.0.8154.58 or 159.0.8154.59 at
+  build 1, which crash on that combination (ProxyShard/ShardBrowser#234). The
+  start fails with a message that names the way out: a Windows or macOS
+  fingerprint, or no proxy; through the automation API it answers 409. The
+  Node, Python and Rust SDKs refuse the same launch with an error. Other
+  profiles are not affected, and a newer engine or a rebuild of 159 (another
+  engine build) lifts the block without a launcher release.
+- Action needed before the engine 159 manifest lands: launchers 2.11.1 and
+  older should update first. They migrate profiles to 159 fingerprints while
+  still running engine 158.
 - MCP: `shardx-mcp` now serves the 76 browser tools itself in Rust, so every
   tool call runs in the native binary. `tools/list` keeps the same 118 tools
   in the same order. Set `SHARDX_MCP_BROWSER=node` in the MCP client's `env`

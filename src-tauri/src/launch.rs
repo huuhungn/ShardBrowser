@@ -139,28 +139,49 @@ fn fill_window_from_screen(raw: &mut serde_json::Map<String, serde_json::Value>)
     );
 }
 
-/// Engines that crash when a profile claiming Linux starts behind a proxy
-/// (ProxyShard/ShardBrowser#234: chrome.exe exits 0x80000003). Keyed on the
-/// engine version, so a fixed engine lifts the block without a launcher release.
-const LINUX_PROXY_CRASH_ENGINES: &[&str] = &["159.0.8154.58", "159.0.8154.59"];
+/// Engines, as (Chromium version, engine build), that crash when a profile
+/// claiming Linux starts behind a proxy (ProxyShard/ShardBrowser#234: chrome.exe
+/// exits 0x80000003). A rebuild of the same Chromium has its own build, so a
+/// fixed engine lifts the block without a launcher release.
+const LINUX_PROXY_CRASH_ENGINES: &[(&str, &str)] =
+    &[("159.0.8154.58", "1"), ("159.0.8154.59", "1")];
 
-/// Whether a start must be refused: a Linux desktop claim behind a proxy, on an
-/// engine in `LINUX_PROXY_CRASH_ENGINES`. An unknown engine is not blocked.
-fn linux_proxy_crashes_engine(
-    config: &serde_json::Map<String, Value>,
-    has_proxy: bool,
-    engine: Option<&str>,
-) -> bool {
+/// Whether the profile claims a Linux desktop. Android says Linux too, and a
+/// phone is not what crashes.
+fn claims_linux_desktop(config: &serde_json::Map<String, Value>) -> bool {
     let platform = config
         .get("navigator")
         .and_then(|n| n.get("platform"))
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    // Android says Linux too, and a phone is not what crashes.
-    let linux_desktop = (platform.starts_with("linux") || platform.starts_with("x11"))
-        && !crate::runtime::claims_mobile(config);
-    has_proxy && linux_desktop && engine.is_some_and(|e| LINUX_PROXY_CRASH_ENGINES.contains(&e))
+    (platform.starts_with("linux") || platform.starts_with("x11"))
+        && !crate::runtime::claims_mobile(config)
+}
+
+/// Whether a start must be refused: a Linux desktop claim behind a proxy, on an
+/// engine in `LINUX_PROXY_CRASH_ENGINES`. An unknown engine is not blocked; an
+/// unknown build matches on the version alone.
+fn linux_proxy_crashes_engine(
+    config: &serde_json::Map<String, Value>,
+    has_proxy: bool,
+    engine: Option<(&str, Option<&str>)>,
+) -> bool {
+    has_proxy
+        && claims_linux_desktop(config)
+        && engine.is_some_and(|(version, build)| {
+            LINUX_PROXY_CRASH_ENGINES
+                .iter()
+                .any(|(v, b)| *v == version && build.unwrap_or(b) == *b)
+        })
+}
+
+/// Same file, whatever the spelling of the path (case on Windows, `.` parts).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 pub async fn launch_profile(
@@ -195,14 +216,26 @@ pub async fn launch_profile_synced(
 
     // Stored proxy by id, else ephemeral inline (quick profiles, not in store).
     let bound_proxy = proxy::bound_to(&stored.meta)?;
+    // A proxy the operator gives as an engine argument counts as one.
+    let has_proxy = bound_proxy.is_some()
+        || names_a_proxy(&settings::load().map(|s| s.extra_args).unwrap_or_default());
     // Only the engine this launcher installed has a known version; a browser path
     // the operator set is not judged.
     let engine = crate::runtime::binary_path()
         .ok()
-        .filter(|managed| *managed == bin)
-        .and_then(|_| crate::runtime::engine_version());
-    if linux_proxy_crashes_engine(&stored.config, bound_proxy.is_some(), engine.as_deref()) {
+        .filter(|managed| same_file(managed, &bin))
+        .and_then(|_| crate::runtime::engine_version())
+        .map(|version| (version, crate::runtime::engine_build()));
+    let known_engine = engine
+        .as_ref()
+        .map(|(version, build)| (version.as_str(), build.as_deref()));
+    if linux_proxy_crashes_engine(&stored.config, has_proxy, known_engine) {
         anyhow::bail!(crate::errcode::code("launch.linuxProxyEngineCrash"));
+    }
+    if known_engine.is_none() && has_proxy && claims_linux_desktop(&stored.config) {
+        eprintln!(
+            "[launcher] Linux fingerprint behind a proxy: engine version unknown or a custom browser path, so the crash guard is skipped"
+        );
     }
 
     // Live UDP probe; QUIC/WebRTC gating uses current capability not stale cache.
@@ -1184,7 +1217,7 @@ mod missing_proxy_tests {
 
 #[cfg(test)]
 mod linux_proxy_tests {
-    use super::linux_proxy_crashes_engine as blocked;
+    use super::{linux_proxy_crashes_engine as blocked, names_a_proxy, same_file};
     use serde_json::json;
 
     fn config(platform: &str) -> serde_json::Map<String, serde_json::Value> {
@@ -1194,42 +1227,73 @@ mod linux_proxy_tests {
             .clone()
     }
 
+    const BAD: Option<(&str, Option<&str>)> = Some(("159.0.8154.58", Some("1")));
+
     #[test]
     fn a_linux_profile_behind_a_proxy_is_refused_on_a_crashing_engine() {
         for engine in ["159.0.8154.58", "159.0.8154.59"] {
-            assert!(blocked(&config("Linux x86_64"), true, Some(engine)));
-            assert!(blocked(&config("Linux"), true, Some(engine)));
+            assert!(blocked(
+                &config("Linux x86_64"),
+                true,
+                Some((engine, Some("1")))
+            ));
+            assert!(blocked(&config("Linux"), true, Some((engine, Some("1")))));
+            // An unknown build still blocks.
+            assert!(blocked(&config("Linux"), true, Some((engine, None))));
         }
     }
 
     #[test]
+    fn a_proxy_given_as_an_engine_argument_counts() {
+        let linux = config("Linux x86_64");
+        assert!(blocked(
+            &linux,
+            names_a_proxy("--proxy-server=http://10.0.0.1:3128"),
+            BAD
+        ));
+        assert!(blocked(
+            &linux,
+            names_a_proxy("--proxy-pac-url=http://corp/p.pac"),
+            BAD
+        ));
+        assert!(!blocked(&linux, names_a_proxy("--mute-audio"), BAD));
+    }
+
+    #[test]
     fn everything_else_still_starts() {
+        let linux = config("Linux x86_64");
         // Another OS, with a proxy, on a crashing engine.
         for platform in ["Windows", "Win32", "MacIntel", "macOS"] {
-            assert!(!blocked(&config(platform), true, Some("159.0.8154.58")));
+            assert!(!blocked(&config(platform), true, BAD));
         }
         // No proxy.
-        assert!(!blocked(
-            &config("Linux x86_64"),
-            false,
-            Some("159.0.8154.58")
-        ));
-        // Another engine, or one that is not known.
-        assert!(!blocked(
-            &config("Linux x86_64"),
-            true,
-            Some("158.0.8127.36")
-        ));
-        assert!(!blocked(
-            &config("Linux x86_64"),
-            true,
-            Some("159.0.8154.60")
-        ));
-        assert!(!blocked(&config("Linux x86_64"), true, None));
+        assert!(!blocked(&linux, false, BAD));
+        // Another engine, a rebuild of the same Chromium, or one that is not known.
+        assert!(!blocked(&linux, true, Some(("158.0.8127.36", Some("4")))));
+        assert!(!blocked(&linux, true, Some(("159.0.8154.60", Some("1")))));
+        assert!(!blocked(&linux, true, Some(("159.0.8154.58", Some("2")))));
+        assert!(!blocked(&linux, true, None));
         // A phone says Linux too.
         let mut phone = config("Linux armv8l");
         phone.insert("client_hints".into(), json!({ "mobile": true }));
-        assert!(!blocked(&phone, true, Some("159.0.8154.58")));
+        assert!(!blocked(&phone, true, BAD));
+    }
+
+    #[test]
+    fn a_path_is_the_managed_engine_however_it_is_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("shardx.exe");
+        std::fs::write(&engine, b"").unwrap();
+        let other = dir.path().join("other.exe");
+        std::fs::write(&other, b"").unwrap();
+        assert!(same_file(&engine, &dir.path().join(".").join("shardx.exe")));
+        assert!(!same_file(&engine, &other));
+        #[cfg(windows)]
+        assert!(same_file(&engine, &dir.path().join("SHARDX.EXE")));
+        // A path that cannot be resolved falls back to the plain comparison.
+        let gone = dir.path().join("gone.exe");
+        assert!(same_file(&gone, &gone));
+        assert!(!same_file(&gone, &engine));
     }
 }
 

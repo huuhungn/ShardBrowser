@@ -18,7 +18,7 @@ import { hasAutoFields, resolveAutoFields } from "./autoResolve.js";
 import { geoCheckVia, type GeoInfo } from "./geo.js";
 import { Profile, userDataDir, applyAppleWebGpuFeatures, applyChromeBrand, applyEngineVersion } from "./profile.js";
 import { parseProxy, probeUdp, proxyToArg, type ParsedProxy } from "./proxy.js";
-import type { Runtime } from "./runtime.js";
+import { linuxProxyCrashes, type Runtime } from "./runtime.js";
 import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "./screen.js";
 
 /** Switches a CDP launch adds. `--shardx-automation` gates the Motion domain,
@@ -167,6 +167,13 @@ export class Browser {
     await this.runtime.install();
 
     const parsed: ParsedProxy | null = opts.proxy ? parseProxy(opts.proxy) : null;
+
+    // ProxyShard/ShardBrowser#234: these engines crash on a Linux claim behind a proxy.
+    const engine = parsed && profile.claimsLinuxDesktop ? this.runtime.installedEngine() : undefined;
+    if (engine && linuxProxyCrashes(engine.version, engine.build)) {
+      throw new Error(`engine ${engine.version} crashes when a profile claims Linux and uses a proxy `
+        + "(ProxyShard/ShardBrowser#234); use a Windows or macOS fingerprint, or remove the proxy");
+    }
 
     // ---- pre-launch: auto-resolve, screen strategy, UDP probe ------
     let geo: GeoInfo | null = null;
