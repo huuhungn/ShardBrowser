@@ -1,5 +1,32 @@
 # Changelog
 
+## v2.15.2
+
+Claude Code becomes the main MCP client in Settings, a command-line way to drive the launcher, three new automation blocks, and Windows-only release downloads.
+
+- Changed: the MCP card in Settings now treats Claude Code as the main client. It checks
+  whether `shardbrowser` is registered with Claude Code, and its main button copies a
+  `claude mcp add -s user ...` command (with a `claude mcp remove` first when an entry
+  needs repair). A new "Copy config" button copies a plain stdio `mcpServers` block that
+  works in any MCP client. Hermes and Codex moved under Advanced and are checked only
+  when opened. No copied text contains the API secret or a token. The client checks now
+  also find tools installed through npm (`.cmd` shims) and no longer flash a console
+  window. The Codex "repair command" button, which never had a command to copy, is gone.
+- Added: `shardx launcher health|profiles|running|start|stop` in the `@proxyshard/shardx`
+  command-line tool, which talks to a running launcher's Automation API. It reads the
+  port and secret from the launcher's `settings.json` (UTF-8 or UTF-16), signs a
+  60-second token per request, only ever connects to `127.0.0.1`/`localhost`, and never
+  prints the secret or the token. `SHARDX_API`/`SHARDX_TOKEN` override the settings,
+  `--json` prints raw responses, and `start --allow-real-ip` passes the real-IP check.
+- Added: three automation blocks. `scrollIntoView` scrolls an element into view,
+  `selectOption` picks a value in a `<select>` (waiting for options that load late),
+  and `pressKey` sends Enter, Tab, Escape, arrows and similar keys to the page or to a
+  focused element, so Enter submits a form and Space types a space.
+- Changed: releases now ship for Windows x64 only: the installer and its signature,
+  `latest.json`, `SHA256SUMS.txt` and `ShardX-MCP.tar.gz` (which still holds the MCP
+  server for Windows and Linux). The MSI, the portable `.exe` and the Linux packages
+  are no longer built.
+
 ## v2.15.1
 
 Reliable startup settings, a clearer Settings page, safer profile backups and extension imports, and a smaller, more capable MCP tool interface.
