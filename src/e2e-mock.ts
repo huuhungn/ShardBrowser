@@ -370,6 +370,16 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     }
     case "profile_bind_proxy":
       return null;
+    case "proxy_full_test": {
+      // "proxy-test-error": the backend itself fails (not a proxy that tested badly).
+      if (scenario === "proxy-test-error") throw new Error("fixture proxy test failed");
+      return {
+        first_seen: "@1767225600", last_seen: "@1767225600", ip: "203.0.113.10", country_code: "US",
+        country: "United States", region: "", city: "New York", isp: "Fixture ISP", timezone: "",
+        latitude: 0, longitude: 0, tcp_ms: 40, udp_ms: 55, udp_error: null, provider: "fixture",
+        status: "working", attempts: 1,
+      };
+    }
     case "proxy_last_test":
       return null;
     case "settings_get":

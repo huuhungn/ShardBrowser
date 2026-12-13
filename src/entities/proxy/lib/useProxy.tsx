@@ -106,11 +106,12 @@ export const useProxy = create<ProxyStore>((set, get) => ({
             set({ snapshots: { ...get().snapshots, [p.id]: snap } });
             // Refresh: backend may have just populated the country tag.
             get().reload();
+            return 'ok';
         } catch (e) {
+            toast.err(safeUiError(e));
             return 'error';
         } finally {
             set({ proxyTesting: { ...get().proxyTesting, [p.id]: false } });
-            return 'ok';
         }
     },
     init: async () => {

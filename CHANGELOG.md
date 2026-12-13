@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: a proxy test that could not run now shows its error instead of finishing
+  silently as if it had passed.
 - Real-IP guard: a profile with a proxy no longer starts when its proxy exits
   from this computer's own public IP, which is what happens when a proxy is
   misconfigured or silently bypassed. The launcher looks up both addresses at
