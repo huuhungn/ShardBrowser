@@ -7,12 +7,12 @@ import { Topbar } from "../../shared/ui/Topbar";
 import { CopyField } from "../../shared/ui/CopyField";
 import { toast } from "../../shared/model/toast";
 import { safeUiError, withUtm } from "../../shared/lib/utils";
-import type { Settings, ApiInfo, StartupStatus, McpStatus, CodexMcpStatus, HermesMcpStatus } from "../../entities/settings";
+import type { Settings, ApiInfo, StartupStatus, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "../../entities/settings";
 import { helperKinds } from "../../entities/settings";
 import { proxyList } from "../../entities/proxy";
 import type { ProxyEntry } from "../../entities/proxy";
 import { settingsGet, settingsLoadError, settingsSave, apiInfo, apiRegenerateToken, mcpDownload, mcpSetPath,
-  startupStatus, startupReregister, mcpStatus as mcpStatusGet, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
+  startupStatus, startupReregister, mcpStatus as mcpStatusGet, claudeMcpStatus, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
 import {
   StartupCard, McpCard, TagsCard, SettingsCard, SettingsNav, jumpToCard, startupChip, mcpChip,
 } from "../../features/manage-settings";
@@ -50,6 +50,8 @@ export function SettingsPage() {
   const [startupError, setStartupError] = useState<string | null>(null);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
+  const [claude, setClaude] = useState<ClaudeMcpStatus | null>(null);
+  const [claudeError, setClaudeError] = useState<string | null>(null);
   const [codex, setCodex] = useState<CodexMcpStatus | null>(null);
   const [codexError, setCodexError] = useState<string | null>(null);
   const [hermes, setHermes] = useState<HermesMcpStatus | null>(null);
@@ -73,6 +75,9 @@ export function SettingsPage() {
   const refreshMcp = () =>
     mcpStatusGet().then((v) => { setMcp(v); setMcpError(null); })
       .catch((e) => setMcpError(safeUiError(e)));
+  const checkClaude = () =>
+    claudeMcpStatus().then((v) => { setClaude(v); setClaudeError(null); })
+      .catch((e) => setClaudeError(safeUiError(e)));
   const checkCodex = () =>
     codexMcpStatus().then((v) => { setCodex(v); setCodexError(null); })
       .catch((e) => setCodexError(safeUiError(e)));
@@ -112,8 +117,9 @@ export function SettingsPage() {
     void refreshApi();
     void refreshStartup();
     void refreshMcp();
-    // A local, short-lived lookup: show the answer instead of a "not checked" row.
-    void checkHermes();
+    // A local, short-lived lookup on the primary client: show the answer
+    // instead of a "not checked" row.
+    void checkClaude();
   }, []);
   const regenToken = async () => {
     try { setApi(await apiRegenerateToken()); toast.ok(t("settings.api.tokenRegenerated")); }
@@ -214,7 +220,7 @@ export function SettingsPage() {
     clearAnchor();
   }, [anchor]);
   const settled = !!baseline && (!!startup || !!startupError) && (!!mcp || !!mcpError) &&
-    (!!hermes || !!hermesError);
+    (!!claude || !!claudeError);
   useEffect(() => {
     if (!settled || !rescroll.current) return;
     jump(rescroll.current);
@@ -286,12 +292,25 @@ export function SettingsPage() {
         <McpCard
           status={mcp}
           statusError={mcpError}
+          claude={claude}
+          claudeError={claudeError}
           codex={codex}
           codexError={codexError}
           hermes={hermes}
           hermesError={hermesError}
           api={api}
-          onRefresh={async () => { await refreshMcp(); await checkCodex(); await checkHermes(); }}
+          onRefresh={async () => {
+            // Claude Code is the primary row and always refreshes; the secondary
+            // clients are only re-checked when they were already looked up, and
+            // all run in parallel so Refresh is not a serial wait on three CLIs.
+            await Promise.all([
+              refreshMcp(),
+              checkClaude(),
+              codex || codexError ? checkCodex() : null,
+              hermes || hermesError ? checkHermes() : null,
+            ]);
+          }}
+          onCheckClaude={checkClaude}
           onCheckCodex={checkCodex}
           onCheckHermes={checkHermes}
           actions={

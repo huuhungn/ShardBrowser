@@ -1,7 +1,7 @@
 use serde_json::Value;
-use std::process::Stdio;
+use std::time::Duration;
 
-use crate::{api, mcp_setup, settings};
+use crate::{api, cli_probe, mcp_setup, settings};
 
 fn normalize_cli_path(path: &str) -> String {
     let trimmed = path.trim().trim_matches('"').trim_matches('\'');
@@ -233,97 +233,87 @@ pub async fn status() -> Result<Value, String> {
     let expected_index_path = expected_mcp_index_path(&s);
     let expected_api = expected_api_url(&s);
 
-    let mut child = tokio::process::Command::new("hermes");
-    child
-        .args(["config", "get", "mcp_servers.shardbrowser"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let output = match tokio::time::timeout(std::time::Duration::from_secs(4), child.output()).await
+    match cli_probe::run(
+        "hermes",
+        &["config", "get", "mcp_servers.shardbrowser"],
+        Duration::from_secs(4),
+    )
+    .await
     {
-        Ok(Ok(output)) => output,
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(serde_json::json!({
-                "available": false,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "hermes_not_found",
-                "message": "Hermes was not found on PATH. Install/open Hermes, then run the add command.",
-                "issues": ["hermes command not found"],
-            }));
+        cli_probe::Probe::NotFound => Ok(serde_json::json!({
+            "available": false,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "hermes_not_found",
+            "message": "Hermes was not found on PATH. Install/open Hermes, then run the add command.",
+            "issues": ["hermes command not found"],
+        })),
+        cli_probe::Probe::Failed => Ok(serde_json::json!({
+            "available": false,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "unavailable",
+            "message": "Hermes could not be started to read its MCP configuration.",
+            "issues": ["hermes config get failed"],
+        })),
+        cli_probe::Probe::TimedOut => Ok(serde_json::json!({
+            "available": false,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "timeout",
+            "message": "Hermes did not answer within 4 seconds.",
+            "issues": ["hermes config get timed out"],
+        })),
+        cli_probe::Probe::Ran(output) => {
+            if !output.status.success() {
+                return Ok(hermes_not_registered_status(
+                    expected_index_path,
+                    expected_api,
+                ));
+            }
+            let text = String::from_utf8_lossy(&output.stdout);
+            match parse_config_get_output(&text) {
+                Some(entry) => Ok(hermes_mcp_status_from_entry(
+                    &entry,
+                    expected_index_path,
+                    expected_api,
+                )),
+                None => Ok(hermes_not_registered_status(
+                    expected_index_path,
+                    expected_api,
+                )),
+            }
         }
-        Ok(Err(_)) => {
-            return Ok(serde_json::json!({
-                "available": false,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "unavailable",
-                "message": "Hermes could not be started to read its MCP configuration.",
-                "issues": ["hermes config get failed"],
-            }));
-        }
-        Err(_) => {
-            return Ok(serde_json::json!({
-                "available": false,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "timeout",
-                "message": "Hermes did not answer within 4 seconds.",
-                "issues": ["hermes config get timed out"],
-            }));
-        }
-    };
-
-    if !output.status.success() {
-        return Ok(hermes_not_registered_status(
-            expected_index_path,
-            expected_api,
-        ));
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    match parse_config_get_output(&text) {
-        Some(entry) => Ok(hermes_mcp_status_from_entry(
-            &entry,
-            expected_index_path,
-            expected_api,
-        )),
-        None => Ok(hermes_not_registered_status(
-            expected_index_path,
-            expected_api,
-        )),
     }
 }
 

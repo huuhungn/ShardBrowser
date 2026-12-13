@@ -1,7 +1,7 @@
 use serde_json::Value;
-use std::process::Stdio;
+use std::time::Duration;
 
-use crate::{api, mcp_setup, settings};
+use crate::{api, cli_probe, mcp_setup, settings};
 
 fn normalize_cli_path(path: &str) -> String {
     let trimmed = path.trim().trim_matches('"').trim_matches('\'');
@@ -176,93 +176,83 @@ pub async fn status() -> Result<Value, String> {
     let expected_index_path = expected_mcp_index_path(&s);
     let expected_api = expected_api_url(&s);
 
-    let mut child = tokio::process::Command::new("codex");
-    child
-        .args(["mcp", "get", "shardbrowser", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let output = match tokio::time::timeout(std::time::Duration::from_secs(4), child.output()).await
+    match cli_probe::run(
+        "codex",
+        &["mcp", "get", "shardbrowser", "--json"],
+        Duration::from_secs(4),
+    )
+    .await
     {
-        Ok(Ok(output)) => output,
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(serde_json::json!({
-                "available": false,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "codex_not_found",
-                "message": "Codex CLI was not found on PATH. Install/open Codex CLI, then run the add command.",
-                "issues": ["codex command not found"],
-            }));
+        cli_probe::Probe::NotFound => Ok(serde_json::json!({
+            "available": false,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "codex_not_found",
+            "message": "Codex CLI was not found on PATH. Install/open Codex CLI, then run the add command.",
+            "issues": ["codex command not found"],
+        })),
+        cli_probe::Probe::Failed => Ok(serde_json::json!({
+            "available": false,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "error",
+            "message": "Could not run Codex CLI to inspect MCP registration.",
+            "issues": ["codex command failed to launch"],
+        })),
+        cli_probe::Probe::TimedOut => Ok(serde_json::json!({
+            "available": true,
+            "registered": false,
+            "enabled": false,
+            "transport_type": null,
+            "command": null,
+            "index_path": null,
+            "expected_index_path": expected_index_path,
+            "path_matches": null,
+            "api": null,
+            "expected_api": expected_api,
+            "api_matches": null,
+            "token_in_config": false,
+            "ready": false,
+            "state": "timeout",
+            "message": "Codex CLI did not answer within 4 seconds.",
+            "issues": ["codex mcp get timed out"],
+        })),
+        cli_probe::Probe::Ran(output) => {
+            if !output.status.success() {
+                return Ok(codex_not_registered_status(
+                    expected_index_path,
+                    expected_api,
+                ));
+            }
+            let config: Value = serde_json::from_slice(&output.stdout)
+                .map_err(|_| crate::errcode::code("codexMcp.unparseableResponse"))?;
+            Ok(codex_mcp_status_from_config(
+                &config,
+                expected_index_path,
+                expected_api,
+            ))
         }
-        Ok(Err(_)) => {
-            return Ok(serde_json::json!({
-                "available": false,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "error",
-                "message": "Could not run Codex CLI to inspect MCP registration.",
-                "issues": ["codex command failed to launch"],
-            }));
-        }
-        Err(_) => {
-            return Ok(serde_json::json!({
-                "available": true,
-                "registered": false,
-                "enabled": false,
-                "transport_type": null,
-                "command": null,
-                "index_path": null,
-                "expected_index_path": expected_index_path,
-                "path_matches": null,
-                "api": null,
-                "expected_api": expected_api,
-                "api_matches": null,
-                "token_in_config": false,
-                "ready": false,
-                "state": "timeout",
-                "message": "Codex CLI did not answer within 4 seconds.",
-                "issues": ["codex mcp get timed out"],
-            }));
-        }
-    };
-
-    if !output.status.success() {
-        return Ok(codex_not_registered_status(
-            expected_index_path,
-            expected_api,
-        ));
     }
-
-    let config: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|_| crate::errcode::code("codexMcp.unparseableResponse"))?;
-    Ok(codex_mcp_status_from_config(
-        &config,
-        expected_index_path,
-        expected_api,
-    ))
 }
 
 #[cfg(test)]

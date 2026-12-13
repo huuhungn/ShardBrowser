@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Settings, ApiInfo, DataRootInfo, StartupStatus, McpStatus, CodexMcpStatus, HermesMcpStatus } from "./types";
+import type { Settings, ApiInfo, DataRootInfo, StartupStatus, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "./types";
 
 export const settingsGet = () => invoke<Settings>("settings_get");
 /** Why settings.json could not be read; null while it reads fine. */
@@ -14,6 +14,7 @@ export const mcpSetPath = (dir: string) => invoke<McpStatus>("mcp_set_path", { d
 export const startupStatus = () => invoke<StartupStatus>("startup_status");
 export const startupReregister = () => invoke<StartupStatus>("startup_reregister");
 export const mcpStatus = () => invoke<McpStatus>("mcp_status");
+export const claudeMcpStatus = () => invoke<ClaudeMcpStatus>("claude_mcp_status");
 export const codexMcpStatus = () => invoke<CodexMcpStatus>("codex_mcp_status");
 export const hermesMcpStatus = () => invoke<HermesMcpStatus>("hermes_mcp_status");
 

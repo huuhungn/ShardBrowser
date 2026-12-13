@@ -107,24 +107,8 @@ export type McpStatus = {
   message: string | null;
 };
 
-/** How Codex registered this Launcher's MCP server, if at all. */
-export type CodexMcpStatus = {
-  state: "ready" | "needs_repair" | "disabled" | "unsupported_transport" | "not_configured";
-  issues: string[];
-  repair_command: string | null;
-  config_path: string | null;
-};
-
-/** How Hermes registered this Launcher's MCP server, if at all. */
-export type HermesMcpStatus = {
-  state:
-    | "registered"
-    | "needs_repair"
-    | "disabled"
-    | "not_registered"
-    | "hermes_not_found"
-    | "timeout"
-    | "unavailable";
+/** Fields shared by every per-client MCP registration reader. */
+type ClientMcpStatus = {
   available: boolean;
   registered: boolean;
   ready: boolean;
@@ -135,6 +119,47 @@ export type HermesMcpStatus = {
   expected_api: string;
   api_matches: boolean | null;
   token_in_config: boolean;
+  /** The `claude mcp`/`codex`/`hermes` scope the entry lives in, when known, so
+   *  a repair can remove it from the right scope. Null until parsed. */
+  scope?: string | null;
   message: string;
   issues: string[];
+};
+
+/** How Claude Code registered this Launcher's MCP server, if at all. */
+export type ClaudeMcpStatus = ClientMcpStatus & {
+  state:
+    | "registered"
+    | "needs_repair"
+    | "disabled"
+    | "unsupported_transport"
+    | "not_registered"
+    | "claude_not_found"
+    | "timeout"
+    | "error";
+};
+
+/** How Codex registered this Launcher's MCP server, if at all. */
+export type CodexMcpStatus = ClientMcpStatus & {
+  state:
+    | "registered"
+    | "needs_repair"
+    | "disabled"
+    | "unsupported_transport"
+    | "not_registered"
+    | "codex_not_found"
+    | "timeout"
+    | "error";
+};
+
+/** How Hermes registered this Launcher's MCP server, if at all. */
+export type HermesMcpStatus = ClientMcpStatus & {
+  state:
+    | "registered"
+    | "needs_repair"
+    | "disabled"
+    | "not_registered"
+    | "hermes_not_found"
+    | "timeout"
+    | "unavailable";
 };
