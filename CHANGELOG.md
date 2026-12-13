@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the launcher's own calls to this computer (the Automation API status check
+  and the DevTools page lookup of a running profile) no longer go through an
+  `HTTP_PROXY`/`ALL_PROXY` variable or the Windows system proxy.
+
 ## v2.15.0
 
 Launcher network through a saved proxy, a real-IP guard and location warning for proxied profiles, resolved launch values and shared-IP badges, and AI snapshots with refs and diffs in the Rust MCP server (patchright 1.66).
