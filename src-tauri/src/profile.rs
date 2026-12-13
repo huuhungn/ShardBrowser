@@ -32,6 +32,8 @@ pub struct ProfileMeta {
     /// Tag names, normalized by `normalize_tag`; colors live in `tags.json`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Whether a launch stops when the proxy exits from this computer's own IP.
+    pub leak_check: bool,
 }
 
 /// On-disk `<profiles_dir>/<id>.json`: FingerprintConfig + `_meta` envelope.
@@ -82,6 +84,10 @@ pub struct StoredMeta {
     /// Owned by set_tags / rename_tag / delete_tag; edits carry it through.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Owned by set_leak_check. Absent = on; `false` lets a proxied profile
+    /// launch even when its proxy exits from this computer's own IP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leak_check: Option<bool>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -571,6 +577,7 @@ pub fn list_all() -> Result<Vec<ProfileMeta>> {
             color: stored.meta.color,
             extensions: stored.meta.extensions,
             tags: stored.meta.tags,
+            leak_check: stored.meta.leak_check.unwrap_or(true),
         });
     }
     // Pinned first, then newest-first by created_at; name fallback for same-second ties.
@@ -742,6 +749,7 @@ pub fn save_raw(stored: &mut StoredProfile) -> Result<()> {
             }
             stored.meta.pinned = existing.meta.pinned;
             stored.meta.tags = existing.meta.tags;
+            stored.meta.leak_check = existing.meta.leak_check;
             if stored.meta.folder.is_empty() {
                 stored.meta.folder = existing.meta.folder;
             }
@@ -871,6 +879,7 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
         color: src.meta.color,
         extensions: src.meta.extensions,
         tags: src.meta.tags,
+        leak_check: src.meta.leak_check.unwrap_or(true),
     })
 }
 
@@ -901,6 +910,16 @@ fn next_available_clone_name(source_name: &str) -> Result<String> {
 pub fn set_pin(id: &str, pinned: bool) -> Result<()> {
     let mut p = load_raw(id)?;
     p.meta.pinned = pinned;
+    let path = path_for(&p.meta.id)?;
+    let body = serde_json::to_string_pretty(&p)?;
+    atomic_write(&path, body.as_bytes())?;
+    Ok(())
+}
+
+/// Turn the exit-IP check of a proxied profile on or off.
+pub fn set_leak_check(id: &str, enabled: bool) -> Result<()> {
+    let mut p = load_raw(id)?;
+    p.meta.leak_check = (!enabled).then_some(false);
     let path = path_for(&p.meta.id)?;
     let body = serde_json::to_string_pretty(&p)?;
     atomic_write(&path, body.as_bytes())?;

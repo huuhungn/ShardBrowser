@@ -32,7 +32,17 @@ export const devtoolsContext = (profileId: string) =>
 export const devtoolsActivate = (profileId: string) =>
   invoke<DevtoolsTarget>("devtools_activate", { profileId });
 export const processKill = (profileId: string) => invoke<boolean>("process_kill", { profileId });
-export const launch = (profileId: string) => invoke<number>("launch", { profileId });
+/** `allowRealIp` lets this one launch through when the proxy exits from this computer's own IP. */
+export const launch = (profileId: string, allowRealIp = false) =>
+  invoke<number>("launch", { profileId, allowRealIp });
+/** Turn the real-IP check of a proxied profile on or off; on is the default. */
+export const profileSetLeakCheck = (id: string, enabled: boolean) =>
+  invoke<void>("profile_set_leak_check", { id, enabled });
+export type LocationWarning = { profile_id: string; name: string; from: string; to: string };
+/** The proxy-location warnings the backend queued, each handed out once. */
+export const locationWarningsTake = () => invoke<LocationWarning[]>("location_warnings_take");
+/** The window gained focus: the backend looks at running profiles not seen for two minutes. */
+export const locationRecheck = () => invoke<void>("location_recheck");
 /** shardbrowser://open links the backend queued: a profile id or name each, null if malformed. */
 export const openLinkTake = () => invoke<(string | null)[]>("open_link_take");
 /** Stop a launch that has not started its browser yet. */

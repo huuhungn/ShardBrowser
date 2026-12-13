@@ -25,6 +25,7 @@ export function ProfileRow({ profile, proxy, onMenu }: {
 
   const startStop = useProfile((s) => s.startStop);
   const togglePin = useProfile((s) => s.togglePin);
+  const setLeakCheck = useProfile((s) => s.setLeakCheck);
   const cloneProfile = useProfile((s) => s.cloneProfile);
   const remove = useProfile((s) => s.remove);
   const expand = useProfile((s) => s.expand);
@@ -52,6 +53,12 @@ export function ProfileRow({ profile, proxy, onMenu }: {
     { label: t("common.edit"), onClick: () => expand(p.id) },
     { label: t("common.clone"), onClick: () => cloneProfile(p.id) },
     { label: p.pinned ? t("profileTable.unpin") : t("profileTable.pinToTop"), onClick: () => togglePin(p) },
+    ...(p.proxy_id
+      ? [{
+          label: p.leak_check ? t("profileTable.realIpCheckOff") : t("profileTable.realIpCheckOn"),
+          onClick: () => setLeakCheck(p, !p.leak_check),
+        }]
+      : []),
     { sep: true, label: "", onClick: () => {} },
     { label: t("profileTable.moveToFolder"), onClick: () => setFolderModal({ profileId: p.id }) },
     {

@@ -1,5 +1,5 @@
 use crate::{
-    bookmarks, extensions,
+    bookmarks, exit_guard, extensions,
     process::{self, Tracker},
     profile, proxy, settings, store,
 };
@@ -188,12 +188,15 @@ pub async fn launch_profile(
     profile_id: &str,
     enable_cdp: bool,
     headless: bool,
+    allow_real_ip: bool,
 ) -> Result<LaunchOutcome> {
-    launch_profile_synced(profile_id, enable_cdp, headless, None, 0, "").await
+    launch_profile_synced(profile_id, enable_cdp, headless, None, 0, "", allow_real_ip).await
 }
 
 /// As `launch_profile`, but joins the browser to a synchronisation group:
 /// every profile launched under the same `sync_group` mirrors input.
+/// `allow_real_ip` lets this one launch through when the proxy exits from this
+/// computer's own address.
 pub async fn launch_profile_synced(
     profile_id: &str,
     enable_cdp: bool,
@@ -201,6 +204,7 @@ pub async fn launch_profile_synced(
     sync_group: Option<&str>,
     bus_port: u16,
     bus_token: &str,
+    allow_real_ip: bool,
 ) -> Result<LaunchOutcome> {
     let launch_claim = profile::begin_profile_launch(profile_id)?;
     let _cancel_scope = CancelScope::start(profile_id);
@@ -238,33 +242,70 @@ pub async fn launch_profile_synced(
         );
     }
 
-    // Live UDP probe; QUIC/WebRTC gating uses current capability not stale cache.
-    let proxy_udp_ok = if let Some(p) = bound_proxy.as_ref() {
-        if matches!(p.kind, proxy::ProxyKind::Socks5) {
-            match proxy::probe_udp(p).await {
-                Ok(ms) => {
-                    eprintln!("[launcher] UDP relay OK ({ms} ms) for proxy {}", p.host);
-                    true
-                }
-                Err(e) => {
-                    // Fail closed. A cached pass is no evidence: a proxy edited
-                    // in place keeps its test history, and a VPN can make UDP
-                    // look fine at test time. Enabling QUIC/WebRTC on a relay
-                    // that drops UDP leaks or stalls the profile (CarterLeeAlt
-                    // 5b418a9; upstream 6c3f65a "udp-test-vpn").
-                    eprintln!(
-                        "[launcher] UDP probe failed for proxy {} ({e}); QUIC and proxied WebRTC stay off",
-                        p.host
-                    );
-                    false
-                }
-            }
-        } else {
-            false
+    // The three lookups before the browser starts run side by side, so the
+    // exit-IP guard adds no wait of its own: the UDP probe, the geo lookup
+    // through the proxy (shared with the auto timezone and the WebRTC address
+    // below, not repeated), and this computer's own address.
+    let udp_probe = async {
+        let Some(p) = bound_proxy.as_ref() else {
+            return false;
+        };
+        if !matches!(p.kind, proxy::ProxyKind::Socks5) {
+            return false;
         }
-    } else {
-        false
+        // Live UDP probe; QUIC/WebRTC gating uses current capability not stale cache.
+        match proxy::probe_udp(p).await {
+            Ok(ms) => {
+                eprintln!("[launcher] UDP relay OK ({ms} ms) for proxy {}", p.host);
+                true
+            }
+            Err(e) => {
+                // Fail closed. A cached pass is no evidence: a proxy edited
+                // in place keeps its test history, and a VPN can make UDP
+                // look fine at test time. Enabling QUIC/WebRTC on a relay
+                // that drops UDP leaks or stalls the profile (CarterLeeAlt
+                // 5b418a9; upstream 6c3f65a "udp-test-vpn").
+                eprintln!(
+                    "[launcher] UDP probe failed for proxy {} ({e}); QUIC and proxied WebRTC stay off",
+                    p.host
+                );
+                false
+            }
+        }
     };
+    let exit_lookup = async {
+        let p = bound_proxy.as_ref()?;
+        match proxy::geo_check(p, None).await {
+            Ok(g) => Some(g),
+            Err(e) => {
+                eprintln!("[launcher] proxy geo failed: {e}");
+                None
+            }
+        }
+    };
+    let leak_check = stored.meta.leak_check.unwrap_or(true);
+    let own_ip_lookup = async {
+        if bound_proxy.is_some() && leak_check && !allow_real_ip {
+            exit_guard::direct_ip().await
+        } else {
+            None
+        }
+    };
+    let (proxy_udp_ok, exit_geo, own_ip) = tokio::join!(udp_probe, exit_lookup, own_ip_lookup);
+    // A proxy whose lookup failed is not stopped here: that is how it has always
+    // been, and a failed own-IP lookup proves nothing, so it lets the launch go.
+    if exit_guard::blocks_launch(
+        bound_proxy.is_some(),
+        leak_check,
+        allow_real_ip,
+        exit_geo.as_ref().map(|g| g.ip.as_str()),
+        own_ip.as_deref(),
+    ) {
+        anyhow::bail!(crate::errcode::code_with(
+            "launch.exitIpIsRealIp",
+            &[("ip", own_ip.as_deref().unwrap_or_default())],
+        ));
+    }
 
     // Strip `_meta` wrapper and resolve "auto" sentinels before serialising.
     let mut raw = stored.config.clone();
@@ -274,7 +315,7 @@ pub async fn launch_profile_synced(
     // Preserve legacy profile data in storage, but do not hand it to the
     // closed-source engine until the coherence gate in the design note passes.
     remove_unavailable_custom_fonts(&mut raw);
-    resolve_auto_fields(&mut raw, bound_proxy.as_ref()).await;
+    resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
     // A version Chrome could not report never reaches the engine, wherever the profile came from.
     crate::settle_platform_version(&mut raw);
     fill_window_from_screen(&mut raw);
@@ -443,9 +484,9 @@ pub async fn launch_profile_synced(
     let webrtc_mode = raw.get("webrtc").and_then(|v| v.as_str()).unwrap_or("auto");
     let latest = bound_proxy.as_ref().and_then(|p| proxy::latest_test(&p.id));
     // Live geo for ICE-candidate spoofing, cached snapshot as fallback.
-    let proxy_public_ip: Option<String> = if let Some(p) = bound_proxy.as_ref() {
-        match proxy::geo_check(p, None).await {
-            Ok(g) if !g.ip.is_empty() => Some(g.ip),
+    let proxy_public_ip: Option<String> = if bound_proxy.is_some() {
+        match exit_geo.as_ref() {
+            Some(g) if !g.ip.is_empty() => Some(g.ip.clone()),
             _ => latest
                 .as_ref()
                 .map(|s| s.ip.clone())
@@ -556,6 +597,9 @@ pub async fn launch_profile_synced(
         Some(udd.clone()),
     );
     drop(launch_claim);
+    if let Some(p) = bound_proxy.as_ref() {
+        exit_guard::watch(profile_id, p, exit_geo.as_ref());
+    }
 
     let cdp = if enable_cdp {
         match read_devtools_endpoint(&udd).await {
@@ -834,9 +878,11 @@ async fn read_devtools_endpoint(udd: &Path) -> Option<process::CdpInfo> {
 }
 
 /// Resolve "auto" sentinels in profile JSON; with proxy: live → cached → country tag → host warn.
+/// `exit_geo` is the launch's own lookup through the proxy, None when it failed.
 async fn resolve_auto_fields(
     cfg: &mut serde_json::Map<String, serde_json::Value>,
     proxy_opt: Option<&proxy::ProxyEntry>,
+    exit_geo: Option<proxy::GeoInfo>,
 ) {
     let want_tz_auto = cfg.get("timezone").and_then(|v| v.as_str()) == Some("auto");
     let want_lang_auto = cfg
@@ -868,13 +914,13 @@ async fn resolve_auto_fields(
     // ---- geo source ----
     let mut source = "";
     let geo: Option<proxy::GeoInfo> = match proxy_opt {
-        Some(p) => match proxy::geo_check_via(Some(p), None).await {
-            Ok(g) => {
+        Some(p) => match exit_geo {
+            Some(g) => {
                 source = "proxy-live";
                 Some(g)
             }
-            Err(e) => {
-                eprintln!("[launcher] proxy geo failed: {e} — falling back to cached snapshot");
+            None => {
+                eprintln!("[launcher] proxy geo unavailable — falling back to cached snapshot");
                 if let Some(snap) = proxy::latest_test(&p.id) {
                     if !snap.country_code.is_empty() || !snap.timezone.is_empty() {
                         source = "cached-snapshot";
@@ -1205,7 +1251,7 @@ mod missing_proxy_tests {
         // Blocking, so the store locks are not held across an await.
         let result = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(super::launch_profile(&stored.meta.id, false, true));
+            .block_on(super::launch_profile(&stored.meta.id, false, true, false));
         crate::store::set_config_root(None);
         let err = format!("{:#}", result.err().expect("the launch must be refused"));
         assert!(

@@ -155,7 +155,7 @@ async fn run_case(label: &str, comma: bool) -> anyhow::Result<()> {
         }
     });
     std::fs::write(&profile_path, serde_json::to_vec(&profile)?)?;
-    let outcome = launch::launch_profile(&id, true, true).await?;
+    let outcome = launch::launch_profile(&id, true, true, false).await?;
     let result: anyhow::Result<bool> = async {
         let ws = outcome
             .cdp

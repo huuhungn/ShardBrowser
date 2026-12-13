@@ -12,6 +12,7 @@ pub mod db;
 mod dpapi;
 mod durable;
 pub mod errcode;
+mod exit_guard;
 mod extensions;
 pub mod files;
 mod fingerprints;
@@ -785,6 +786,7 @@ pub(crate) fn persist_profile_core_claimed(
         color: stored.meta.color,
         extensions: stored.meta.extensions,
         tags: stored.meta.tags,
+        leak_check: stored.meta.leak_check.unwrap_or(true),
     })
 }
 
@@ -1017,6 +1019,16 @@ fn profile_set_pin(id: String, pinned: bool) -> Result<(), String> {
         profile::begin_user_mutation([&id], &crate::errcode::code("profile.actionChangePin"))
             .map_err(|error| error.to_string())?;
     profile::set_pin(&id, pinned).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn profile_set_leak_check(id: String, enabled: bool) -> Result<(), String> {
+    let _claim = profile::begin_user_mutation(
+        [&id],
+        &crate::errcode::code("profile.actionChangeLeakCheck"),
+    )
+    .map_err(|error| error.to_string())?;
+    profile::set_leak_check(&id, enabled).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1530,17 +1542,25 @@ fn launch_cancel(profile_id: String) {
 }
 
 #[tauri::command]
-async fn launch(profile_id: String) -> Result<u32, String> {
+async fn launch(profile_id: String, allow_real_ip: Option<bool>) -> Result<u32, String> {
     // UI launches: no CDP, headed. The bus goes along even with no group so the
     // page helper has somewhere to report.
     if migrate::in_progress() {
         return Err(crate::errcode::code("profile.beingMovedRetry"));
     }
     let b = bus().await?;
-    launch::launch_profile_synced(&profile_id, false, false, None, b.port, &b.token)
-        .await
-        .map(|o| o.pid)
-        .map_err(|e| e.to_string())
+    launch::launch_profile_synced(
+        &profile_id,
+        false,
+        false,
+        None,
+        b.port,
+        &b.token,
+        allow_real_ip.unwrap_or(false),
+    )
+    .await
+    .map(|o| o.pid)
+    .map_err(|e| e.to_string())
 }
 
 // ---- Window synchronisation ----
@@ -1602,7 +1622,8 @@ async fn sync_launch(
     let mut failed: Vec<String> = Vec::new();
     for id in &profile_ids {
         if let Err(e) =
-            launch::launch_profile_synced(id, false, false, Some(&group), b.port, &b.token).await
+            launch::launch_profile_synced(id, false, false, Some(&group), b.port, &b.token, false)
+                .await
         {
             failed.push(format!("{id}: {e}"));
         }
@@ -2320,6 +2341,7 @@ pub fn run() {
             clipboard_write,
             clipboard_read,
             profile_set_pin,
+            profile_set_leak_check,
             profile_set_folder,
             folder_rename,
             folder_delete,
@@ -2397,6 +2419,8 @@ pub fn run() {
             updater::launcher_update_install,
             updater::launcher_update_restart,
             open_link::open_link_take,
+            exit_guard::location_recheck,
+            exit_guard::location_warnings_take,
         ])
         .setup(|app| {
             let _ = APP_HANDLE.set(app.handle().clone());
@@ -2502,6 +2526,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async {
                 runtime::ensure_profiles_migrated().await;
             });
+            tauri::async_runtime::spawn(exit_guard::watch_loop());
 
             // Trash older than its week.
             match trash::purge_expired() {
