@@ -62,7 +62,7 @@ const INPUT_VALUE: &str = r#"(injectedScript, elements) => {
   return element.value;
 }"#;
 /// `locator.isVisible()` on `first()`: no waiting, false without a match.
-const IS_VISIBLE: &str = "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches";
+const IS_VISIBLE: &str = "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible', true).matches";
 /// `_elementState` for `isEnabled`/`isChecked`: throws where Playwright does (index.js turns
 /// any error into false).
 const ELEMENT_STATE: &str = r#"(injected, elements, state) => {
@@ -82,7 +82,7 @@ const LOCAL_STORAGE: &str = r#"({ action, key, value }) => {
         return "ok";
       }"#;
 const CHECK_VISIBLE_STABLE: &str =
-    r#"function(node) { return this.checkElementStates(node, ["visible", "stable"]); }"#;
+    r#"function(node) { return this.checkElementStates(node, ["visible", "stable"], true); }"#;
 const ARIA_SNAPSHOT: &str = r#"(injected, elements, depth) => injected.ariaSnapshot(elements[0], depth ? { mode: "default", depth } : { mode: "default" })"#;
 
 struct Ctx {
@@ -262,7 +262,7 @@ async fn challenge_status(c: &Ctx, headers: Option<&Value>) -> Value {
             "locator.isVisible",
             "iframe[src*=\"challenges.cloudflare.com\"], .cf-turnstile >> nth=0",
             Search::Custom,
-            "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible').matches",
+            "(injected, elements) => !!elements[0] && injected.elementState(elements[0], 'visible', true).matches",
             Value::Null,
         )
     );

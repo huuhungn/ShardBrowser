@@ -1,6 +1,6 @@
 //! Own CDP client for the browser tools (plan PR-B1): no `Runtime.enable`, `Console.enable`,
 //! `Log.enable` or `Runtime.addBinding` on page targets; selectors and evaluation run in an
-//! isolated world through patchright-core 1.61.1's injected and utility scripts (vendored).
+//! isolated world through patchright-core 1.66.0's injected and utility scripts (vendored).
 //! `goto`, `history` and `reload` port Playwright's `frames.ts`/`crPage.ts` navigation waits,
 //! `wait_for_load_state`/`wait_for_url` its client `frame.ts` and `waiter.ts` (Apache-2.0,
 //! Copyright Microsoft Corporation; see vendor/playwright/NOTICE).
