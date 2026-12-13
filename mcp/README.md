@@ -126,7 +126,7 @@ start in this mode without `SHARDX_TOKEN`.
 
 ### Offering fewer tools
 
-All 118 tools cost about 17k tokens of tool descriptions in every conversation. A client that
+All 120 tools cost about 18k tokens of tool descriptions in every conversation. A client that
 needs a few of them can say so, and `tools/list` and `tools/call` then agree: a tool that is not
 offered is not listed, and calling it fails with an error naming `SHARDX_MCP_TOOLSETS` /
 `SHARDX_MCP_TOOLS`. With neither variable set, all tools are offered. An unknown toolset or tool name
@@ -137,7 +137,7 @@ stops the server at start with a message on stderr.
 | `profiles`     | health, startup, create/edit/start/stop/delete profiles, `list_running`, `safe_open_url`, fingerprints, trash (22) |
 | `verification` | `challenge_status`, `verification_checkpoint`, `wait_for_human_verification` (3) |
 | `resources`    | tags, folders, proxies, extensions, bookmarks (16) |
-| `core`         | navigate, back/forward/reload, snapshot, click, fill, type, press, hover, select, scroll, waits, `browser_evaluate`, `browser_content`, `browser_text`, dialogs (24) |
+| `core`         | navigate, back/forward/reload, snapshot, click, fill, type, press, hover, select, scroll, waits, `browser_evaluate`, `browser_content`, `browser_text`, `browser_find`, `browser_fill_form`, dialogs (26) |
 | `dom`          | `browser_get_*`, exists, count, links, element state, bounding box, input value, frames (12) |
 | `input`        | double/right click, drag, mouse click, press on, focus, insert text, set files (8) |
 | `tabs`         | list, open, switch, close tab (4) |
@@ -252,7 +252,7 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_get_html(selector?, max_chars?, filename?)`, `browser_get_text(selector)`, `browser_get_attribute(selector, name)`,
   `browser_exists(selector)`, `browser_count(selector)`,
   `browser_element_state(selector)`, `browser_bounding_box(selector)`,
-  `browser_links(max_chars?, filename?)`, `browser_evaluate(expression)`, `browser_get_cookies`
+  `browser_links(max_chars?, filename?)`, `browser_evaluate(expression, max_chars?, filename?)`, `browser_get_cookies`
 - Interact: `browser_click(selector)`, `browser_double_click(selector)`,
   `browser_right_click(selector)`, `browser_fill(selector, text)`,
   `browser_type(selector, text, delay_ms?)`, `browser_press(key)`,
@@ -260,14 +260,14 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_set_checkbox(selector, checked)`, `browser_focus(selector)`,
   `browser_drag(from, to)`, `browser_mouse_click(x, y)`,
   `browser_scroll(selector? | dx/dy)`, `browser_scroll_to_bottom`,
-  `browser_set_files(selector, paths)`
+  `browser_set_files(selector, paths)`, `browser_fill_form(fields, human?)`
 - Human input (patched `Motion` domain — real pointer trajectories and
   key-by-key typing, produced inside the browser process):
   `human_click(selector | x,y)`, `human_move(selector | x,y)`,
   `human_fill(selector, text, clear?)`, `human_type(text)`,
   `human_release_pointer`
-- Capture: `browser_screenshot(full_page?)`,
-  `browser_element_screenshot(selector)`, `browser_pdf` (headless),
+- Capture: `browser_screenshot(full_page?, selector? | ref?, type?, quality?, filename?)`,
+  `browser_element_screenshot(selector)`, `browser_pdf(max_chars?, filename?)` (headless),
   `browser_set_viewport(width, height)`
 - Storage / network: `browser_set_cookies(cookies)`, `browser_clear_cookies`,
   `browser_local_storage(action, key?, value?)`,
@@ -277,7 +277,8 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_switch_tab(index)`, `browser_close_tab(index?)`
 - Frames: `browser_frames`, `browser_frame_evaluate(frame, expression)`
 - Scrape / a11y: `browser_get_texts(selector, max_chars?, filename?)`, `browser_input_value(selector)`,
-  `browser_insert_text(text)`, `browser_aria_snapshot(selector?, mode?, diff?, depth?, max_chars?, filename?)`
+  `browser_insert_text(text)`, `browser_aria_snapshot(selector?, mode?, diff?, depth?, max_chars?, filename?)`,
+  `browser_find(query, regex?, ignore_case?, context?, fresh?, max_chars?, filename?)`
 - Network: `browser_wait_for_response(url_pattern, timeout_ms?)`,
   `browser_capture_start` / `browser_capture_stop` (request log),
   `browser_mock(url_pattern, status?, body?, content_type?)` / `browser_unmock(url_pattern?)`,
@@ -290,20 +291,29 @@ headless) if it isn't running; actions target the profile's *active* tab:
 `selector` also takes `ref`, and `browser_drag` takes `from_ref` and `to_ref`:
 see "AI snapshots" below.)
 
-**Big pages.** The six tools that return page content (`browser_content`,
+**Big pages.** The tools that return page content (`browser_content`,
 `browser_text`, `browser_get_html`, `browser_get_texts`, `browser_links`,
-`browser_aria_snapshot`) cut their output at `max_chars` characters (default
+`browser_aria_snapshot`, `browser_find`, `browser_evaluate`) cut their output at `max_chars` characters (default
 50000) and end it with a marker giving the total size; a list
 (`browser_links`, `browser_get_texts`) keeps whole elements, stays valid JSON
 and ends with a marker element. Raise `max_chars`, or pass `filename` to save
 the whole output and get back its absolute `path`, `bytes` and `chars` instead
 of the content. Files go under one folder, `shardx-mcp/output` in the OS temp
-folder, and `filename` must be a plain relative name or sub-path such as
+folder (`shardx-mcp-<uid>/output` on Linux and macOS, made private to the user), and `filename` must be a plain relative name or sub-path such as
 `page.html` or `run1/page.html`: absolute paths, drive or share prefixes
 (`C:x`, `\\host\share`), `..`, `:` (streams), device names such as `NUL` or
 `COM1`, and any symlink on the way are refused. Missing sub-folders are
 created and the named file is replaced. `browser_aria_snapshot` also takes
 `depth` to render only the top levels of the tree.
+
+**Images and PDFs.** `browser_screenshot` still answers with a PNG image. `type: "jpeg"`
+(with `quality`, 0 to 100, default 80) makes it a JPEG, much smaller for a photo-like
+page; `ref` or `selector` shoots one element (not with `full_page`); `filename` writes
+the image to the output folder (same name rules as above) and answers with its `path`,
+`bytes` and `type` instead of the image. `browser_pdf` takes `filename` the same
+way; without it the PDF comes back whole as base64 when that is within `max_chars`, and otherwise as an error
+asking for `filename` (a PDF is never cut, it would be corrupt). `browser_evaluate` takes
+`max_chars` and `filename` like the page-content tools.
 
 **AI snapshots: refs, diffs and `snapshot_after`.** `browser_aria_snapshot` with
 `mode: "ai"` marks every element a client can act on with `[ref=e12]`.
@@ -342,6 +352,19 @@ below it; an object result (`browser_navigate`, `browser_select_option`) gets
 has the secrets in its URLs masked as below (the plain `mode: "default"` snapshot
 does not mask URLs); when it can not be taken the action still
 succeeds and the result says so. Without these arguments nothing changes.
+
+**Finding and filling.** `browser_find(query)` searches the tab's latest AI snapshot
+(taking one when there is none, or when the refs of the last one are gone) and returns
+only the matching lines, each with its `[ref=eN]` (a line without one is followed by the ref of the
+element it sits in) and `context` lines around it (default 2), grep style: `N: line` is a match,
+`N- line` context. `regex: true` reads `query` as a regular expression (Rust syntax, at most 500 characters), `ignore_case: false`
+matches case (by default letter case is ignored in every script, so a Vietnamese capital matches its small letter), `fresh: true` takes a new snapshot first. `browser_fill_form(fields)` fills
+several fields in one call, in order: each field is `{ ref | selector, value, type?, by? }` with
+`type` `text` (the default, `browser_fill`), `checkbox` (`value` true or false) or `select`
+(`value`, `by` `value` or `label`). `human: true` types the text fields with `human_fill`.
+The shape of every field is checked before any is filled (a `ref` or `selector` is resolved when its turn comes). It stops at the first field that fails, names it and says how many were filled before it;
+those stay filled, and `snapshot_after` still shows the page as it is. With `SHARDX_MCP_TOOLSETS` or `SHARDX_MCP_TOOLS`, the tools of its fields
+(`browser_fill` or `human_fill`, `browser_set_checkbox`, `browser_select_option`) must be offered too. `snapshot_after` works as on `browser_fill`.
 
 **Secrets in URLs.** URLs in results (`browser_navigate`, `browser_current_url`,
 `browser_list_tabs`, `browser_links`, `browser_capture_stop`, `safe_open_url`,

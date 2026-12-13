@@ -88,6 +88,8 @@ const TOOLSETS: &[(&str, &[&str])] = &[
             "browser_wait_for_url",
             "browser_wait_for_function",
             "browser_dialog",
+            "browser_find",
+            "browser_fill_form",
         ],
     ),
     (

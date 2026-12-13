@@ -7,6 +7,8 @@ use std::path::{Component, Path, PathBuf};
 
 /// The tools that take `max_chars` and `filename`.
 pub const TOOLS: &[&str] = &[
+    "browser_find",
+    "browser_evaluate",
     "browser_content",
     "browser_text",
     "browser_links",
@@ -16,6 +18,13 @@ pub const TOOLS: &[&str] = &[
 ];
 
 const DEFAULT_MAX_CHARS: usize = 50_000;
+
+/// The `max_chars` of a validated call, the default when it gives none.
+pub fn max_chars(args: &Map<String, Value>) -> usize {
+    args.get("max_chars")
+        .and_then(Value::as_f64)
+        .map_or(DEFAULT_MAX_CHARS, |n| n as usize)
+}
 
 pub struct Limit {
     max_chars: usize,
@@ -28,10 +37,7 @@ impl Limit {
     /// The limit a validated call asks for; `None` for a tool that has none.
     pub fn of(tool: &str, args: &Map<String, Value>) -> Option<Limit> {
         TOOLS.contains(&tool).then(|| Limit {
-            max_chars: args
-                .get("max_chars")
-                .and_then(Value::as_f64)
-                .map_or(DEFAULT_MAX_CHARS, |n| n as usize),
+            max_chars: max_chars(args),
             filename: args
                 .get("filename")
                 .and_then(Value::as_str)
@@ -124,27 +130,53 @@ fn cut_list(items: &[Value], max_chars: usize, total_chars: usize) -> Value {
     Value::Array(kept)
 }
 
-/// The one folder `filename` is resolved under (as the download artifacts, in the OS temp folder).
+/// The one folder `filename` is resolved under, in the OS temp folder: `shardx-mcp/output`, and on
+/// unix `shardx-mcp-<uid>/output`, so that another user cannot claim the shared name first.
 fn output_dir() -> PathBuf {
-    std::env::temp_dir().join("shardx-mcp").join("output")
+    std::env::temp_dir().join(app_dir()).join("output")
+}
+
+#[cfg(unix)]
+fn app_dir() -> String {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    format!("shardx-mcp-{}", unsafe { libc::geteuid() })
+}
+
+#[cfg(not(unix))]
+fn app_dir() -> String {
+    "shardx-mcp".to_owned()
 }
 
 /// Writes `text` to `name` under `base`. `name` is a plain relative name or sub-path: nothing
 /// that is absolute, drive- or share-qualified, a stream, a device or `..`. Parent folders are
 /// created; a symlink on the way (or at the file) is refused. Returns the file's absolute path.
 fn write(base: &Path, name: &str, text: &str) -> Result<Value, String> {
-    let path = target(base, name)?;
-    refuse_links(base, &path)?;
-    std::fs::create_dir_all(path.parent().unwrap_or(base))
-        .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
-    open(&path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
-        .map_err(|e| format!("filename: cannot write {}: {e}", path.display()))?;
+    let path = write_bytes(base, name, text.as_bytes())?;
     Ok(json!({
         "path": path.display().to_string(),
         "bytes": text.len(),
         "chars": text.chars().count(),
     }))
+}
+
+/// Saves `bytes` (a screenshot, a PDF) under the output folder as `filename` does for text:
+/// its absolute path and size.
+pub fn save(name: &str, bytes: &[u8]) -> Result<Value, String> {
+    let path = write_bytes(&output_dir(), name, bytes)?;
+    Ok(json!({ "path": path.display().to_string(), "bytes": bytes.len() }))
+}
+
+/// The file `name` under `base`, written whole; its absolute path.
+fn write_bytes(base: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let path = target(base, name)?;
+    refuse_links(base, &path)?;
+    own_dir(base)?;
+    std::fs::create_dir_all(path.parent().unwrap_or(base))
+        .map_err(|e| format!("filename: cannot create the folder: {e}"))?;
+    open(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
+        .map_err(|e| format!("filename: cannot write {}: {e}", path.display()))?;
+    Ok(path)
 }
 
 /// Where `name` lands under `base`, or why it may not.
@@ -224,9 +256,28 @@ fn reserved(part: &str) -> bool {
         || numbered("LPT")
 }
 
-/// Refuses a symlink at any step from `base` (not `base` itself, the OS temp folder may be one)
-/// down to `path`.
+/// `base` and the `shardx-mcp` folder above it, which this server makes: not the OS temp folder
+/// (it may be a link, or shared). A `base` elsewhere (tests) has no such folder above it.
+fn ours(base: &Path) -> impl Iterator<Item = &Path> {
+    base.parent()
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("shardx-mcp"))
+        })
+        .into_iter()
+        .chain([base])
+}
+
+/// Refuses a symlink in `ours` or at any step from `base` down to `path`.
 fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
+    for dir in ours(base) {
+        if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "filename: {} is a symlink; refusing to follow it",
+                dir.display()
+            ));
+        }
+    }
     let mut at = base.to_owned();
     for part in path
         .strip_prefix(base)
@@ -241,6 +292,41 @@ fn refuse_links(base: &Path, path: &Path) -> Result<(), String> {
             ));
         }
     }
+    Ok(())
+}
+
+/// The output folders, made private to this user (0700) and refused when another user owns one:
+/// anyone could have planted it in the shared temp folder. A folder an older version made with
+/// the default mode is tightened too.
+#[cfg(unix)]
+fn own_dir(base: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(base)
+        .map_err(|e| format!("filename: cannot create the folder {}: {e}", base.display()))?;
+    for dir in ours(base) {
+        let cannot =
+            |e: std::io::Error| format!("filename: cannot use the folder {}: {e}", dir.display());
+        let meta = std::fs::symlink_metadata(dir).map_err(cannot)?;
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err(format!(
+                "filename: {} is owned by another user; refusing to write there",
+                dir.display()
+            ));
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(cannot)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn own_dir(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -285,7 +371,8 @@ mod tests {
         let args = Map::new();
         assert!(Limit::of("browser_content", &args).is_some());
         assert!(Limit::of("browser_aria_snapshot", &args).is_some());
-        assert!(Limit::of("browser_evaluate", &args).is_none());
+        assert!(Limit::of("browser_evaluate", &args).is_some());
+        assert!(Limit::of("browser_screenshot", &args).is_none());
         assert_eq!(
             Limit::of("browser_text", &args).unwrap().max_chars,
             DEFAULT_MAX_CHARS
@@ -350,6 +437,15 @@ mod tests {
         // The named file is replaced, nothing else.
         write(&base, "deep/sub/page.html", "new").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn binary_output_is_saved_whole_under_the_base() {
+        let base = scratch();
+        let path = write_bytes(&base, "shots/a.png", &[0, 159, 255, 10]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0, 159, 255, 10]);
+        assert!(write_bytes(&base, "../a.png", &[1]).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -423,5 +519,68 @@ mod tests {
         );
         std::fs::remove_dir_all(&base).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_as_the_output_folder_is_not_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let outside = scratch();
+        std::fs::create_dir_all(&outside).unwrap();
+        let base = scratch();
+        std::os::unix::fs::symlink(&outside, &base).unwrap();
+        let err = write(&base, "new.txt", "x").unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!outside.join("new.txt").exists());
+        std::fs::remove_file(&base).unwrap();
+        // A new output folder is private to this user.
+        write(&base, "new.txt", "x").unwrap();
+        let mode = std::fs::metadata(&base).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(&base).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_output_folder_of_an_older_version_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = scratch();
+        let base = top.join("shardx-mcp-old").join("output");
+        std::fs::create_dir_all(&base).unwrap();
+        for dir in [&base, base.parent().unwrap()] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        write(&base, "new.txt", "x").unwrap();
+        for dir in [&base, base.parent().unwrap()] {
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_output_folder_name_holds_the_user_id() {
+        let name = output_dir();
+        let parent = name
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            parent.starts_with("shardx-mcp-") && parent[11..].parse::<u32>().is_ok(),
+            "{parent}"
+        );
+    }
+
+    #[test]
+    fn a_pdf_limit_is_the_default_unless_max_chars_is_given() {
+        let mut args = Map::new();
+        assert_eq!(max_chars(&args), DEFAULT_MAX_CHARS);
+        args.insert("max_chars".into(), json!(10));
+        assert_eq!(max_chars(&args), 10);
     }
 }

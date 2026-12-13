@@ -14,6 +14,8 @@ use crate::js::{self, prop, truthy};
 use crate::lifecycle::{find_running, opt};
 use crate::tools::{Api, encode, profile_summary};
 use crate::{checkpoint, limit, redact, snapshot};
+use base64::Engine;
+use regex::RegexBuilder;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -24,6 +26,12 @@ use tokio::time::Instant;
 /// returns it, anything else as `text()`.
 pub fn content(tool: &str, result: Result<Value, String>) -> Value {
     match result {
+        // A JPEG: the image and its type travel together.
+        Ok(Value::Object(image))
+            if tool == "browser_screenshot" && image.contains_key("mimeType") =>
+        {
+            json!({ "content": [{ "type": "image", "data": image["data"], "mimeType": image["mimeType"] }] })
+        }
         Ok(Value::String(data))
             if matches!(tool, "browser_screenshot" | "browser_element_screenshot") =>
         {
@@ -46,6 +54,8 @@ const DEFAULT_TIMEOUT: u64 = 30000;
 // The functions index.js and Playwright evaluate, as their source text.
 const TITLE: &str = "() => document.title";
 const CONTENT: &str = "() => {\n            let retVal = \"\";\n            if (document.doctype)\n              retVal = new XMLSerializer().serializeToString(document.doctype);\n            if (document.documentElement)\n              retVal += document.documentElement.outerHTML;\n            return retVal;\n          }";
+/// Selects everything in the focused field (the triple click of a multi-line field selects one line).
+const SELECT_FOCUSED: &str = "() => {\n        const e = document.activeElement;\n        if (e?.select) e.select();\n        else if (e?.isContentEditable) getSelection().selectAllChildren(e);\n    }";
 const BODY_TEXT: &str = "() => document.body?.innerText ?? \"\"";
 const LINKS: &str = "() =>\n        Array.from(document.querySelectorAll(\"a[href]\"))\n          .map((a) => ({ text: a.innerText.trim().slice(0, 120), href: a.href }))\n          .filter((l) => l.href)";
 const SCROLL_BOTTOM: &str = "() => window.scrollTo(0, document.body.scrollHeight)";
@@ -1312,20 +1322,38 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
             }))
         }
         "browser_screenshot" => {
-            let (b, page, full) = (
-                c.browser.clone(),
-                c.page.clone(),
-                truthy(a.get("full_page")),
-            );
-            detached(async move { media::screenshot(&b, &page, full).await })
-                .await
-                .map(Value::String)
-                .map_err(|e| format!("page.screenshot: {e}"))
+            let format = image_format(&a)?;
+            let full = truthy(a.get("full_page"));
+            let element = a
+                .get("selector")
+                .filter(|v| truthy(Some(v)))
+                .map(|v| first(&js::string(Some(v))));
+            let shot = match element {
+                Some(_) if full => {
+                    return Err(
+                        "page.screenshot: full_page does not apply to an element (selector or ref)"
+                            .to_owned(),
+                    );
+                }
+                Some(selector) => {
+                    let c = c.clone();
+                    detached(async move { element_screenshot(&c, &selector, format).await })
+                        .await
+                        .map_err(|e| format!("locator.screenshot: {e}"))?
+                }
+                None => {
+                    let (b, page) = (c.browser.clone(), c.page.clone());
+                    detached(async move { media::screenshot(&b, &page, full, format).await })
+                        .await
+                        .map_err(|e| format!("page.screenshot: {e}"))?
+                }
+            };
+            picture(shot, format, a.get("filename").and_then(Value::as_str))
         }
         "browser_element_screenshot" => {
             let selector = first(&s("selector"));
             let c = c.clone();
-            detached(async move { element_screenshot(&c, &selector).await })
+            detached(async move { element_screenshot(&c, &selector, media::Format::PNG).await })
                 .await
                 .map(Value::String)
                 .map_err(|e| format!("locator.screenshot: {e}"))
@@ -1337,10 +1365,28 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
                 .map_err(|e| format!("page.setViewportSize: {e}"))?;
             Ok(json!({ "width": w, "height": h }))
         }
-        "browser_pdf" => media::pdf(&c.browser, &c.page)
-            .await
-            .map(Value::String)
-            .map_err(|e| format!("page.pdf: {e}")),
+        "browser_pdf" => {
+            let pdf = media::pdf(&c.browser, &c.page)
+                .await
+                .map_err(|e| format!("page.pdf: {e}"))?;
+            match a.get("filename").and_then(Value::as_str) {
+                Some(name) => save_base64(&pdf, name, "pdf"),
+                // A PDF cut short is a corrupt file: it comes whole, or not at all.
+                None if pdf.len() > limit::max_chars(&a) => Err(format!(
+                    "browser_pdf: the PDF is about {} bytes ({} characters of base64), over max_chars {}; pass filename to save it under the output folder, or a larger max_chars",
+                    pdf.len() / 4 * 3,
+                    pdf.len(),
+                    limit::max_chars(&a)
+                )),
+                None => Ok(Value::String(pdf)),
+            }
+        }
+        "browser_find" => find(&c, &a).await,
+        "browser_fill_form" => {
+            // Nothing is filled unless every field is valid.
+            let calls = form_calls(&profile, &a)?;
+            fill_form(api, calls).await
+        }
         "human_move" | "human_click" => {
             let m = motion::motion_for(&profile, &c.browser, &c.page).await?;
             let t = point_of(&c, &a).await?;
@@ -1373,6 +1419,13 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
             let clicks = if truthy(a.get("clear")) { 3 } else { 1 };
             let tap = json!({ "button": "left", "clickCount": clicks });
             m.send(&c.browser, "Motion.tap", tap).await?;
+            if truthy(a.get("clear")) {
+                c.page_evaluate(SELECT_FOCUSED, true).await?;
+                c.pad()
+                    .press("Delete", None)
+                    .await
+                    .map_err(|e| format!("keyboard.press: {e}"))?;
+            }
             let r = enter_text(&c, &m, &s("text"), &a).await?;
             Ok(json!({ "filled": sel, "at": t.at(), "move_ms": moved, "type_ms": duration(&r) }))
         }
@@ -1380,8 +1433,221 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
     };
     match (after, result) {
         (Some(kind), Ok(done)) => Ok(append_snapshot(&c, &kind, done).await),
+        // The fields done before the failure changed the page: show it as it is.
+        (Some(kind), Err(why)) if tool == "browser_fill_form" => Err(js::string(Some(
+            &append_snapshot(&c, &kind, json!(why)).await,
+        ))),
         (_, result) => result,
     }
+}
+
+/// `type` and `quality` of `browser_screenshot`.
+fn image_format(a: &Map<String, Value>) -> Result<media::Format, String> {
+    let jpeg = a.get("type").and_then(Value::as_str) == Some("jpeg");
+    let quality = a.get("quality").and_then(Value::as_f64).map(|q| q as u32);
+    if quality.is_some() && !jpeg {
+        return Err("page.screenshot: quality only applies to type \"jpeg\"".to_owned());
+    }
+    Ok(media::Format { jpeg, quality })
+}
+
+/// `data` (base64) saved as `name` under the output folder: its path and size.
+fn save_base64(data: &str, name: &str, kind: &str) -> Result<Value, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("{kind}: cannot decode the data: {e}"))?;
+    let mut saved = limit::save(name, &bytes)?;
+    saved["type"] = json!(kind);
+    Ok(saved)
+}
+
+/// A screenshot as the tool answers it: the PNG base64 as it always was, a JPEG with its type,
+/// or with `filename` the saved file's path and size instead of the image.
+fn picture(shot: String, format: media::Format, filename: Option<&str>) -> Result<Value, String> {
+    if let Some(name) = filename {
+        return save_base64(&shot, name, if format.jpeg { "jpeg" } else { "png" });
+    }
+    Ok(if format.jpeg {
+        json!({ "mimeType": format.mime(), "data": shot })
+    } else {
+        Value::String(shot)
+    })
+}
+
+/// The longest `query` of `browser_find`, and the compiled size a regex may have.
+const FIND_QUERY_MAX: usize = 500;
+const FIND_REGEX_SIZE: usize = 1 << 16;
+
+type LineMatcher = Box<dyn Fn(&str) -> bool + Send>;
+
+/// What tells a matching line for `browser_find`: a regex (Unicode case folding when `ignore_case`),
+/// or the text as it is, through the same engine so that both fold case alike. The compiled size
+/// is capped: without it a pattern like `(?:.?){1,1000}x` costs seconds on a big snapshot.
+fn matcher(query: &str, regex: bool, ignore_case: bool) -> Result<LineMatcher, String> {
+    if query.is_empty() {
+        return Err("browser_find: query is empty".to_owned());
+    }
+    if query.chars().count() > FIND_QUERY_MAX {
+        return Err(format!(
+            "browser_find: query is longer than {FIND_QUERY_MAX} characters"
+        ));
+    }
+    let pattern = if regex {
+        query.to_owned()
+    } else {
+        regex::escape(query)
+    };
+    let re = RegexBuilder::new(&pattern)
+        .case_insensitive(ignore_case)
+        .size_limit(FIND_REGEX_SIZE)
+        .build()
+        .map_err(|e| format!("browser_find: {query:?} is not a valid regex: {e}"))?;
+    Ok(Box::new(move |line| re.is_match(line)))
+}
+
+/// `browser_find`: the lines of the page's AI snapshot that match `query`, with their refs. The
+/// snapshot is the page's latest one while its refs are good (`fresh` takes a new one).
+async fn find(c: &Ctx, a: &Map<String, Value>) -> Result<Value, String> {
+    let query = js::string(a.get("query"));
+    let ignore_case = a.get("ignore_case") != Some(&json!(false));
+    let is_match = matcher(&query, truthy(a.get("regex")), ignore_case)?;
+    let context = a
+        .get("context")
+        .and_then(Value::as_f64)
+        .map_or(2, |n| n as usize);
+    let cached = (!truthy(a.get("fresh")))
+        .then(|| snapshot::latest(&c.key(), &c.browser.doc_key(&c.page)))
+        .flatten();
+    let (text, source) = match cached {
+        Some(text) => (text, "latest snapshot"),
+        None => (
+            ai_snapshot(c, "", "body", Value::Null).await?.0,
+            "new snapshot",
+        ),
+    };
+    // A regex over a big snapshot is CPU work: not on the async worker.
+    let (text, count, lines) = tokio::task::spawn_blocking(move || {
+        let (count, lines) = snapshot::find(&text, is_match, context);
+        (text, count, lines)
+    })
+    .await
+    .map_err(|e| format!("browser_find: {e}"))?;
+    let total = text.lines().count();
+    let head = if count == 0 {
+        format!("No line of the AI snapshot ({total} lines, {source}) matches {query:?}.")
+    } else {
+        format!(
+            "{count} matching lines of {total} ({source}); N: is a match, N- its context.\n{lines}"
+        )
+    };
+    Ok(json!(redact::urls_in(&head)))
+}
+
+type FieldCall = (&'static str, Map<String, Value>);
+
+/// `browser_fill_form`'s calls, one per field, each validated: an error names the first bad field.
+fn form_calls(profile: &str, a: &Map<String, Value>) -> Result<Vec<FieldCall>, String> {
+    let fields = a
+        .get("fields")
+        .and_then(Value::as_array)
+        .map_or(&[][..], |f| f);
+    if fields.is_empty() {
+        return Err("browser_fill_form: fields is empty".to_owned());
+    }
+    let human = truthy(a.get("human"));
+    fields
+        .iter()
+        .enumerate()
+        .map(|(i, field)| {
+            field_call(profile, field, human).map_err(|why| {
+                format!(
+                    "browser_fill_form: field {} is invalid: {why} (nothing was filled)",
+                    i + 1
+                )
+            })
+        })
+        .collect()
+}
+
+/// `browser_fill_form`: each field through the tool that does it alone, in order, stopping at
+/// the first one that fails.
+async fn fill_form(api: &Api, calls: Vec<FieldCall>) -> Result<Value, String> {
+    let total = calls.len();
+    for (i, (tool, call)) in calls.into_iter().enumerate() {
+        Box::pin(run(api, tool, call)).await.map_err(|why| {
+            format!(
+                "browser_fill_form: field {} failed: {why} ({i} earlier field(s) done, none after it tried)",
+                i + 1
+            )
+        })?;
+    }
+    Ok(json!({ "filled": total }))
+}
+
+/// The tool that fills a field of `kind`, and the argument that holds its value.
+fn tool_for(kind: &str, human: bool) -> Result<(&'static str, &'static str), String> {
+    match (kind, human) {
+        ("text", false) => Ok(("browser_fill", "text")),
+        ("text", true) => Ok(("human_fill", "text")),
+        ("checkbox", _) => Ok(("browser_set_checkbox", "checked")),
+        ("select", _) => Ok(("browser_select_option", "value")),
+        _ => Err(format!("type {kind:?} is not text, checkbox or select")),
+    }
+}
+
+/// The tools `browser_fill_form` would call for `a`: each must be offered to the client too.
+pub fn fill_form_tools(a: &Map<String, Value>) -> Vec<&'static str> {
+    let human = truthy(a.get("human"));
+    let mut tools = Vec::new();
+    for field in a
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let kind = field.get("type").and_then(Value::as_str).unwrap_or("text");
+        if let Ok((tool, _)) = tool_for(kind, human)
+            && !tools.contains(&tool)
+        {
+            tools.push(tool);
+        }
+    }
+    tools
+}
+
+/// The call of the tool that fills one field: `browser_fill` for text (`human_fill` with
+/// `human`), `browser_set_checkbox` or `browser_select_option`, its arguments validated.
+fn field_call(profile: &str, field: &Value, human: bool) -> Result<FieldCall, String> {
+    let Some(field) = field.as_object() else {
+        return Err("it is not an object".to_owned());
+    };
+    let kind = field.get("type").and_then(Value::as_str).unwrap_or("text");
+    let (tool, key) = tool_for(kind, human)?;
+    let value = match (kind, field.get("value")) {
+        ("checkbox", Some(Value::Bool(b))) => json!(b),
+        ("checkbox", Some(Value::String(s))) if s == "true" || s == "false" => json!(s == "true"),
+        ("checkbox", _) => return Err("a checkbox value is true or false".to_owned()),
+        (_, Some(Value::String(s))) => json!(s),
+        _ => return Err("value is not a string".to_owned()),
+    };
+    let mut call = Map::new();
+    call.insert("profile_id".to_owned(), json!(profile));
+    for k in ["selector", "ref"] {
+        if let Some(v) = field.get(k) {
+            call.insert(k.to_owned(), v.clone());
+        }
+    }
+    call.insert(key.to_owned(), value);
+    if kind == "select"
+        && let Some(by) = field.get("by")
+    {
+        call.insert("by".to_owned(), by.clone());
+    }
+    if tool == "human_fill" {
+        // fill replaces what the field holds.
+        call.insert("clear".to_owned(), json!(true));
+    }
+    Ok((tool, crate::tools::validate(tool, &call)?))
 }
 
 /// `ref` of a call (`from_ref` and `to_ref` of a drag) as the `aria-ref=` selector in its place,
@@ -1916,13 +2182,17 @@ fn remember_mock(profile: &str, pattern: &str) {
 
 /// `locator.screenshot({ timeout: 15000 })`: the element waited for, then Screenshotter's
 /// `screenshotElement`.
-async fn element_screenshot(c: &Ctx, selector: &str) -> Result<String, String> {
+async fn element_screenshot(
+    c: &Ctx,
+    selector: &str,
+    format: media::Format,
+) -> Result<String, String> {
     let started = Instant::now();
     let frame = c.main()?;
     let (element, to) = c.target(&frame).first_handle(selector, TIMEOUT).await?;
     let (vw, vh) = media::viewport_size(&c.browser, &c.page).await?;
     media::prepare(&c.browser, &c.page, &to.frame).await;
-    let shot = shoot_element(c, &element, &to, started, (vw, vh)).await;
+    let shot = shoot_element(c, &element, &to, started, (vw, vh), format).await;
     media::restore(&c.browser, &c.page).await;
     if shot.is_err()
         && let Ok((session, _)) = c.target(&to.frame).world().await
@@ -1946,6 +2216,7 @@ async fn shoot_element(
     to: &Resolved,
     started: Instant,
     (vw, vh): (f64, f64),
+    format: media::Format,
 ) -> Result<String, String> {
     let there = c.target(&to.frame);
     let (session, _) = there.world().await?;
@@ -2010,7 +2281,15 @@ async fn shoot_element(
         scroll["y"].as_f64().unwrap_or(0.0),
     );
     let rect = media::enclosing_int_rect([x + sx, y + sy, w, h]);
-    media::capture(&c.browser, &c.page, Some(rect), None, w <= vw && h <= vh).await
+    media::capture(
+        &c.browser,
+        &c.page,
+        Some(rect),
+        None,
+        w <= vw && h <= vh,
+        format,
+    )
+    .await
 }
 
 /// `locator.boundingBox()`: CRPage `getBoundingBox` on the first match, moved by the border box
@@ -2088,6 +2367,75 @@ async fn border_box(c: &Ctx, session: &str, element: &str) -> Result<Option<[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_form_field_goes_to_the_tool_that_does_it() {
+        let call = |field: Value, human| field_call("p", &field, human);
+        let (tool, args) = call(json!({"selector": "#a", "value": "x"}), false).unwrap();
+        assert_eq!((tool, args["text"].clone()), ("browser_fill", json!("x")));
+        let (tool, args) = call(json!({"ref": "e3", "value": "x"}), true).unwrap();
+        assert_eq!((tool, args["clear"].clone()), ("human_fill", json!(true)));
+        assert_eq!(args["ref"], "e3");
+        let (tool, args) = call(
+            json!({"selector": "#c", "type": "checkbox", "value": "false"}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (tool, args["checked"].clone()),
+            ("browser_set_checkbox", json!(false))
+        );
+        let (tool, args) = call(
+            json!({"ref": "e9", "type": "select", "value": "Hue", "by": "label"}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (tool, args["by"].clone()),
+            ("browser_select_option", json!("label"))
+        );
+        // Not an object, an unknown type, a value of the wrong kind, no element, both elements.
+        for bad in [
+            json!("x"),
+            json!({"selector": "#a", "type": "radio", "value": "x"}),
+            json!({"selector": "#a", "value": true}),
+            json!({"selector": "#a", "type": "checkbox", "value": "yes"}),
+            json!({"value": "x"}),
+            json!({"selector": "#a", "ref": "e1", "value": "x"}),
+        ] {
+            assert!(call(bad.clone(), false).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_screenshot_is_a_png_string_a_typed_jpeg_or_a_saved_file() {
+        let args = |v: Value| v.as_object().unwrap().clone();
+        assert!(image_format(&args(json!({}))).is_ok());
+        assert!(image_format(&args(json!({"quality": 50}))).is_err());
+        let jpeg = image_format(&args(json!({"type": "jpeg", "quality": 50}))).unwrap();
+        assert!(jpeg.jpeg && jpeg.quality == Some(50));
+        assert_eq!(
+            picture("QUJD".into(), media::Format::PNG, None).unwrap(),
+            json!("QUJD")
+        );
+        let typed = picture("QUJD".into(), jpeg, None).unwrap();
+        assert_eq!(typed, json!({"mimeType": "image/jpeg", "data": "QUJD"}));
+        let image = content("browser_screenshot", Ok(typed));
+        assert_eq!(image["content"][0]["type"], "image");
+        assert_eq!(image["content"][0]["mimeType"], "image/jpeg");
+        let png = content("browser_screenshot", Ok(json!("QUJD")));
+        assert_eq!(png["content"][0]["mimeType"], "image/png");
+        let name = format!("unit-{}/shot.jpg", uuid::Uuid::new_v4());
+        let saved = picture("QUJD".into(), jpeg, Some(&name)).unwrap();
+        assert_eq!(
+            (saved["bytes"].clone(), saved["type"].clone()),
+            (json!(3), json!("jpeg"))
+        );
+        let path = std::path::PathBuf::from(saved["path"].as_str().unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"ABC");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert!(picture("not base64!".into(), jpeg, Some("x.jpg")).is_err());
+    }
 
     #[test]
     fn viewport_reads_the_tagged_array_the_utility_script_returns() {
@@ -2273,5 +2621,48 @@ mod tests {
             "profile so did not start with CDP; startup cleanup failed: \
              POST /profiles/so/stop-if-launch-instance → launch instance changed"
         );
+    }
+
+    #[test]
+    fn find_ignores_case_in_every_script() {
+        let plain = matcher("\u{111}\u{103}ng nh\u{1ead}p", false, true).unwrap();
+        assert!(plain("button \"\u{110}\u{102}NG NH\u{1eac}P\""));
+        assert!(plain("button \"\u{110}\u{103}ng nh\u{1ead}p\""));
+        // Plain text folds like a regex does: final sigma, and the long s.
+        let sigma = matcher("\u{3c3}", false, true).unwrap();
+        assert!(sigma("\u{3c2}") && sigma("\u{3a3}"));
+        assert!(matcher("s", false, true).unwrap()("\u{17f}"));
+        let sharp = matcher("Gr\u{f6}\u{df}e", false, true).unwrap();
+        assert!(sharp("gr\u{d6}\u{df}e"));
+        let re = matcher("^\\s*- button \"\u{111}\u{103}ng", true, true).unwrap();
+        assert!(re("  - button \"\u{110}\u{103}ng nh\u{1ead}p\" [ref=e1]"));
+        let exact = matcher("Sign", false, false).unwrap();
+        assert!(exact("Sign in") && !exact("sign in"));
+    }
+
+    #[test]
+    fn find_refuses_an_empty_a_long_or_a_huge_query() {
+        assert!(matcher("", false, true).err().unwrap().contains("empty"));
+        // Compiled size: this one took ~33 s on a big snapshot before the size cap.
+        let slow = matcher("(?:.?){1,1000}zz", true, true).err().unwrap();
+        assert!(slow.contains("not a valid regex"), "{slow}");
+        // 500 characters of plain text, the longest query, still compile.
+        assert!(matcher(&"\u{110}".repeat(FIND_QUERY_MAX), false, true).is_ok());
+        assert!(matcher(&"a".repeat(FIND_QUERY_MAX), true, true).is_ok());
+        let long = "a".repeat(FIND_QUERY_MAX + 1);
+        assert!(
+            matcher(&long, false, true)
+                .err()
+                .unwrap()
+                .contains("longer")
+        );
+        assert!(
+            matcher("(a|", true, true)
+                .err()
+                .unwrap()
+                .contains("not a valid regex")
+        );
+        let huge = matcher("(\\w{100}){100}", true, true).err().unwrap();
+        assert!(huge.contains("not a valid regex"), "{huge}");
     }
 }

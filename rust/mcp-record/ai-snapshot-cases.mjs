@@ -1,9 +1,11 @@
 // Port-only cases for browser-harness.mjs `check`: the AI snapshot (`mode: "ai"` refs, `diff`,
 // `snapshot_after`) exists in the Rust server only, so the original server cannot record a golden
 // for it. Each case is a script that calls tools through `call(tool, args)` (answers
-// `{ isError, text }`; `{F}` is the fixture origin, `{TMP}` the case's scratch folder) and asserts.
+// `{ isError, text }`; `{F}` is the fixture origin, `{TMP}` the case's scratch folder, which the
+// script gets as `tmp` of its second argument, the server's `<tmp>` in the paths it answers) and asserts.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 const AI = "{F}/ai.html";
 const lines = (text) => text.split("\n");
@@ -237,5 +239,179 @@ export const cases = [
     assert.doesNotMatch(full, /SECRET123/);
     const after = ok(await call("browser_hover", { selector: "#add", snapshot_after: "full" }), "hover with the page");
     assert.doesNotMatch(after, /SECRET123/);
+  }),
+
+  t("find-searches-the-snapshot-and-gives-refs", async (call, { tmp }) => {
+    await open(call);
+    // No snapshot yet: one is taken, and its refs work.
+    const first = ok(await call("browser_find", { query: "add item" }), "find");
+    assert.match(first, /^1 matching lines of \d+ \(new snapshot\)/);
+    const ref = refOf(first, /button "Add item"/);
+    ok(await call("browser_click", { ref }), "click the found ref");
+    assert.equal(ok(await call("browser_get_text", { selector: "#out" }), "status"), "added 1");
+
+    // The latest snapshot is searched again, even though the page moved on; fresh looks anew.
+    const stale = ok(await call("browser_find", { query: "item 1" }), "find in the latest snapshot");
+    assert.match(stale, /^No line of the AI snapshot \(\d+ lines, latest snapshot\) matches "item 1"\./);
+    const fresh = ok(await call("browser_find", { query: "item 1", fresh: true }), "fresh find");
+    assert.match(fresh, /\(new snapshot\)/);
+    assert.match(fresh, /^\d+: .*item 1/m);
+
+    // Context lines, a regex, case, and a line without a ref of its own.
+    const near = ok(await call("browser_find", { query: "row 20", context: 1 }), "context");
+    assert.equal(near.split("\n").filter((l) => /^\d+- /.test(l)).length, 2, near);
+    assert.match(ok(await call("browser_find", { query: "row (3|4)$", regex: true, context: 0 }), "regex"), /^2 matching lines/);
+    assert.match(ok(await call("browser_find", { query: "ADD ITEM", ignore_case: false }), "case"), /^No line/);
+    assert.match(ok(await call("browser_find", { query: "row 7", context: 0 }), "row"), /\(inside \[ref=e\d+\]\)|\[ref=e\d+\]/);
+    fails(await call("browser_find", { query: "(", regex: true }), /not a valid regex/, "bad regex");
+    fails(await call("browser_find", { query: "" }), /query is empty/, "empty query");
+    fails(await call("browser_find", { query: "x".repeat(501) }), /query is longer/, "long query");
+    fails(await call("browser_find", { query: "(((a{100}){100}){100}){100}", regex: true }), /not a valid regex/, "huge regex");
+
+    // A match that sits in the context of the one before it is still a match: N: and its own ref.
+    for (const context of [1, 2]) {
+      const pair = ok(await call("browser_find", { query: "row (20|21)$", regex: true, context }), "adjacent");
+      assert.match(pair, /^2 matching lines/, pair);
+      assert.equal(lines(pair).filter((l) => /^\d+: /.test(l)).length, 2, pair);
+      assert.ok(lines(pair).filter((l) => /^\d+- /.test(l)).length >= 1, pair);
+    }
+
+    // Letter case is ignored in every script, in plain text and in a regex.
+    const vi = "\u0111\u0103ng nh\u1eadp";
+    assert.match(ok(await call("browser_find", { query: vi, context: 0 }), "Vietnamese"), /^1 matching lines?/m);
+    assert.match(ok(await call("browser_find", { query: "^.*" + vi, regex: true, context: 0 }), "Vietnamese regex"), /^\d+: .*heading/m);
+    assert.match(ok(await call("browser_find", { query: "GR\u00d6\u00dfE", context: 0 }), "German"), /Gr\u00f6\u00dfe/);
+    assert.match(ok(await call("browser_find", { query: vi, ignore_case: false, context: 0 }), "exact case"), /^No line/);
+
+    // The answer is capped like the other page text, or goes to a file.
+    assert.match(ok(await call("browser_find", { query: "row", max_chars: 200 }), "cap"), /\[Output cut: showing the first 200 of \d+ characters\./);
+    const saved = JSON.parse(ok(await call("browser_find", { query: "row", filename: "find/rows.txt" }), "file"));
+    assert.match(fs.readFileSync(saved.path.replace("<tmp>", tmp), "utf8"), /row 40/);
+
+    // After a plain snapshot the refs are gone, so find takes a new one instead of giving dead refs.
+    ok(await call("browser_aria_snapshot"), "plain snapshot");
+    assert.match(ok(await call("browser_find", { query: "add item" }), "find after plain"), /\(new snapshot\)/);
+  }),
+
+  t("fill-form-fills-fields-and-stops-at-the-first-error", async (call) => {
+    await open(call);
+    const tree = await snapshot(call);
+    const [who, agree] = [/textbox "Who"/, /checkbox "Agree"/].map((p) => refOf(tree, p));
+    const value = async (expression) => ok(await call("browser_evaluate", { expression }), expression);
+    const state = async () => ({
+      who: await value("document.getElementById('who').value"),
+      ok: (await value("document.getElementById('ok').checked")) === "true",
+      pick: await value("document.getElementById('pick').value"),
+    });
+
+    const done = ok(
+      await call("browser_fill_form", {
+        fields: [
+          { ref: who, value: "Ann" },
+          { ref: agree, type: "checkbox", value: true },
+          { selector: "#pick", type: "select", value: "Beta", by: "label" },
+        ],
+      }),
+      "fill_form",
+    );
+    assert.match(done, /"filled":\s*3/);
+    assert.deepEqual(await state(), { who: "Ann", ok: true, pick: "b" });
+
+    // Text, human timing, and the page after it.
+    const human = ok(
+      await call("browser_fill_form", {
+        fields: [{ ref: who, value: "Cy" }, { selector: "#ok", type: "checkbox", value: "false" }],
+        human: true,
+        snapshot_after: "diff",
+      }),
+      "human fill_form",
+    );
+    assert.match(human, /"filled":\s*2/);
+    assert.match(human, /"snapshot_kind":\s*"diff"/);
+    // The harness's Chromium has no real Motion domain, so human typing does not reach the field.
+    const afterHuman = await state();
+    assert.deepEqual([afterHuman.ok, afterHuman.pick], [false, "b"]);
+
+    // The first field that fails ends it, and is named; what came before stays, what came after is not tried.
+    const failed = await call("browser_fill_form", {
+      fields: [{ ref: who, value: "Dee" }, { ref: "e999", value: "x" }, { selector: "#pick", type: "select", value: "a" }],
+    });
+    fails(failed, /field 2 failed: .*not in the latest snapshot.*1 earlier field\(s\) done/, "second field");
+    assert.deepEqual(await state(), { who: "Dee", ok: false, pick: "b" });
+
+    fails(await call("browser_fill_form", { fields: [] }), /fields is empty/, "empty");
+    fails(await call("browser_fill_form", { fields: [{ selector: "#who", type: "radio", value: "x" }] }), /field 1 is invalid: type "radio"/, "unknown type");
+    fails(await call("browser_fill_form", { fields: [{ selector: "#who", ref: who, value: "x" }] }), /field 1 is invalid: .*got both/, "both");
+
+    // Every field is checked before any is filled: a bad later field leaves the page as it was.
+    const invalid = await call("browser_fill_form", {
+      fields: [{ ref: who, value: "Eve" }, { selector: "#pick", type: "select", value: 7 }],
+    });
+    fails(invalid, /field 2 is invalid: .*nothing was filled/, "invalid second field");
+    assert.deepEqual(await state(), { who: "Dee", ok: false, pick: "b" });
+
+    // A field that fails after others were filled still reports the page as it is.
+    const withPage = await call("browser_fill_form", {
+      fields: [{ ref: who, value: "Fay" }, { ref: "e999", value: "x" }],
+      snapshot_after: "full",
+    });
+    fails(withPage, /field 2 failed: [\s\S]*Snapshot after \(full\):[\s\S]*button "Add item"/, "failure with the page");
+    assert.equal((await state()).who, "Fay");
+  }),
+
+  t("human-fill-with-clear-empties-a-multi-line-field", async (call) => {
+    await open(call);
+    const note = async () => ok(await call("browser_evaluate", { expression: "document.getElementById('note').value" }), "note");
+    assert.match(await note(), /line one\nline two\nline three/);
+    ok(await call("browser_focus", { selector: "#note" }), "focus");
+    // The harness's Chromium has no real Motion typing, but the clearing is the page's own selection
+    // and key: a triple click would only have selected one line.
+    ok(await call("human_fill", { selector: "#note", text: "x", clear: true }), "human_fill clear");
+    assert.doesNotMatch(await note(), /line/);
+  }),
+
+  t("screenshot-and-pdf-go-to-a-file-and-evaluate-is-capped", async (call, { tmp }) => {
+    await open(call);
+    const tree = await snapshot(call);
+    const saved = async (tool, args) => {
+      const out = JSON.parse(ok(await call(tool, args), tool));
+      return { ...out, path: out.path.replace("<tmp>", tmp) };
+    };
+    const head = (path, n) => fs.readFileSync(path).subarray(0, n);
+
+    // The default stays a PNG image; jpeg says so.
+    assert.match(ok(await call("browser_screenshot"), "png"), /"mimeType":"image\/png"/);
+    const jpeg = ok(await call("browser_screenshot", { type: "jpeg", quality: 40 }), "jpeg");
+    assert.match(jpeg, /"mimeType":"image\/jpeg"/);
+
+    // A file: path and size back, the bytes are the image, the name is held to the output folder rules.
+    const png = await saved("browser_screenshot", { filename: "shots/page.png" });
+    assert.deepEqual([...head(png.path, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.equal(fs.statSync(png.path).size, png.bytes);
+    assert.equal(png.type, "png");
+    const small = await saved("browser_screenshot", { type: "jpeg", quality: 30, filename: "shots/page.jpg" });
+    assert.deepEqual([...head(small.path, 3)], [0xff, 0xd8, 0xff]);
+    assert.ok(small.bytes < png.bytes, `${small.bytes} vs ${png.bytes}`);
+    const element = await saved("browser_screenshot", { ref: refOf(tree, /button "Add item"/), filename: "shots/add.png" });
+    assert.ok(element.bytes < png.bytes, "an element is smaller than the page");
+    fails(await call("browser_screenshot", { filename: "../escape.png" }), /filename/, "path outside the folder");
+    fails(await call("browser_screenshot", { quality: 50 }), /quality only applies to type "jpeg"/, "quality of a png");
+    fails(await call("browser_screenshot", { full_page: true, selector: "#add" }), /full_page does not apply/, "full page of an element");
+
+    // The PDF: the file, or the whole base64 text; one over max_chars is an error, never a cut file.
+    const pdf = await saved("browser_pdf", { filename: "shots/page.pdf" });
+    assert.equal(head(pdf.path, 4).toString("latin1"), "%PDF");
+    assert.equal(pdf.type, "pdf");
+    // The harness shows a PDF's base64 as its decoded size: the whole text decodes to the file's size.
+    const whole = JSON.parse(ok(await call("browser_pdf", { max_chars: 500000 }), "pdf whole"));
+    assert.ok(Math.abs(whole.pdf.bytes - pdf.bytes) < pdf.bytes / 10, `${whole.pdf.bytes} vs ${pdf.bytes}`);
+    fails(await call("browser_pdf", { max_chars: 100 }), /the PDF is about \d+ bytes.*over max_chars 100; pass filename/, "pdf over max_chars");
+
+    // A long evaluate result is cut, or saved.
+    assert.match(ok(await call("browser_evaluate", { expression: "'x'.repeat(1000)", max_chars: 10 }), "evaluate cap"), /\[Output cut: showing the first 10 of \d+ characters\./);
+    assert.equal(ok(await call("browser_evaluate", { expression: "'x'.repeat(60)" }), "evaluate small"), "x".repeat(60));
+    const long = await saved("browser_evaluate", { expression: "'y'.repeat(60000)", filename: "eval/long.txt" });
+    assert.equal(fs.readFileSync(long.path, "utf8"), "y".repeat(60000));
+    assert.match(ok(await call("browser_evaluate", { expression: "'y'.repeat(60000)" }), "evaluate default cap"), /\[Output cut: showing the first 50000 of 60000 characters\./);
   }),
 ];

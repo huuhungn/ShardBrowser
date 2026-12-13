@@ -231,7 +231,33 @@ pub fn enclosing_int_rect([x, y, w, h]: [f64; 4]) -> [f64; 4] {
     [x1, y1, x2 - x1, y2 - y1]
 }
 
-/// CRPage `takeScreenshot` as PNG, base64: `document` in page coordinates, or else the
+/// The image format of a screenshot: PNG, or JPEG at a quality (Playwright's default is 80).
+#[derive(Clone, Copy)]
+pub struct Format {
+    pub jpeg: bool,
+    pub quality: Option<u32>,
+}
+
+impl Format {
+    pub const PNG: Format = Format {
+        jpeg: false,
+        quality: None,
+    };
+
+    pub fn mime(self) -> &'static str {
+        if self.jpeg { "image/jpeg" } else { "image/png" }
+    }
+
+    fn params(self) -> Value {
+        if self.jpeg {
+            json!({ "format": "jpeg", "quality": self.quality.unwrap_or(80) })
+        } else {
+            json!({ "format": "png" })
+        }
+    }
+}
+
+/// CRPage `takeScreenshot` as base64: `document` in page coordinates, or else the
 /// viewport rectangle `viewport` (width, height).
 pub async fn capture(
     b: &Browser,
@@ -239,6 +265,7 @@ pub async fn capture(
     document: Option<[f64; 4]>,
     viewport: Option<(f64, f64)>,
     fits: bool,
+    format: Format,
 ) -> Result<String, String> {
     let session = b.with(|s| {
         s.pages
@@ -268,19 +295,20 @@ pub async fn capture(
         "height": height,
         "scale": if viewport.is_some() { scale } else { 1.0 },
     });
-    let r = b
-        .conn
-        .send(
-            s,
-            "Page.captureScreenshot",
-            json!({ "format": "png", "clip": clip, "captureBeyondViewport": !fits }),
-        )
-        .await?;
+    let mut params = format.params();
+    params["clip"] = clip;
+    params["captureBeyondViewport"] = json!(!fits);
+    let r = b.conn.send(s, "Page.captureScreenshot", params).await?;
     Ok(r["data"].as_str().unwrap_or_default().to_owned())
 }
 
 /// `page.screenshot({ fullPage })`; errors follow `page.screenshot: `.
-pub async fn screenshot(b: &Browser, page: &str, full_page: bool) -> Result<String, String> {
+pub async fn screenshot(
+    b: &Browser,
+    page: &str,
+    full_page: bool,
+    format: Format,
+) -> Result<String, String> {
     let (vw, vh) = viewport_size(b, page).await?;
     let (frame, _) = b.main_frame(page)?;
     prepare(b, page, &frame).await;
@@ -291,9 +319,17 @@ pub async fn screenshot(b: &Browser, page: &str, full_page: bool) -> Result<Stri
                 return Err("TypeError: Cannot read properties of null (reading 'width')".into());
             }
             let (w, h) = (num(&size, "width"), num(&size, "height"));
-            capture(b, page, Some([0.0, 0.0, w, h]), None, w <= vw && h <= vh).await
+            capture(
+                b,
+                page,
+                Some([0.0, 0.0, w, h]),
+                None,
+                w <= vw && h <= vh,
+                format,
+            )
+            .await
         } else {
-            capture(b, page, None, Some((vw, vh)), true).await
+            capture(b, page, None, Some((vw, vh)), true, format).await
         }
     }
     .await;

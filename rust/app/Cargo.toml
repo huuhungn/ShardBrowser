@@ -13,6 +13,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 percent-encoding = "2.3"
+# browser_find only: Unicode case folding, which regex-lite lacks. No `perf` features.
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 regex-lite = "0.1"
 # Plain HTTP only: the launcher API is on loopback.
 reqwest = { version = "0.13", default-features = false }

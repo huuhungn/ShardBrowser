@@ -81,8 +81,8 @@
 - Changed: the sidebar "Set up MCP" button opens the MCP card in Settings instead of
   starting a second, separate download; the card keeps download, use-existing and repair.
 - MCP server: `SHARDX_MCP_TOOLSETS` and `SHARDX_MCP_TOOLS` choose which tools a server
-  instance offers, so a client that needs a few does not carry all 118 tool
-  descriptions in its context. Toolsets are `profiles`, `verification`,
+  instance offers, so a client that needs a few does not carry every tool
+  description in its context. Toolsets are `profiles`, `verification`,
   `resources`, `core`, `dom`, `input`, `tabs`, `media`, `network`, `storage`,
   `human` and `automation`; `SHARDX_MCP_TOOLS` adds single tools and drops others
   with `-name`. `tools/list` and `tools/call` agree: a tool that is not offered
@@ -91,6 +91,21 @@
 - MCP server: shorter tool descriptions. The explanation every element tool
   repeated (refs, `snapshot_after`, `max_chars`, `filename`) now sits once in the
   `instructions` of the initialize reply, and the tool list shrinks by about a fifth.
+- MCP server: heavy output goes to a file or is capped. `browser_screenshot` takes
+  `type` (`png` or `jpeg`), `quality`, an element by `selector` or `ref`, and `filename`,
+  which saves the image under the output folder and answers with its path and
+  size instead of the image; the default answer is the same PNG as before.
+  `browser_pdf` takes `filename` too and otherwise returns the whole PDF as base64,
+  or an error asking for `filename` when it is over `max_chars` (a PDF is never cut);
+  `browser_evaluate` takes `max_chars` and `filename`, and its result is now cut at
+  50000 characters by default like the other content tools.
+- MCP server: new `browser_find` searches the tab's AI snapshot for text or a
+  regex (letter case ignored in every script) and returns the matching lines with
+  their `[ref=eN]` and some context,
+  so a client need not read the whole tree; new `browser_fill_form` fills several
+  text, checkbox and select fields in one call (optionally with human typing) and
+  checks the shape of every field before it fills any (a ref or selector is resolved
+  while filling), and stops at the first one that fails, naming it. The tools of its fields must be offered by `SHARDX_MCP_TOOLSETS` too. The server now has 120 tools.
 
 ## v2.15.0
 

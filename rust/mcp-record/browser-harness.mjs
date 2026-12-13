@@ -667,7 +667,7 @@ async function runCaseOnce(cmd, kase, { firstUrl = "about:blank", stealthRead = 
         rpcError: o.rpcError,
       });
       rec.step = "script";
-      await kase.script(async (tool, args = {}) => answer(await call({ call: tool, args })));
+      await kase.script(async (tool, args = {}) => answer(await call({ call: tool, args })), { tmp: scratch });
     }
     for (const step of kase.steps ?? []) {
       rec.step = toolsOf(step).join("+");

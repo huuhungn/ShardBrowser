@@ -8,7 +8,7 @@ argument parsing is the `shape` table in `src/tools.rs`.
 (the AI snapshot flow, `ref` against `selector`, `snapshot_after`, the output caps). It is not in
 `tools.json`; after editing it, rebuild and put its text into the initialize replies of
 `rust/app-cases-http/{guards,session,streams}.json` (the `instructions` after `serverInfo`), which the HTTP
-replay compares.
+replay compares. A server whose `SHARDX_MCP_TOOLSETS`/`SHARDX_MCP_TOOLS` offer no `browser_*` tool leaves them out.
 
 Environment: `SHARDX_MCP_TOOLSETS` (comma list of toolsets, default all) and `SHARDX_MCP_TOOLS` (tools to add,
 `-name` to drop) choose the tools of `tools/list` and `tools/call`. The toolsets are the table in

@@ -319,7 +319,7 @@ jobs:
           npm ci --prefix sdks/node
           npm test --prefix sdks/node
 
-      # The contract tests (118 tools) run against the binary inside the extracted
+      # The contract tests (120 tools) run against the binary inside the extracted
       # package, which holds no Node module; their own dependencies stay in the checkout.
       - name: MCP release package smoke
         run: |
