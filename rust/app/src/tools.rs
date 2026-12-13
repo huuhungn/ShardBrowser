@@ -197,7 +197,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("settle_ms", SettleMs, OPT),
             ("url_contains", Str, OPT),
         ],
-        // The ported browser tools (ported-browser-tools.json).
+        // The browser tools.
         "browser_navigate" => &[
             ("profile_id", Str, REQ),
             ("url", Str, REQ),

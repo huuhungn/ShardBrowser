@@ -151,9 +151,7 @@ async fn automation_api_reachable() -> bool {
 /// silently transpose two adjacent booleans.
 struct McpStatusFlags {
     files_downloaded: bool,
-    lockfile_present: bool,
     version_current: bool,
-    dependencies_installed: bool,
     api_reachable: bool,
     missing_saved_path: bool,
     discovered: bool,
@@ -162,28 +160,29 @@ struct McpStatusFlags {
 fn mcp_status_value(path: Option<String>, version: Option<String>, flags: McpStatusFlags) -> Value {
     let McpStatusFlags {
         files_downloaded,
-        lockfile_present,
         version_current,
-        dependencies_installed,
         api_reachable,
         missing_saved_path,
         discovered,
     } = flags;
-    let ready = files_downloaded && version_current && dependencies_installed && api_reachable;
+    let ready = files_downloaded && version_current && api_reachable;
     let (state, message) = if ready {
         (
             "ready",
             (if discovered {
-                "Found an existing MCP install; files, dependencies, and Automation API are ready."
+                "Found an existing MCP install; files and Automation API are ready."
             } else {
-                "MCP files, dependencies, and Automation API are ready."
+                "MCP files and Automation API are ready."
             })
             .to_string(),
         )
     } else if !files_downloaded && missing_saved_path {
         (
             "missing",
-            "Saved MCP folder is missing index.js or package.json.".to_string(),
+            format!(
+                "Saved MCP folder is missing {} or package.json.",
+                mcp_setup::SERVER_BINARY
+            ),
         )
     } else if !files_downloaded {
         (
@@ -194,10 +193,6 @@ fn mcp_status_value(path: Option<String>, version: Option<String>, flags: McpSta
         (
             "update_available",
             match version.as_deref() {
-                Some(v) if v == env!("CARGO_PKG_VERSION") => format!(
-                    "MCP files have no {}; download/repair them for Launcher v{v}.",
-                    mcp_setup::SERVER_BINARY
-                ),
                 Some(v) => format!(
                     "MCP files are v{v}; download/repair them for Launcher v{}.",
                     env!("CARGO_PKG_VERSION")
@@ -208,21 +203,10 @@ fn mcp_status_value(path: Option<String>, version: Option<String>, flags: McpSta
                 ),
             },
         )
-    } else if !dependencies_installed {
-        (
-            "dependencies_missing",
-            if lockfile_present {
-                "MCP files are downloaded; run npm ci in the selected folder."
-            } else {
-                "This legacy MCP folder has no package-lock.json; run npm install in the selected folder."
-            }
-            .to_string(),
-        )
     } else {
         (
             "api_unavailable",
-            "MCP files and dependencies are ready, but the Automation API is unreachable."
-                .to_string(),
+            "MCP files are ready, but the Automation API is unreachable.".to_string(),
         )
     };
 
@@ -231,11 +215,9 @@ fn mcp_status_value(path: Option<String>, version: Option<String>, flags: McpSta
         // Keep `installed` for compatibility with the v0.1.11 UI/API shape.
         "installed": files_downloaded,
         "files_downloaded": files_downloaded,
-        "lockfile_present": lockfile_present,
         "version": version,
         "version_current": version_current,
         "required_version": env!("CARGO_PKG_VERSION"),
-        "dependencies_installed": dependencies_installed,
         "api_reachable": api_reachable,
         "ready": ready,
         "state": state,
@@ -255,9 +237,7 @@ mod mcp_status_tests {
             Some("0.1.11".into()),
             McpStatusFlags {
                 files_downloaded: true,
-                lockfile_present: true,
                 version_current: false,
-                dependencies_installed: true,
                 api_reachable: true,
                 missing_saved_path: false,
                 discovered: false,
@@ -267,68 +247,52 @@ mod mcp_status_tests {
         assert_eq!(status["state"].as_str(), Some("update_available"));
         assert_eq!(status["ready"].as_bool(), Some(false));
         assert_eq!(status["version"].as_str(), Some("0.1.11"));
-        assert_eq!(status["lockfile_present"].as_bool(), Some(true));
         assert_eq!(
             status["required_version"].as_str(),
             Some(env!("CARGO_PKG_VERSION"))
         );
     }
 
+    /// The server needs no Node.js: current files and a reachable API are all it takes.
     #[test]
-    fn current_folder_without_front_door_needs_repair() {
+    fn current_files_and_api_are_ready_without_any_install_step() {
+        let flags = |api_reachable| McpStatusFlags {
+            files_downloaded: true,
+            version_current: true,
+            api_reachable,
+            missing_saved_path: false,
+            discovered: false,
+        };
+        let path = || Some("C:\\MCP\\ShardBrowser\\mcp".to_string());
+        let version = || Some(env!("CARGO_PKG_VERSION").to_string());
+        let ready = mcp_status_value(path(), version(), flags(true));
+        assert_eq!(ready["state"].as_str(), Some("ready"));
+        assert_eq!(ready["ready"].as_bool(), Some(true));
+        assert!(ready.get("dependencies_installed").is_none());
+        let message = ready["message"].as_str().unwrap();
+        assert!(!message.contains("npm") && !message.contains("dependencies"));
+        let offline = mcp_status_value(path(), version(), flags(false));
+        assert_eq!(offline["state"].as_str(), Some("api_unavailable"));
+    }
+
+    #[test]
+    fn missing_saved_folder_names_the_server_binary() {
         let status = mcp_status_value(
-            Some("C:\\GitHub\\ShardBrowser\\mcp".into()),
-            Some(env!("CARGO_PKG_VERSION").into()),
+            Some("C:\\gone\\mcp".into()),
+            None,
             McpStatusFlags {
-                files_downloaded: true,
-                lockfile_present: true,
+                files_downloaded: false,
                 version_current: false,
-                dependencies_installed: true,
                 api_reachable: true,
-                missing_saved_path: false,
+                missing_saved_path: true,
                 discovered: false,
             },
         );
-
-        assert_eq!(status["state"].as_str(), Some("update_available"));
+        assert_eq!(status["state"].as_str(), Some("missing"));
         assert!(status["message"]
             .as_str()
             .unwrap()
             .contains(crate::mcp_setup::SERVER_BINARY));
-    }
-
-    #[test]
-    fn missing_dependencies_use_lockfile_aware_install_guidance() {
-        let locked = mcp_status_value(
-            Some("C:\\MCP\\ShardBrowser\\mcp".into()),
-            Some(env!("CARGO_PKG_VERSION").into()),
-            McpStatusFlags {
-                files_downloaded: true,
-                lockfile_present: true,
-                version_current: true,
-                dependencies_installed: false,
-                api_reachable: true,
-                missing_saved_path: false,
-                discovered: false,
-            },
-        );
-        let legacy = mcp_status_value(
-            Some("C:\\MCP\\Legacy\\mcp".into()),
-            Some(env!("CARGO_PKG_VERSION").into()),
-            McpStatusFlags {
-                files_downloaded: true,
-                lockfile_present: false,
-                version_current: true,
-                dependencies_installed: false,
-                api_reachable: true,
-                missing_saved_path: false,
-                discovered: false,
-            },
-        );
-
-        assert_eq!(locked["state"].as_str(), Some("dependencies_missing"));
-        assert!(locked["message"].as_str().unwrap().contains("npm ci"));
-        assert!(legacy["message"].as_str().unwrap().contains("npm install"));
     }
 
     #[test]
@@ -379,17 +343,13 @@ async fn mcp_status() -> Result<Value, String> {
     if let Some(path) = resolved {
         let version = mcp_setup::package_version(&path);
         let version_current = mcp_setup::is_current(&path);
-        let lockfile_present = path.join("package-lock.json").is_file();
-        let dependencies_installed = mcp_setup::dependencies_installed(&path);
         let path = path.display().to_string();
         return Ok(mcp_status_value(
             Some(path),
             version,
             McpStatusFlags {
                 files_downloaded: true,
-                lockfile_present,
                 version_current,
-                dependencies_installed,
                 api_reachable,
                 missing_saved_path: false,
                 discovered,
@@ -403,9 +363,7 @@ async fn mcp_status() -> Result<Value, String> {
         None,
         McpStatusFlags {
             files_downloaded: false,
-            lockfile_present: false,
             version_current: false,
-            dependencies_installed: false,
             api_reachable,
             missing_saved_path,
             discovered: false,

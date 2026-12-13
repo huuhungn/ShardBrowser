@@ -16,13 +16,31 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const engine = process.env.SHARDX_TEST_ENGINE;
 if (!engine || !fs.existsSync(engine)) {
   console.error("SHARDX_TEST_ENGINE must name an existing engine binary");
   process.exit(2);
 }
-const require = createRequire(new URL("../../mcp/package.json", import.meta.url));
+// patchright from the original Node server's lockfile (5c991411, as browser-harness.mjs takes it):
+// the tree's mcp/ has no Node dependencies any more.
+const ORIGINAL = "5c991411";
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const deps = path.join(repo, "rust", "mcp-record", ".cache", `motion-${ORIGINAL}`); // ignored, user-owned: not a shared temp dir
+if (!fs.existsSync(path.join(deps, "node_modules", "patchright", "package.json"))) {
+  fs.mkdirSync(deps, { recursive: true });
+  for (const f of ["package.json", "package-lock.json"]) {
+    fs.writeFileSync(path.join(deps, f), execFileSync("git", ["show", `${ORIGINAL}:mcp/${f}`], { cwd: repo }));
+  }
+  execFileSync("npm ci --no-audit --no-fund --loglevel=error", {
+    cwd: deps,
+    stdio: ["ignore", "ignore", "inherit"],
+    shell: true,
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1" },
+  });
+}
+const require = createRequire(path.join(deps, "package.json"));
 const { chromium } = require("patchright");
 
 // src-tauri/src/launch.rs CDP_ARGS.

@@ -639,7 +639,7 @@ and a fingerprint generator — full list in the OpenAPI file.
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
 Claude Desktop, Cursor and any other MCP client. It wraps the launcher's
-HTTP API and browser control over CDP through patchright, allowing a
+HTTP API and browser control over CDP, allowing a
 language model to:
 
 * manage profiles / proxies / fingerprints / folders / cookies through
@@ -647,14 +647,11 @@ language model to:
 * navigate / click / type / wait / screenshot in a live ShardX
   profile, with the profile auto-starting when needed.
 
-The app does not run the server itself. Open *Settings > MCP server >
-Download MCP server*, choose a folder, run `npm install` and register
-the server with your MCP client. Setup instructions, environment
-variables and tools are listed in
-The Launcher startup entry keeps its embedded API available. MCP itself
-remains a stdio process spawned on demand by your MCP client — open
-*Settings → MCP server → Download MCP server*, pick a folder, then
-`npm install` and register it. Full setup, env vars and tool list in
+The app does not run the server itself, and the Launcher startup entry
+keeps only its embedded API available. MCP is a stdio process your MCP
+client spawns on demand: open *Settings → MCP server → Download MCP
+server*, pick a folder, then register its `shardx-mcp` binary (it needs no
+Node.js). Full setup, env vars and tool list in
 **[mcp/README.md](mcp/README.md)**.
 
 Minimal stdio registration:

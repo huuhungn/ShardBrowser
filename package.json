@@ -1,7 +1,7 @@
 {
   "name": "shardx-launcher",
   "private": true,
-  "version": "2.13.1",
+  "version": "2.14.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "build:e2e": "tsc && vite build --mode e2e",
     "test:e2e": "playwright test",
     "test:release-package": "node --test scripts/stage-mcp-release.test.mjs",
+    "test:third-party-crates": "node --test scripts/third-party-crates.test.mjs",
     "test:profile-form": "node --test scripts/profile-form-roundtrip.test.mjs",
     "test:automation-editor": "node --test scripts/automation-editor-params.test.mjs",
     "test:updater-signatures": "node --test scripts/verify-updater-signatures.test.mjs",

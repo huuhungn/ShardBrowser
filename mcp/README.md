@@ -5,43 +5,28 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI client
 
 - the local automation **HTTP API** — create/edit/launch/close profiles,
   manage proxies, fingerprints, folders and cookies;
-- a launched profile's **browser over CDP**, driven by the Rust server (or,
-  with `SHARDX_MCP_BROWSER=node`, by
-  [`patchright`](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs),
-  a stealth-patched Playwright) so the automation stays undetected.
+- a launched profile's **browser over CDP**, with the injected scripts of
+  [`patchright`](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs)
+  (a stealth-patched Playwright) embedded so the automation stays undetected.
 
-Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a Rust server
-that answers the API-only tools and the browser tools itself. It still starts
-`node index.js` beside it: set `SHARDX_MCP_BROWSER=node` in the client's `env`
-to send the browser tools back to `index.js` (the kill switch while the Rust
-browser tools are new). Without Node every tool still answers from Rust, but
-the kill switch needs **Node ≥ 18** on `PATH`. The app
-itself does **not** run this server — it only downloads it for you
-(**Settings → MCP server → Download MCP server**, pick a folder). You then
-install deps and register it with your MCP client. Close MCP clients before
+Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a single Rust
+binary that answers every tool itself. It needs no Node.js and no
+`npm install`. The app itself does **not** run this server — it only
+downloads it for you (**Settings → MCP server → Download MCP server**, pick a
+folder). You then register it with your MCP client. Close MCP clients before
 a repair download: Windows will not overwrite a running `shardx-mcp.exe`.
 
-### 1. Install deps
+### 1. Download
 
-`connectOverCDP` only *connects* to the already-running ShardX browser, so
-patchright's own Chromium is never needed — install with the browser
-download skipped to keep `node_modules` small:
-
-```powershell
-Set-Location -LiteralPath 'C:\path\to\downloaded\mcp'
-$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1'
-$env:PATCHRIGHT_SKIP_BROWSER_DOWNLOAD='1'
-npm ci
-```
-
-```bash
-cd /path/to/downloaded/mcp
-PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PATCHRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci
-```
-
-Release archives include `package-lock.json`, so `npm ci` recreates the tested
-dependency graph. Use `npm install` only for a legacy or custom source folder
-that does not contain a lockfile.
+The release archive `ShardX-MCP.tar.gz` holds `package.json` (the version the
+Launcher checks), this README, `THIRD_PARTY_NOTICES`, and the `shardx-mcp`
+binaries for Linux and Windows. A folder downloaded before 2.14.0 keeps its
+old `index.js`, `challenge.js`, `safe-open-lifecycle.js`,
+`verification-checkpoint.js`, `node_modules` and `package-lock.json`: a
+download never deletes them. That old Node server still starts if a client
+runs `node index.js`, but it serves only the browser tools of v2.13 and none
+of the API tools. Re-register every client with `shardx-mcp`, then delete
+those files.
 
 ### 2. Register with your MCP client (stdio)
 
@@ -83,8 +68,8 @@ hermes mcp remove shardbrowser
 ```
 
 Note the flag shape: Hermes takes `--command`, where the Codex CLI below uses
-a bare `--` separator. An entry that still runs `node index.js` lacks the API
-tools that moved to `shardx-mcp`: re-add it with `shardx-mcp.exe`. After adding or repairing, restart Hermes so
+a bare `--` separator. An entry that still runs `node index.js` starts the stale v2.13 Node
+server, without the API tools: re-add it with `shardx-mcp.exe`. After adding or repairing, restart Hermes so
 it reloads the MCP tools, then call `health_check` first; it reports API
 reachability and authentication without printing the token.
 
@@ -264,7 +249,7 @@ headless) if it isn't running; actions target the profile's *active* tab:
 
 ### Human input
 
-`browser_click` and `browser_fill` go through Playwright: instant, and
+`browser_click` and `browser_fill` act the way Playwright does: instant, and
 they look it. The `human_*` tools go through the patched core's `Motion`
 domain instead — the pointer travels a real trajectory whose duration
 obeys Fitts's law, and text is typed key by key with log-normal gaps,

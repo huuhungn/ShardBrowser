@@ -128,12 +128,11 @@ to `origin`; upstream changes are proposed only through a scoped pull request.
 - Hermes config launches `C:/Users/Administrator/Documents/MCP/ShardBrowser/mcp/index.js`
   with `SHARDX_API=http://127.0.0.1:40325`. Restart Hermes Desktop after a
   runtime replacement so it starts a fresh stdio process and reloads tools.
-- Since the `shardx-mcp` cut-over, `mcp/index.js` no longer holds the API
-  tools. Before a git-checkout runtime syncs past it, build the front door
-  (`cargo build --release --manifest-path rust/app/Cargo.toml`) and re-add
-  Hermes with `--command` pointing at `rust/app/target/release/shardx-mcp.exe`;
-  it finds the checkout's `mcp/index.js` itself. Run alone, `index.js` warns on
-  stderr that the API tools are missing.
+- From 2.14.0 there is no `mcp/index.js`: `shardx-mcp` serves every tool
+  without Node. A git-checkout runtime builds it with
+  `cargo build --release --manifest-path rust/app/Cargo.toml`; re-add Hermes
+  with `--command` pointing at `rust/app/target/release/shardx-mcp.exe` (or
+  the `shardx-mcp.exe` of a downloaded release folder).
 - MCP runtime sync backup:
   `C:\Users\Administrator\AppData\Local\Temp\shardx-backups\mcp-runtime-pre-sync-2.2.5-20260919-102734.tar.gz`.
 - MCP tool count is **114**: 110 after the 2.2.5 merge, plus the automation
@@ -239,25 +238,18 @@ reloads the tool schema.
 
 ## MCP install and registration
 
-Release `v0.1.21` and later archives include `package-lock.json`. Install the
-matching MCP dependency graph without downloading a browser binary:
-
-```powershell
-Set-Location -LiteralPath 'C:\path\to\ShardX-MCP'
-$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD='1'
-$env:PATCHRIGHT_SKIP_BROWSER_DOWNLOAD='1'
-npm ci
-```
-
-`npm install` is only the fallback for a legacy or custom MCP folder that does
-not contain a lockfile. Launcher Settings detects that distinction and copies
-one appropriate command.
+From 2.14.0 the `ShardX-MCP.tar.gz` release archive holds only `package.json`,
+`README.md`, `THIRD_PARTY_NOTICES` and the `shardx-mcp` / `shardx-mcp.exe`
+binaries. There is nothing to install: no Node.js, no `npm ci`. A folder
+downloaded before 2.14.0 may keep `index.js`, `node_modules` and
+`package-lock.json`. The launcher no longer reads them, but a client that
+still runs `node index.js` starts that stale v2.13 server (browser tools
+only): re-register it with `shardx-mcp`, then delete the old files.
 
 Hermes Desktop launches the selected folder's `shardx-mcp.exe`, which serves
-the browser tools itself and starts `index.js` with Node beside it
-(`SHARDX_MCP_BROWSER=node` sends the browser tools back to `index.js`). Settings can inspect the `shardbrowser`
-registration, expected `shardx-mcp.exe`, and `SHARDX_API`; it reports
-only whether a token is configured, never the token itself.
+every tool itself. Settings can inspect the `shardbrowser` registration,
+expected `shardx-mcp.exe`, and `SHARDX_API`; it reports only whether a token
+is configured, never the token itself.
 
 ## Helper contract
 
