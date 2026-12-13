@@ -2493,7 +2493,7 @@
       "api": [
         {
           "method": "GET",
-          "path": "/profiles/c?x=1",
+          "path": "/profiles/a%20b%2F..%2Fc%3Fx%3D1%23frag",
           "auth": "Bearer <token>",
           "contentType": null,
           "body": ""
@@ -4959,7 +4959,7 @@
       "api": [
         {
           "method": "POST",
-          "path": "/profiles/p%201/x/cookies",
+          "path": "/profiles/p%201%2Fx/cookies",
           "auth": "Bearer <token>",
           "contentType": "application/json",
           "body": "{\"cookies\":[],\"text\":\"\"}"

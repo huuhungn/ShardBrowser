@@ -1,1 +1,1 @@
-http GET http://sink/profiles/c?x=1
+http GET http://sink/profiles/a%20b%2F..%2Fc%3Fx%3D1%23frag

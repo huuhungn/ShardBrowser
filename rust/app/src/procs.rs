@@ -170,15 +170,28 @@ fn descendant_pids(procs: &[Proc], roots: &[f64]) -> HashSet<u64> {
     seen
 }
 
+/// `cmd` holds `arg` as a whole argument: after the start, whitespace or a quote, and before the
+/// end, whitespace or a quote (so profile dir `a` is not `a-old`).
+/// shortcut: `ps` prints argv unquoted, so dir `a` still matches `a b`; read /proc/<pid>/cmdline
+/// if profile dirs with spaces must be told apart on Unix.
+fn has_arg(cmd: &str, arg: &str) -> bool {
+    let edge = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || c == '"');
+    cmd.match_indices(arg).any(|(i, _)| {
+        edge(cmd[..i].chars().next_back()) && edge(cmd[i + arg.len()..].chars().next())
+    })
+}
+
 fn stale(procs: &[Proc], tracked: &[f64], user_data_dir: &str) -> Vec<f64> {
     let descendants = descendant_pids(procs, tracked);
+    let flag = format!("--user-data-dir={user_data_dir}");
+    let quoted = format!("--user-data-dir=\"{user_data_dir}\"");
     procs
         .iter()
         .filter(|p| p.pid.is_finite())
         .filter(|p| !tracked.contains(&p.pid) && !descendants.contains(&p.pid.to_bits()))
         .filter(|p| {
             let cmd = p.command.to_lowercase().replace('\\', "/");
-            cmd.contains("--user-data-dir") && cmd.contains(user_data_dir)
+            has_arg(&cmd, &flag) || has_arg(&cmd, &quoted)
         })
         .map(|p| p.pid)
         .collect()
@@ -310,6 +323,28 @@ mod tests {
             p(f64::NAN, 1.0, flag),
         ];
         assert_eq!(stale(&procs, &[100.0], &dir), [200.0, 201.0]);
+        let others = [
+            p(1.0, 0.0, &format!("chrome {flag}-old --type=gpu")),
+            p(2.0, 0.0, &format!("chrome {flag}0")),
+            p(3.0, 0.0, &format!("chrome {flag}/sub")),
+            p(4.0, 0.0, &format!("chrome --x{flag}")),
+            p(
+                5.0,
+                0.0,
+                &format!("chrome --user-data-dir=C:\\other {}", &flag[16..]),
+            ),
+            p(
+                6.0,
+                0.0,
+                &format!("\"chrome.exe\" \"{flag}\" --no-first-run"),
+            ),
+            p(
+                7.0,
+                0.0,
+                &flag.replace("=C", "=\"C").replace("P-1", "P-1\""),
+            ),
+        ];
+        assert_eq!(stale(&others, &[], &dir), [6.0, 7.0]);
     }
 
     #[test]

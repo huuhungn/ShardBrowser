@@ -9,6 +9,7 @@
 // Each scenario starts the server once with a fake token against a mock launcher API that
 // answers like rust-anything's sink in record.sh (same routes, same fixtures).
 
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -208,6 +209,24 @@ function sortEvents(body) {
   return events.length > 1 && events.every((e) => e.startsWith("event: message\n"))
     ? [...events].sort().join("")
     : body;
+}
+
+// SSE comment lines (": keepalive") carry nothing a client reads, and the keepalive can land
+// before a slow tool's event, so replay compares SSE bodies without them.
+function dropSseComments(body) {
+  return body
+    .split(/(?<=\n\n)/)
+    .map((e) => e.split("\n").filter((l) => !l.startsWith(":")).join("\n"))
+    .filter((e) => e.trim() !== "")
+    .join("");
+}
+const EVENTS = "event: message\ndata: 1\n\nevent: message\ndata: 2\n\n";
+assert.equal(sortEvents(dropSseComments(`: keepalive\n\nevent: message\ndata: 2\n\n: keepalive\n\nevent: message\ndata: 1\n\n`)), EVENTS);
+assert.equal(dropSseComments(EVENTS), EVENTS);
+
+function comparable(step) {
+  if (!step?.response?.headers?.["content-type"]?.startsWith("text/event-stream")) return step;
+  return { ...step, response: { ...step.response, body: sortEvents(dropSseComments(step.response.body)) } };
 }
 
 function freePort() {
@@ -427,7 +446,7 @@ if (mode === "record") {
     const want = JSON.parse(fs.readFileSync(path.join(casesDir, `${scenario.name}.json`), "utf8"));
     const got = await runScenario(command, scenario);
     const units = [
-      ...want.steps.map((s, i) => [`${scenario.name}/${s.name}`, s, got.steps[i]]),
+      ...want.steps.map((s, i) => [`${scenario.name}/${s.name}`, comparable(s), comparable(got.steps[i])]),
       [`${scenario.name}/exit`, want.exit, got.exit],
       [`${scenario.name}/stderr`, want.stderr, got.stderr],
       [`${scenario.name}/stdout`, want.stdout, got.stdout],
