@@ -55,7 +55,10 @@ fn download_destination(dir: &Path) -> PathBuf {
 /// If `<dir>` already is the MCP folder, repair/update it in place.
 pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
     let dest = download_destination(dir);
-    let bytes = reqwest::get(MCP_ARCHIVE_URL)
+    let client = crate::net::client_builder().build()?;
+    let bytes = client
+        .get(MCP_ARCHIVE_URL)
+        .send()
         .await
         .context(crate::errcode::code("mcp.cannotDownloadArchive"))?
         .error_for_status()
@@ -64,7 +67,9 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
         .await
         .context(crate::errcode::code("mcp.cannotReadArchive"))?;
     // The archive carries an executable: refuse it unless it matches the release manifest.
-    let sums = reqwest::get(MCP_SUMS_URL)
+    let sums = client
+        .get(MCP_SUMS_URL)
+        .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .context(crate::errcode::code("mcp.archiveChecksumMissing"))?

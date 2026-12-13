@@ -231,6 +231,10 @@ iframes, web workers, developer tools and headless mode.
   stored in any folder or on any disk. The move copies and verifies the data
   before deleting the original, shows progress and prevents profiles from
   launching while it runs.
+* **Launcher network:** Settings > Launcher network sends the Launcher's own
+  requests (update checks, engine and extension downloads, the MCP package)
+  through one saved proxy instead of straight out. See
+  [docs/LAUNCHER_NETWORK.md](docs/LAUNCHER_NETWORK.md).
 * **Extra launch arguments:** switches are appended to every profile launch
   and applied last, so they can override the launcher's defaults.
 * **Cross-platform:** releases ship Windows x64 and Linux x64; v2.11.1 is the

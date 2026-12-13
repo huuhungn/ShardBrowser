@@ -44,6 +44,7 @@ pub fn cdp_launch_args_for_tests() -> &'static [&'static str] {
 
 mod mcp_setup;
 mod migrate;
+mod net;
 mod open_link;
 mod process;
 mod profile;

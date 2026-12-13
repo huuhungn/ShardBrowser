@@ -46,9 +46,14 @@ pub async fn launcher_update_check(
     pending: State<'_, PendingUpdate>,
 ) -> Result<LauncherUpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    let update = app
+    let mut builder = app
         .updater_builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(15));
+    // The download reuses the proxy of the check that found the update.
+    if let Some(url) = crate::net::proxy_url().and_then(|url| url.parse().ok()) {
+        builder = builder.proxy(url);
+    }
+    let update = builder
         .build()
         .map_err(|e| e.to_string())?
         .check()

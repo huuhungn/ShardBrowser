@@ -212,6 +212,33 @@ test("settings dirty state and MCP readiness render from fixture", async ({ page
   await expect(page.getByRole("button", { name: /Save settings/ })).toBeEnabled();
 });
 
+test("Launcher network offers Direct or a saved proxy and saves the choice", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByRole("heading", { name: "Launcher network", level: 3 })).toBeVisible();
+  const picker = page.getByRole("combobox", { name: "Connection" });
+  await expect(picker).toContainText("Direct (no proxy)");
+  await expect(page.getByText("Profiles keep their own proxy.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "was deleted" })).toHaveCount(0);
+
+  await picker.click();
+  await page.getByRole("option", { name: "US Sanitize 1 (203.0.113.10:1080)" }).click();
+  await expect(picker).toContainText("US Sanitize 1");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+
+  await page.getByRole("button", { name: /Save settings/ }).click();
+  await expect(page.getByText("All changes saved")).toBeVisible();
+});
+
+test("Launcher network says so when the chosen proxy no longer exists", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=launcher-proxy-gone");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByRole("combobox", { name: "Connection" })).toContainText("Deleted proxy");
+  await expect(page.getByRole("alert").filter({ hasText: "the Launcher connects directly" })).toBeVisible();
+});
+
 test("choosing a language translates what has been moved into locales", async ({ page }) => {
   await gotoMocked(page);
   await page.getByRole("button", { name: "Settings" }).click();

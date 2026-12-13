@@ -26,6 +26,8 @@ export type Settings = {
   minimize_to_tray?: boolean;
   /** Appended to every launch, one per line. Applied last, so a repeat wins. */
   extra_args?: string;
+  /** Saved proxy the Launcher's own requests go through; empty or null = direct. */
+  launcher_proxy_id?: string | null;
 };
 
 /** Where profiles, user-data, extensions and the trash live. */

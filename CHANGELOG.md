@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Launcher network: Settings has a new "Launcher network" choice, Direct
+  (default) or one saved proxy from the proxy list. It applies to the
+  Launcher's own requests: update checks and the update download, engine and
+  fingerprint downloads, the runtime manifest, the MCP package, extension
+  imports and the billing API. Profile traffic, proxy tests, profile geo
+  lookups without a proxy and local calls are not affected. If the chosen proxy
+  is deleted the Launcher connects directly and the Settings page says so.
+  With the default, `HTTPS_PROXY` and `HTTP_PROXY` still apply as before, so a
+  wrapper script keeps working. See docs/LAUNCHER_NETWORK.md.
+
 ## v2.14.1
 
 Engine 159 support with a temporary block for Linux profiles behind a proxy, plus five launcher fixes ported or adapted from upstream v2.1.9.
