@@ -236,7 +236,9 @@ pub async fn status() -> Result<Value, String> {
     match cli_probe::run(
         "hermes",
         &["config", "get", "mcp_servers.shardbrowser"],
-        Duration::from_secs(4),
+        // A warm `hermes config get` takes ~2.7 s here; the first check runs cold and
+        // beside the other clients, so 4 s timed out on a healthy install.
+        Duration::from_secs(10),
     )
     .await
     {
@@ -291,7 +293,7 @@ pub async fn status() -> Result<Value, String> {
             "token_in_config": false,
             "ready": false,
             "state": "timeout",
-            "message": "Hermes did not answer within 4 seconds.",
+            "message": "Hermes did not answer within 10 seconds.",
             "issues": ["hermes config get timed out"],
         })),
         cli_probe::Probe::Ran(output) => {
