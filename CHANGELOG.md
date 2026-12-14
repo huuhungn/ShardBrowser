@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.15.5
+
+Updating the MCP server in place no longer loses edited files.
+
+- Fixed: "Update MCP server" and "Download again" unpack the release into the MCP folder,
+  which may be your own checkout of the server. A file there that you edited (for example
+  `README.md`) is now copied to a `.shardx-backup-<time>` folder inside it before being
+  replaced, and the confirmation names that folder. The launcher records what it wrote in
+  `.shardx-manifest.json`, so a plain version update saves nothing; the server binaries
+  are never copied. Both names are in `mcp/.gitignore`. The first update into a folder
+  this launcher has not written before has no record yet, so it saves every file that differs
+  from the release. If the update fails part-way, the error names the backup folder.
+
 ## v2.15.4
 
 The Hermes and Codex registration checks no longer time out on their first run.

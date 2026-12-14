@@ -692,6 +692,15 @@ test("with no MCP server the card leads with the download", async ({ page }) => 
   await expect(card.getByText(/Download the MCP server so an AI client/)).toBeVisible();
 });
 
+test("an update that replaced edited files says where they were saved", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=mcp-download-backup");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
+  await page.getByRole("button", { name: "Download again" }).click();
+
+  await expect(page.getByText(/Files that differed from the release were saved in .*\.shardx-backup-/)).toBeVisible();
+});
+
 test("an outdated MCP server offers the update as the primary action", async ({ page }) => {
   await gotoMocked(page, "/?e2e=mcp-outdated");
   await page.getByRole("button", { name: "Settings" }).click();
