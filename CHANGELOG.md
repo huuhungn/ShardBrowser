@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.15.4
+
+The Hermes and Codex registration checks no longer time out on their first run.
+
+- Fixed: opening "Other AI apps and MCP folder" could report "Hermes did not answer within
+  4 seconds" for a working install, because the first check starts Hermes cold and runs
+  beside the Codex check. The Hermes and Codex checks now wait up to 10 seconds, like the
+  Claude Code check.
+
 ## v2.15.3
 
 The MCP card now finds Claude Code, Hermes and Codex when the launcher was started with an incomplete PATH, and shows only the actions that fit what is installed.
