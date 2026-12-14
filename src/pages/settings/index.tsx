@@ -134,8 +134,10 @@ export function SettingsPage() {
     if (typeof dir !== "string") return;
     setMcpBusy(true);
     try {
-      const path = await mcpDownload(dir);
-      toast.ok(t("settings.mcp.downloaded", { path }));
+      const { path, backup } = await mcpDownload(dir);
+      toast.ok(backup
+        ? t("settings.mcp.downloadedWithBackup", { path, backup })
+        : t("settings.mcp.downloaded", { path }));
       await Promise.all([refreshMcp(), checkClaude()]);
     } catch (e) { toast.err(t("settings.mcp.downloadFailed", { error: safeUiError(e) })); }
     finally { setMcpBusy(false); }

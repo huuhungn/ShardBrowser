@@ -52,8 +52,9 @@ fn download_destination(dir: &Path) -> PathBuf {
 
 /// Download the MCP server into `<dir>/mcp` and return that path.
 ///
-/// If `<dir>` already is the MCP folder, repair/update it in place.
-pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
+/// If `<dir>` already is the MCP folder, repair/update it in place; files it
+/// replaces are saved first (see `extract_archive`).
+pub async fn download_mcp(dir: &Path) -> Result<Downloaded> {
     let dest = download_destination(dir);
     let client = crate::net::client_builder()?.build()?;
     let bytes = client
@@ -78,10 +79,33 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
         .context(crate::errcode::code("mcp.archiveChecksumMissing"))?;
     verify_archive_checksum(&bytes, &sums)?;
 
-    let gz = flate2::read::GzDecoder::new(&bytes[..]);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let backup = extract_archive(&bytes, &dest, &dest.join(format!(".shardx-backup-{stamp}")))?;
+    Ok(Downloaded { path: dest, backup })
+}
+
+/// Where the server landed, and where the files it replaced were saved.
+pub struct Downloaded {
+    pub path: PathBuf,
+    /// Set when at least one existing file with different content was replaced.
+    pub backup: Option<PathBuf>,
+}
+
+/// Unpack the release archive into `dest`. An update in place can land in the
+/// operator's own checkout, so every existing file whose content differs from
+/// the archive's is first copied under `backup_dir` (same relative path).
+/// Returns `backup_dir` when anything was saved there.
+fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Option<PathBuf>> {
+    use std::io::Read;
+
+    let gz = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(gz);
-    std::fs::create_dir_all(&dest)?;
+    std::fs::create_dir_all(dest)?;
     let mut extracted = 0usize;
+    let mut backed_up = false;
 
     for entry in archive.entries()? {
         let mut entry = entry?;
@@ -105,30 +129,54 @@ pub async fn download_mcp(dir: &Path) -> Result<PathBuf> {
         let out = dest.join(&rel);
         if kind.is_dir() {
             std::fs::create_dir_all(&out)?;
-        } else {
-            if let Some(parent) = out.parent() {
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut body = Vec::new();
+        entry.read_to_end(&mut body)?;
+        if out.is_file() && std::fs::read(&out)? != body {
+            let saved = backup_dir.join(&rel);
+            if let Some(parent) = saved.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            // Windows will not replace a running shardx-mcp.exe but lets it be renamed.
-            let aside = out.with_extension("old");
-            let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
-                let _ = std::fs::remove_file(&aside);
-                std::fs::rename(&out, &aside).is_ok()
-            };
-            if let Err(err) = entry.unpack(&out) {
-                // Put the old binary back so clients still start.
-                if moved {
-                    let _ = std::fs::rename(&aside, &out);
-                }
-                return Err(err.into());
-            }
-            extracted += 1;
+            std::fs::copy(&out, &saved)?;
+            backed_up = true;
         }
+        // Windows will not replace a running shardx-mcp.exe but lets it be renamed.
+        let aside = out.with_extension("old");
+        let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
+            let _ = std::fs::remove_file(&aside);
+            std::fs::rename(&out, &aside).is_ok()
+        };
+        if let Err(err) = write_file(&out, &body, entry.header().mode().ok()) {
+            // Put the old binary back so clients still start.
+            if moved {
+                let _ = std::fs::rename(&aside, &out);
+            }
+            return Err(err);
+        }
+        extracted += 1;
     }
     if extracted == 0 {
         anyhow::bail!(crate::errcode::code("mcp.archiveEmpty"));
     }
-    Ok(dest)
+    Ok(backed_up.then(|| backup_dir.to_path_buf()))
+}
+
+/// Write `body` to `out`, keeping the archive's permission bits where they mean
+/// something (the Linux server must stay executable).
+fn write_file(out: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
+    std::fs::write(out, body)?;
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(out, std::fs::Permissions::from_mode(mode & 0o7777))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
 }
 
 /// A downloaded MCP folder: the `shardx-mcp` package.json beside this platform's server binary.
@@ -206,8 +254,8 @@ fn verify_archive_checksum(bytes: &[u8], sums: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        download_destination, is_current, is_mcp_dir, package_version, verify_archive_checksum,
-        SERVER_BINARY,
+        download_destination, extract_archive, is_current, is_mcp_dir, package_version,
+        verify_archive_checksum, MCP_TOP_DIR, SERVER_BINARY,
     };
     use std::path::{Path, PathBuf};
 
@@ -240,6 +288,59 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join(SERVER_BINARY), "").unwrap();
+    }
+
+    /// A release-shaped archive: files under the `ShardX-MCP/` wrapper.
+    fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(gz);
+        for (name, body) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("{MCP_TOP_DIR}/{name}"), *body)
+                .unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_fresh_folder_gets_the_files_and_no_backup() {
+        let tmp = TempDir::new("extract-fresh");
+        let bytes = archive(&[("README.md", b"new readme"), ("package.json", b"{}")]);
+        let backup = extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
+        assert_eq!(backup, None);
+        assert_eq!(
+            std::fs::read(tmp.0.join("README.md")).unwrap(),
+            b"new readme"
+        );
+        assert!(!tmp.0.join(".bk").exists());
+    }
+
+    #[test]
+    fn an_update_in_place_saves_every_changed_file_first() {
+        // The operator's own checkout: README edited locally, package.json identical.
+        let tmp = TempDir::new("extract-backup");
+        std::fs::write(tmp.0.join("README.md"), "my local notes").unwrap();
+        std::fs::write(tmp.0.join("package.json"), "{}").unwrap();
+        let bytes = archive(&[("README.md", b"release readme"), ("package.json", b"{}")]);
+
+        let bk = tmp.0.join(".bk");
+        let backup = extract_archive(&bytes, &tmp.0, &bk).unwrap();
+
+        assert_eq!(backup.as_deref(), Some(bk.as_path()));
+        assert_eq!(
+            std::fs::read_to_string(bk.join("README.md")).unwrap(),
+            "my local notes"
+        );
+        // Unchanged files are not copied: the backup holds only what was lost.
+        assert!(!bk.join("package.json").exists());
+        assert_eq!(
+            std::fs::read(tmp.0.join("README.md")).unwrap(),
+            b"release readme"
+        );
     }
 
     #[test]

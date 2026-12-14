@@ -605,6 +605,11 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       };
     case "mcp_status":
       return mcpStatus();
+    // "mcp-download-backup": the update replaced files that differed, and saved them.
+    case "mcp_download": {
+      const dir = String((payload as { dir?: string })?.dir ?? "");
+      return { path: dir, backup: scenario === "mcp-download-backup" ? `${dir}\\.shardx-backup-1765700000` : null };
+    }
     // Directory pickers are native; the suite drives the value the operator
     // would have chosen so the adopt path stays exercisable headlessly.
     case "plugin:dialog|open":

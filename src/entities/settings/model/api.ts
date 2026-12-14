@@ -7,7 +7,9 @@ export const settingsLoadError = () => invoke<string | null>("settings_load_erro
 export const settingsSave = (value: Settings) => invoke("settings_save", { value });
 export const apiInfo = () => invoke<ApiInfo>("api_info");
 export const apiRegenerateToken = () => invoke<ApiInfo>("api_regenerate_token");
-export const mcpDownload = (dir: string) => invoke<string>("mcp_download", { dir });
+/** `backup` is where files the download replaced were saved, or null. */
+export const mcpDownload = (dir: string) =>
+  invoke<{ path: string; backup: string | null }>("mcp_download", { dir });
 /** Adopts an MCP server already on disk instead of downloading a second copy. */
 export const mcpSetPath = (dir: string) => invoke<McpStatus>("mcp_set_path", { dir });
 

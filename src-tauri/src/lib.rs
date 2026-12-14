@@ -105,16 +105,20 @@ pub fn notify_store_changed(kind: &str) {
 
 /// Download MCP server source into `<dir>/mcp`; user manages registration.
 #[tauri::command]
-async fn mcp_download(dir: String) -> Result<String, String> {
-    let path = mcp_setup::download_mcp(std::path::Path::new(&dir))
+async fn mcp_download(dir: String) -> Result<Value, String> {
+    let downloaded = mcp_setup::download_mcp(std::path::Path::new(&dir))
         .await
         .map_err(|e| e.to_string())?;
-    let path_string = path.display().to_string();
+    let path_string = downloaded.path.display().to_string();
     let mut s = settings::load().map_err(|e| e.to_string())?;
     s.mcp_path = Some(path_string.clone());
     settings::save(&s).map_err(|e| e.to_string())?;
     notify_store_changed("settings");
-    Ok(path_string)
+    Ok(serde_json::json!({
+        "path": path_string,
+        // Where replaced files were saved; null when nothing differed.
+        "backup": downloaded.backup.map(|b| b.display().to_string()),
+    }))
 }
 
 #[tauri::command]
