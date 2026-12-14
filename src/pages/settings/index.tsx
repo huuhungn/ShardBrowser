@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Input, Select, Switch, Textarea } from "@proxyshard/shardx-ui-kit";
-import { DownloadIcon } from "../../shared/icons";
 import { Topbar } from "../../shared/ui/Topbar";
 import { CopyField } from "../../shared/ui/CopyField";
 import { toast } from "../../shared/model/toast";
@@ -128,13 +127,16 @@ export function SettingsPage() {
 
   const [mcpBusy, setMcpBusy] = useState(false);
   // Download MCP server source; user manages install + client setup.
-  const downloadMcp = async () => {
-    const dir = await open({ directory: true, title: t("settings.mcp.pickDownloadDir") });
+  // An update opens the picker on the installed folder, so confirming it
+  // replaces that copy in place; the card re-reads its state afterwards.
+  const downloadMcp = async (defaultPath?: string) => {
+    const dir = await open({ directory: true, title: t("settings.mcp.pickDownloadDir"), defaultPath });
     if (typeof dir !== "string") return;
     setMcpBusy(true);
     try {
       const path = await mcpDownload(dir);
       toast.ok(t("settings.mcp.downloaded", { path }));
+      await Promise.all([refreshMcp(), checkClaude()]);
     } catch (e) { toast.err(t("settings.mcp.downloadFailed", { error: safeUiError(e) })); }
     finally { setMcpBusy(false); }
   };
@@ -149,6 +151,7 @@ export function SettingsPage() {
       setMcp(status);
       setMcpError(null);
       toast.ok(t("settings.mcp.usingAt", { path: status.path ?? dir }));
+      void checkClaude();
     } catch (e) { toast.err(safeUiError(e)); }
     finally { setMcpBusy(false); }
   };
@@ -313,24 +316,9 @@ export function SettingsPage() {
           onCheckClaude={checkClaude}
           onCheckCodex={checkCodex}
           onCheckHermes={checkHermes}
-          actions={
-            <>
-              <Button
-                variant="neutral"
-                mode="stroke"
-                size="xsmall"
-                leftIcon={<DownloadIcon className="size-4" />}
-                onClick={downloadMcp}
-                disabled={mcpBusy}
-                isLoading={mcpBusy}
-              >
-                {mcpBusy ? t("settings.mcp.downloading") : t("settings.mcp.download")}
-              </Button>
-              <Button variant="neutral" mode="stroke" size="xsmall" onClick={useExistingMcp} disabled={mcpBusy}>
-                {t("settings.mcp.useExisting")}
-              </Button>
-            </>
-          }
+          serverBusy={mcpBusy}
+          onDownload={downloadMcp}
+          onUseExisting={useExistingMcp}
           footer={
             <p className="m-0 text-paragraph-xs text-text-sub-600">
               <Rich text={t("settings.mcp.help")} />

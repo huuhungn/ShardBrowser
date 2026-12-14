@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@proxyshard/shardx-ui-kit";
+import { DownloadIcon } from "../../../shared/icons";
 import { clip } from "../../../shared/lib/clipboard";
 import { toast } from "../../../shared/lib/toast";
 import type { ApiInfo, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "../../../entities/settings";
@@ -101,11 +102,13 @@ export function McpCard({
   hermes,
   hermesError,
   api,
+  serverBusy,
   onRefresh,
   onCheckClaude,
   onCheckCodex,
   onCheckHermes,
-  actions,
+  onDownload,
+  onUseExisting,
   footer,
 }: {
   status: McpStatus | null;
@@ -117,13 +120,16 @@ export function McpCard({
   hermes: HermesMcpStatus | null;
   hermesError: string | null;
   api: ApiInfo | null;
+  /** A download or folder change is in flight. */
+  serverBusy: boolean;
   onRefresh: () => Promise<void>;
   onCheckClaude: () => Promise<void>;
   onCheckCodex: () => Promise<void>;
   onCheckHermes: () => Promise<void>;
-  /** Extra buttons that sit beside the primary one. */
-  actions?: ReactNode;
-  /** Help text under the card's own controls. */
+  /** Download (or update) the server; the folder picker opens at `defaultPath`. */
+  onDownload: (defaultPath?: string) => Promise<void>;
+  onUseExisting: () => Promise<void>;
+  /** Help text shown while no server is installed. */
   footer?: ReactNode;
 }) {
   const t = useT();
@@ -134,7 +140,13 @@ export function McpCard({
   const advancedProbed = useRef(false);
 
   const filesDownloaded = !!status?.files_downloaded;
+  // Unknown (still loading, or the status read failed) is not "not downloaded":
+  // offering a download then would fetch a second copy over a working one.
+  const serverMissing = status?.files_downloaded === false;
   const required = status?.required_version ?? "";
+  // Installed and matching this Launcher: the download controls step aside.
+  const serverInstalled = filesDownloaded && !!status?.version_current;
+  const needsUpdate = filesDownloaded && !status?.version_current;
   const issueText = (issues: string[]) =>
     issues.map((issue) => (ISSUE_KEYS[slug(issue)] ? t(ISSUE_KEYS[slug(issue)]) : issue)).join("; ");
   // The backend's `message` is English; the card words each state itself.
@@ -158,8 +170,6 @@ export function McpCard({
   const hermesMessage = stateMessage(HERMES_STATE_KEYS, hermes, t("busy.checkingHermes"));
   const runtimeApiUrl = api?.runtime_base_url ?? api?.base_url ?? "";
   const claudeChecked = !!claude || !!claudeError;
-  const codexChecked = !!codex || !!codexError;
-  const hermesChecked = !!hermes || !!hermesError;
 
   // The copied command and config are built from the exact server path the Rust
   // side expects. They never carry SHARDX_TOKEN: the server reaches the loopback
@@ -172,13 +182,17 @@ export function McpCard({
     claude?.expected_api ?? hermes?.expected_api ?? codex?.expected_api ?? runtimeApiUrl;
   const canCopy = !!expectedIndex;
 
+  // An existing entry must be removed first, from the scope it lives in, or the
+  // client's `mcp add` exits with "already exists".
   const claudeAddCommand = () => {
     const add = `claude mcp add -s user shardbrowser -e SHARDX_API=${expectedApi} -- "${expectedIndex}"`;
-    // An existing entry must be removed first, from the scope it lives in, or
-    // `claude mcp add` exits with "already exists".
     return claude?.registered
       ? `claude mcp remove shardbrowser -s ${claude.scope ?? "user"}; ${add}`
       : add;
+  };
+  const codexAddCommand = () => {
+    const add = `codex mcp add shardbrowser --env SHARDX_API=${codex?.expected_api ?? expectedApi} -- "${codex?.expected_index_path ?? expectedIndex}"`;
+    return codex?.registered ? `codex mcp remove shardbrowser; ${add}` : add;
   };
   const genericConfig = () =>
     JSON.stringify(
@@ -193,41 +207,44 @@ export function McpCard({
     try { await clip.write(text); toast.ok(t("mcp.copied")); }
     catch { toast.err(t("mcp.copyFailed")); }
   };
-  const copyClaudeAdd = async () => { await copy(claudeAddCommand()); };
-  const copyConfig = async () => { await copy(genericConfig()); };
-  const copyHermesAdd = async () => { await copy(hermesAddCommand()); };
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     try { await fn(); } finally { setBusy(false); }
   };
 
-  // One primary action. Claude Code leads: its check runs first; once checked,
-  // any not-ready state (missing, needs repair, CLI absent, timeout) offers the
-  // add/repair command to copy; a ready entry settles on a plain refresh.
+  // One primary action, chosen by the first thing missing: the server itself,
+  // then its version, then the Claude Code entry.
   const claudeNotReady = claudeChecked && !!claude && !claude.ready;
-  const primary = !claudeChecked
-    ? { label: busy ? t("busy.checkingClaude") : t("mcp.checkClaudeRegistration"), run: onCheckClaude, copy: false }
-    : claudeNotReady
-      ? { label: t("mcp.copyClaudeAddCommand"), run: copyClaudeAdd, copy: true }
-      : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh, copy: false };
+  // Download and update track their own busy state (serverBusy), so they run
+  // outside `run` and the client check buttons do not read "Checking…" meanwhile.
+  const primary = !status
+    ? { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh, disabled: busy, server: false }
+    : serverMissing
+    ? { label: serverBusy ? t("settings.mcp.downloading") : t("settings.mcp.download"), run: () => onDownload(), disabled: serverBusy, server: true }
+    : needsUpdate
+      ? { label: serverBusy ? t("settings.mcp.downloading") : required ? t("mcp.updateServerTo", { version: required }) : t("mcp.reinstallServer"), run: () => onDownload(status?.path ?? undefined), disabled: serverBusy, server: true }
+      : !claudeChecked
+        ? { label: busy ? t("busy.checkingClaude") : t("mcp.checkClaudeRegistration"), run: onCheckClaude, disabled: busy, server: false }
+        : claudeNotReady
+          ? { label: t("mcp.copyClaudeAddCommand"), run: () => copy(claudeAddCommand()), disabled: !canCopy, server: false }
+          : { label: busy ? t("busy.refreshing") : t("mcp.refreshStatus"), run: onRefresh, disabled: busy, server: false };
 
   // A readiness mark the screen reader also announces: the glyph is decorative,
   // the word beside it carries the state.
   const statusGlyph = (ok: boolean) => (
     <>
-      <span aria-hidden="true">{ok ? "✓" : "○"}</span>
+      <span aria-hidden="true" className={ok ? "text-success-base" : "text-text-soft-400"}>{ok ? "✓" : "○"}</span>
       <span className="sr-only">{ok ? t("mcp.rowReady") : t("mcp.rowNotReady")}</span>
     </>
   );
 
   const items: [boolean, string, ReactNode][] = [
-    [filesDownloaded, t("mcp.filesDownloaded"), filesDownloaded ? t("mcp.detected") : t("mcp.notDetected")],
     [
-      !!status?.version_current,
-      t("mcp.versionCurrent"),
-      status?.version_current
-        ? t("mcp.versionMatches", { version: status.version ?? required })
+      serverInstalled,
+      t("mcp.serverTile"),
+      serverInstalled
+        ? t("mcp.versionMatches", { version: status?.version ?? required })
         : !filesDownloaded
           ? t("mcp.noFilesYet")
           : status?.version
@@ -246,17 +263,74 @@ export function McpCard({
     ],
   ];
 
+  // Hermes and Codex: a client that is not installed collapses into one line
+  // instead of a box of instructions for a program the operator does not use.
+  type Client = {
+    key: string;
+    label: string;
+    ok: boolean;
+    absent: boolean;
+    error: string | null;
+    message: string;
+    hint: ReactNode;
+    check: () => Promise<void>;
+    checkLabel: string;
+    checkingLabel: string;
+    copyLabel: string;
+    copyCommand: () => string;
+    /** Looked up at least once: until then a copied command could miss its remove step. */
+    checked: boolean;
+  };
+  const clients: Client[] = [
+    {
+      key: "hermes",
+      label: "Hermes",
+      ok: !!hermes?.ready,
+      absent: hermes?.state === "hermes_not_found",
+      error: hermesError,
+      message: hermesMessage,
+      hint: !!hermes?.issues?.length && (
+        <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("settings.copyHermesAddCommand") })} />
+      ),
+      check: onCheckHermes,
+      checkLabel: t("mcp.checkHermesRegistration"),
+      checkingLabel: t("busy.checkingHermes"),
+      copyLabel: t("settings.copyHermesAddCommand"),
+      copyCommand: hermesAddCommand,
+      checked: !!hermes || !!hermesError,
+    },
+    {
+      key: "codex",
+      label: "Codex",
+      ok: !!codex?.ready,
+      absent: codex?.state === "codex_not_found",
+      error: codexError,
+      message: codexMessage,
+      hint: !!codex?.issues?.length && (
+        <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues), action: t("mcp.copyCodexAddCommand") })} />
+      ),
+      check: onCheckCodex,
+      checkLabel: t("mcp.checkCodexRegistration"),
+      checkingLabel: t("busy.checkingCodex"),
+      copyLabel: t("mcp.copyCodexAddCommand"),
+      copyCommand: codexAddCommand,
+      checked: !!codex || !!codexError,
+    },
+  ];
+  const absentClients = clients.filter((c) => c.absent && !c.error);
+  const shownClients = clients.filter((c) => !absentClients.includes(c));
+
   return (
     <div className="flex flex-col gap-3">
       <p role={statusError ? "alert" : undefined} className="m-0 text-paragraph-xs text-text-sub-600">
         {statusError ?? statusMessage}
       </p>
 
-      <div aria-label={t("settings.mcpSetupReadiness")} className="grid gap-2 sm:grid-cols-2">
+      <div aria-label={t("settings.mcpSetupReadiness")} className="grid gap-2 sm:grid-cols-3">
         {items.map(([ok, label, detail]) => (
-          <div key={label} className="flex flex-col gap-0.5 rounded-lg bg-bg-weak-50 px-3 py-2">
+          <div key={label} className="flex min-w-0 flex-col gap-0.5 rounded-lg bg-bg-weak-50 px-3 py-2">
             <strong className="text-label-xs text-text-strong-950">{statusGlyph(ok)} {label}</strong>
-            <span className="text-paragraph-xs text-text-sub-600">{detail}</span>
+            <span className="break-words text-paragraph-xs text-text-sub-600">{detail}</span>
           </div>
         ))}
       </div>
@@ -267,81 +341,100 @@ export function McpCard({
         </p>
       )}
 
-      {status?.path && (
-        <p className="m-0 text-paragraph-xs text-text-sub-600">
-          {t("settings.mcp.currentFolder")} <code>{status.path}</code>
-        </p>
-      )}
-
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xsmall" disabled={busy || (primary.copy && !canCopy)} onClick={() => void run(primary.run)}>
+        <Button
+          size="xsmall"
+          leftIcon={primary.server ? <DownloadIcon className="size-4" /> : undefined}
+          isLoading={primary.server && serverBusy}
+          disabled={primary.disabled}
+          onClick={() => void (primary.server ? primary.run() : run(primary.run))}
+        >
           {primary.label}
         </Button>
-        <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyConfig} disabled={!canCopy}>
-          {t("mcp.copyConfig")}
-        </Button>
-        {actions}
+        {serverMissing ? (
+          <Button size="xsmall" variant="neutral" mode="stroke" onClick={() => void onUseExisting()} disabled={serverBusy}>
+            {t("settings.mcp.useExisting")}
+          </Button>
+        ) : (
+          <Button size="xsmall" variant="neutral" mode="stroke" onClick={() => void copy(genericConfig())} disabled={!canCopy}>
+            {t("mcp.copyConfig")}
+          </Button>
+        )}
       </div>
 
-      <details
-        open={advanced}
-        onToggle={(e) => {
-          const open = (e.target as HTMLDetailsElement).open;
-          setAdvanced(open);
-          // Inspect the secondary clients once, the first time this section
-          // opens, so a Settings visit (or a fast toggle) spawns no process for
-          // a client the operator does not use.
-          if (open && !advancedProbed.current) {
-            advancedProbed.current = true;
-            if (!hermesChecked) void onCheckHermes();
-            if (!codexChecked) void onCheckCodex();
-          }
-        }}
-      >
-        <summary className="cursor-pointer rounded-6 text-label-xs text-text-sub-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base">{t("mcp.advancedActions")}</summary>
-        <div className="mt-2 flex flex-col gap-3">
-          <p className="m-0 text-paragraph-xs text-text-sub-600">{t("mcp.configHint")}</p>
-
-          <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-            <strong className="text-label-xs text-text-strong-950">{statusGlyph(!!hermes?.ready)} {t("mcp.hermesRegistration")}</strong>
-            <span role={hermesError ? "alert" : undefined} className="text-paragraph-xs text-text-sub-600">{hermesError ? hermesError : <Rich text={hermesMessage} />}</span>
-            {!!hermes?.issues?.length && (
-              <p className="m-0 text-paragraph-xs text-text-sub-600">
-                <Rich text={t("mcp.hermesIssueHint", { issues: issueText(hermes.issues), action: t("settings.copyHermesAddCommand") })} />
-              </p>
+      {filesDownloaded && (
+        <details
+          open={advanced}
+          onToggle={(e) => {
+            const open = (e.target as HTMLDetailsElement).open;
+            setAdvanced(open);
+            // Inspect the secondary clients once, the first time this section
+            // opens, so a Settings visit (or a fast toggle) spawns no process for
+            // a client the operator does not use.
+            if (open && !advancedProbed.current) {
+              advancedProbed.current = true;
+              if (!hermes && !hermesError) void onCheckHermes();
+              if (!codex && !codexError) void onCheckCodex();
+            }
+          }}
+        >
+          <summary className="cursor-pointer rounded-6 text-label-xs text-text-sub-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base">{t("mcp.advancedActions")}</summary>
+          <div className="mt-2 flex flex-col gap-2">
+            {shownClients.map((c) => (
+              <div key={c.key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <strong className="text-label-xs text-text-strong-950">{statusGlyph(c.ok)} {c.label}</strong>
+                  <span role={c.error ? "alert" : undefined} className="text-paragraph-xs text-text-sub-600">
+                    {c.error ? c.error : <Rich text={c.message} />}
+                  </span>
+                  {c.hint && <span className="text-paragraph-xs text-text-sub-600">{c.hint}</span>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {!c.ok && (c.error || !c.absent) && (
+                    <Button size="xsmall" variant="neutral" mode="stroke" onClick={() => void copy(c.copyCommand())} disabled={!canCopy || !c.checked}>
+                      {c.copyLabel}
+                    </Button>
+                  )}
+                  <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(c.check)}>
+                    {busy ? c.checkingLabel : c.checkLabel}
+                  </Button>
+                </div>
+              </div>
+            ))}
+            {absentClients.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <p className="m-0 text-paragraph-xs text-text-sub-600">
+                  {t("mcp.notInstalledClients", { names: absentClients.map((c) => c.label).join(", ") })}
+                </p>
+                {/* Installed since this page opened: look again without leaving Settings. */}
+                <Button size="xsmall" variant="neutral" mode="ghost" disabled={busy} onClick={() => void run(async () => { await Promise.all(absentClients.map((c) => c.check())); })}>
+                  {busy ? t("busy.refreshing") : t("mcp.checkAgain")}
+                </Button>
+              </div>
             )}
-            <div className="flex flex-wrap gap-2">
-              <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(onCheckHermes)}>
-                {busy ? t("busy.checkingHermes") : t("mcp.checkHermesRegistration")}
-              </Button>
-              <Button size="xsmall" variant="neutral" mode="stroke" onClick={copyHermesAdd} disabled={!hermesChecked}>
-                {t("settings.copyHermesAddCommand")}
-              </Button>
+            <p className="m-0 text-paragraph-xs text-text-sub-600">
+              {t("mcp.configHint")} {t("settings.theCommandIsCopiedForYouToRunNoConfi")}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <strong className="text-label-xs text-text-strong-950">{t("mcp.serverFolder")}</strong>
+                <code className="break-all text-paragraph-xs text-text-sub-600">{status?.path}</code>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="xsmall" variant="neutral" mode="stroke" onClick={() => void onDownload(status?.path ?? undefined)} disabled={serverBusy} isLoading={serverBusy}>
+                  {t("mcp.reinstallServer")}
+                </Button>
+                <Button size="xsmall" variant="neutral" mode="stroke" onClick={() => void onUseExisting()} disabled={serverBusy}>
+                  {t("mcp.useOtherFolder")}
+                </Button>
+              </div>
             </div>
           </div>
+        </details>
+      )}
 
-          <div className="flex flex-col gap-1.5 rounded-lg bg-bg-weak-50 px-3 py-2">
-            <strong className="text-label-xs text-text-strong-950">{statusGlyph(!!codex?.ready)} {t("mcp.codexRegistration")}</strong>
-            <span role={codexError ? "alert" : undefined} className="text-paragraph-xs text-text-sub-600">{codexError ? codexError : <Rich text={codexMessage} />}</span>
-            {!!codex?.issues?.length && (
-              <p className="m-0 text-paragraph-xs text-text-sub-600">
-                <Rich text={t("mcp.codexIssueHint", { issues: issueText(codex.issues) })} />
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button size="xsmall" variant="neutral" mode="stroke" disabled={busy} onClick={() => void run(onCheckCodex)}>
-                {busy ? t("busy.checkingCodex") : t("mcp.checkCodexRegistration")}
-              </Button>
-            </div>
-          </div>
-
-          <p className="m-0 text-paragraph-xs text-text-sub-600">
-            {t("settings.theCommandIsCopiedForYouToRunNoConfi")}
-          </p>
-        </div>
-      </details>
-
-      {footer}
+      {serverMissing && footer}
     </div>
   );
 }

@@ -200,7 +200,7 @@ test("settings dirty state and MCP readiness render from fixture", async ({ page
   await expect(page.getByLabel("MCP setup readiness")).toContainText("API reachable");
   // Claude Code is looked up when the card opens, so nothing waits on a click.
   await expect(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
-  const advanced = page.getByText("Advanced actions", { exact: true });
+  const advanced = page.getByText("Other AI apps and MCP folder", { exact: true });
   await advanced.click();
   await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeVisible();
   // The repair command Rust never emitted is gone, not merely disabled.
@@ -645,27 +645,102 @@ test("Settings: sticky nav and controls keep a visible keyboard focus", async ({
   expect(outline).not.toBe("none");
 });
 
-test("Settings drops the dead Codex repair button and still inspects Codex", async ({ page }) => {
+test("a Codex entry that needs repair copies remove-then-add with no token", async ({ page }) => {
   await gotoMocked(page, "/?e2e=codex-needs-repair");
 
   await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByText("Advanced actions", { exact: true }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
   await page.getByRole("button", { name: "Check Codex registration" }).click();
-  // Rust never emitted a repair command, so the button that copied it is gone.
+  // The old repair button stays gone; the add command replaces it.
   await expect(page.getByRole("button", { name: "Copy Codex repair command" })).toHaveCount(0);
-  // The live inspector still reports the needs-repair state.
   await expect(page.getByText("needs repair", { exact: false })).toBeVisible();
   await expect(page.getByText("no config is changed automatically")).toBeVisible();
+  await page.getByRole("button", { name: "Copy Codex add command" }).click();
+
+  const readClip = () => page.evaluate(() => document.documentElement.dataset.e2eClipboard ?? "");
+  await expect.poll(readClip).toContain("codex mcp add shardbrowser --env SHARDX_API=http://127.0.0.1:40325");
+  const copied = await readClip();
+  expect(copied).toContain('-- "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe"');
+  expect(copied.indexOf("codex mcp remove shardbrowser")).toBeLessThan(copied.indexOf("codex mcp add"));
+  expect(copied).not.toContain("SHARDX_TOKEN");
 });
 
-test("Advanced actions stay collapsed until opened", async ({ page }) => {
+test("an installed, current MCP server hides the download controls", async ({ page }) => {
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByLabel("MCP setup readiness")).toContainText("v0.1.29, matches this Launcher");
+  await expect(page.getByRole("button", { name: "Download MCP server" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use existing MCP folder" })).toHaveCount(0);
+  await expect(page.getByText(/Download the MCP server so an AI client/)).toHaveCount(0);
+  // Changing the folder is still possible, one click away.
+  await expect(page.getByRole("button", { name: "Use another folder" })).toBeHidden();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Use another folder" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download again" })).toBeVisible();
+});
+
+test("with no MCP server the card leads with the download", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=mcp-not-downloaded");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  const card = page.locator("#settings-mcp");
+  await expect(card.getByRole("button", { name: "Download MCP server" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Use existing MCP folder" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Copy Claude Code add command" })).toHaveCount(0);
+  await expect(card.getByText("Other AI apps and MCP folder", { exact: true })).toHaveCount(0);
+  await expect(card.getByText(/Download the MCP server so an AI client/)).toBeVisible();
+});
+
+test("an outdated MCP server offers the update as the primary action", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=mcp-outdated");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  await expect(page.getByRole("button", { name: "Update MCP server to v0.1.29" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download MCP server" })).toHaveCount(0);
+});
+
+test("a client that is not installed folds into one line", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=codex-absent");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
+
+  await expect(page.getByText("Not installed on this computer: Codex")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check Codex registration" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy Codex add command" })).toHaveCount(0);
+  // Hermes is installed in this fixture and keeps its row.
+  await expect(page.getByRole("button", { name: "Check Hermes registration" })).toBeVisible();
+});
+
+test("a client installed after Settings opened can be looked up again in place", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=codex-absent");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
+  await expect(page.getByText("Not installed on this computer: Codex")).toBeVisible();
+
+  const before = await page.evaluate(() => Number(document.documentElement.dataset.e2eCodexStatus ?? 0));
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect.poll(() => page.evaluate(() => Number(document.documentElement.dataset.e2eCodexStatus ?? 0))).toBe(before + 1);
+});
+
+test("an unreadable MCP status never offers a second download", async ({ page }) => {
+  await gotoMocked(page, "/?e2e=status-errors");
+  await page.getByRole("button", { name: "Settings" }).click();
+
+  const card = page.locator("#settings-mcp");
+  await expect(card.locator("p[role=alert]")).toHaveCount(1);
+  await expect(card.getByRole("button", { name: "Download MCP server" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Refresh status" })).toBeVisible();
+});
+
+test("Other AI apps stay collapsed until opened", async ({ page }) => {
   await gotoMocked(page, "/?e2e=hermes-registered");
 
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeHidden();
 
-  await page.getByText("Advanced actions", { exact: true }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Check Codex registration" })).toBeVisible();
 });
 
@@ -674,7 +749,7 @@ test("Advanced inspects Hermes registration on demand", async ({ page }) => {
 
   await page.getByRole("button", { name: "Settings" }).click();
   // Hermes sits under Advanced now; opening it looks the client up.
-  await page.getByText("Advanced actions", { exact: true }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
 
   await expect(page.getByText("Hermes has no shardbrowser MCP entry yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Hermes add command" })).toHaveCount(1);
@@ -733,7 +808,7 @@ test("the MCP card is fully Vietnamese in Vietnamese", async ({ page }) => {
   await page.getByRole("option", { name: "Tiếng Việt" }).click();
 
   await expect(page.getByText("MCP đã cài là v0.1.28, còn Launcher là v0.1.29.")).toBeVisible();
-  await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Phiên bản MCP");
+  await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Máy chủ MCP");
   await expect(page.getByLabel("Mức sẵn sàng cài đặt MCP")).toContainText("Đã cài v0.1.28; Launcher là v0.1.29");
   await expect(page.getByText("Claude Code đã có mục MCP shardbrowser khớp.")).toBeVisible();
   await expect(page.getByText(/download\/repair|Not checked|Claude Code has a matching/)).toHaveCount(0);
@@ -744,8 +819,8 @@ test("Hermes problems are listed in Vietnamese in Vietnamese", async ({ page }) 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "Tiếng Việt" }).click();
-  // Hermes sits under Advanced; its label reads "Thao tác nâng cao" in Vietnamese.
-  await page.getByText("Thao tác nâng cao", { exact: true }).click();
+  // Hermes sits under Advanced; its label reads "Ứng dụng AI khác và thư mục MCP" in Vietnamese.
+  await page.getByText("Ứng dụng AI khác và thư mục MCP", { exact: true }).click();
 
   await expect(page.getByText("Hermes chưa có mục MCP shardbrowser.")).toBeVisible();
   await expect(page.getByText(/shardbrowser chưa được đăng ký với Hermes\. Hãy dùng/)).toBeVisible();
@@ -881,7 +956,8 @@ test("an existing MCP folder can be adopted without downloading a second copy", 
 
   const currentFolder = page.locator("code", { hasText: "Example\\ShardX-MCP" });
   await expect(currentFolder).toHaveText("C:\\Users\\Example\\ShardX-MCP");
-  await page.getByRole("button", { name: "Use existing MCP folder" }).click();
+  await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
+  await page.getByRole("button", { name: "Use another folder" }).click();
 
   // Adoption is only real if the reported path actually moves.
   await expect(page.locator("code", { hasText: "Existing-MCP" }))

@@ -252,6 +252,9 @@ const NOT_PROSE = new Set([
   // A sample placeholder for the pressKey block: the literal DOM key name the
   // operator types ("Enter"), which is syntax to match, not prose to translate.
   "Enter",
+  // MCP client products: names, the same in every language.
+  "Hermes",
+  "Codex",
 ]);
 
 /** Comments explain the code to us; they are not text anyone reads on screen. */
@@ -763,7 +766,7 @@ function englishInTemplates(src) {
       // A command someone pastes into a shell is copied verbatim, and a
       // translated flag would not run. Same for the `"` fragments the two
       // little markup parsers compare against: those are delimiters, not words.
-      if (/\b(claude|hermes|npm|npx|node|cargo|git)\s+\w/.test(prose)) continue;
+      if (/\b(claude|hermes|codex|npm|npx|node|cargo|git)\s+\w/.test(prose)) continue;
       // A console transcript or a list of accepted input formats is shown so it
       // can be copied or matched character for character; translating an API
       // call or a proxy line would make the example wrong.
