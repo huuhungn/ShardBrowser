@@ -1164,7 +1164,7 @@
   "settings.mcp.download": "Download MCP server",
   "settings.mcp.downloadFailed": "MCP download failed: {error}",
   "settings.mcp.downloaded": "MCP downloaded to {path}",
-  "settings.mcp.downloadedWithBackup": "MCP downloaded to {path}. Replaced files were saved in {backup}",
+  "settings.mcp.downloadedWithBackup": "MCP downloaded to {path}. Files you had edited were saved in {backup}",
   "settings.mcp.downloading": "Downloading…",
   "settings.mcp.help": "Download the *MCP* server so an AI client can drive your profiles. The Launcher does not run it: add its `shardx-mcp` program to your MCP client (see the README in the folder). No Node.js needed.",
   "settings.mcp.pickDownloadDir": "Where to download the MCP server",

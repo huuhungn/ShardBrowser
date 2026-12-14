@@ -90,92 +90,172 @@ pub async fn download_mcp(dir: &Path) -> Result<Downloaded> {
 /// Where the server landed, and where the files it replaced were saved.
 pub struct Downloaded {
     pub path: PathBuf,
-    /// Set when at least one existing file with different content was replaced.
+    /// Set when at least one locally edited file was replaced.
     pub backup: Option<PathBuf>,
 }
 
-/// Unpack the release archive into `dest`. An update in place can land in the
-/// operator's own checkout, so every existing file whose content differs from
-/// the archive's is first copied under `backup_dir` (same relative path).
-/// Returns `backup_dir` when anything was saved there.
-fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Option<PathBuf>> {
+/// SHA-256 of every file the last download wrote, keyed by relative path, so a
+/// later update can tell a file the operator edited from one it merely ships.
+const MANIFEST: &str = ".shardx-manifest.json";
+
+fn sha256_hex(body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// One release file: its path under the MCP folder, its bytes and its unix mode.
+type ReleaseFile = (PathBuf, Vec<u8>, Option<u32>);
+
+/// The release's files under `ShardX-MCP/`, with their unix mode. Entries that
+/// would land outside `dest`, links and other special entries are dropped.
+fn archive_files(bytes: &[u8]) -> Result<Vec<ReleaseFile>> {
     use std::io::Read;
 
-    let gz = flate2::read::GzDecoder::new(bytes);
-    let mut archive = tar::Archive::new(gz);
-    std::fs::create_dir_all(dest)?;
-    let mut extracted = 0usize;
-    let mut backed_up = false;
-
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    let mut files = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?.into_owned();
-        // Strip the single top-level wrapper dir ("ShardX-MCP/") so files
-        // land directly under dest/.
+        // Strip the single top-level wrapper dir ("ShardX-MCP/").
         let rel: PathBuf = path
             .strip_prefix(MCP_TOP_DIR)
             .unwrap_or(&path)
             .to_path_buf();
-        // The archive now carries an executable: nothing may land outside dest/ or as a link.
-        let kind = entry.header().entry_type();
-        if rel.as_os_str().is_empty()
-            || !(kind.is_dir() || kind.is_file())
+        // The archive carries an executable: nothing may land outside dest/ or as a link.
+        if !entry.header().entry_type().is_file()
+            || rel.as_os_str().is_empty()
             || !rel
                 .components()
                 .all(|c| matches!(c, std::path::Component::Normal(_)))
         {
             continue;
         }
-        let out = dest.join(&rel);
-        if kind.is_dir() {
-            std::fs::create_dir_all(&out)?;
+        let mode = entry.header().mode().ok();
+        let mut body = Vec::new();
+        entry.read_to_end(&mut body)?;
+        files.push((rel, body, mode));
+    }
+    Ok(files)
+}
+
+/// Unpack the release archive into `dest`, which may be the operator's own
+/// checkout. A file there that the operator changed (its hash differs from the
+/// one this launcher wrote last time, or, with no record, from the release) is
+/// first copied under `backup_dir`. The server binaries are never edited by hand
+/// and are not copied. Every copy is made before the first write, so a failure
+/// part-way still names the backup. Returns the backup folder when used.
+fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Option<PathBuf>> {
+    let files = archive_files(bytes)?;
+    if files.is_empty() {
+        anyhow::bail!(crate::errcode::code("mcp.archiveEmpty"));
+    }
+    std::fs::create_dir_all(dest)?;
+    let written: std::collections::HashMap<String, String> =
+        std::fs::read_to_string(dest.join(MANIFEST))
+            .ok()
+            .and_then(|body| serde_json::from_str(&body).ok())
+            .unwrap_or_default();
+    let key = |rel: &Path| rel.to_string_lossy().replace('\\', "/");
+
+    // Pass 1: save what the operator would lose.
+    let mut backup: Option<PathBuf> = None;
+    for (rel, body, _) in &files {
+        let out = dest.join(rel);
+        let is_binary = rel == Path::new("shardx-mcp.exe") || rel == Path::new("shardx-mcp");
+        let Ok(current) = std::fs::read(&out) else {
+            continue;
+        };
+        let edited = match written.get(&key(rel)) {
+            Some(hash) => *hash != sha256_hex(&current),
+            None => current != *body,
+        };
+        if is_binary || !edited {
             continue;
         }
+        let dir = match &backup {
+            Some(dir) => dir.clone(),
+            None => {
+                let dir = unused_dir(backup_dir);
+                backup = Some(dir.clone());
+                dir
+            }
+        };
+        let saved = dir.join(rel);
+        if let Some(parent) = saved.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&out, &saved)?;
+    }
+
+    // Pass 2: write the release.
+    let mut manifest = std::collections::BTreeMap::new();
+    for (rel, body, mode) in &files {
+        let out = dest.join(rel);
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut body = Vec::new();
-        entry.read_to_end(&mut body)?;
-        if out.is_file() && std::fs::read(&out)? != body {
-            let saved = backup_dir.join(&rel);
-            if let Some(parent) = saved.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::copy(&out, &saved)?;
-            backed_up = true;
+        let result = write_release_file(&out, rel, body, *mode);
+        if let Err(err) = result {
+            return Err(match &backup {
+                Some(dir) => err.context(format!("edited files were saved in {}", dir.display())),
+                None => err,
+            });
         }
-        // Windows will not replace a running shardx-mcp.exe but lets it be renamed.
-        let aside = out.with_extension("old");
-        let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
-            let _ = std::fs::remove_file(&aside);
-            std::fs::rename(&out, &aside).is_ok()
-        };
-        if let Err(err) = write_file(&out, &body, entry.header().mode().ok()) {
-            // Put the old binary back so clients still start.
-            if moved {
-                let _ = std::fs::rename(&aside, &out);
-            }
-            return Err(err);
-        }
-        extracted += 1;
+        manifest.insert(key(rel), sha256_hex(body));
     }
-    if extracted == 0 {
-        anyhow::bail!(crate::errcode::code("mcp.archiveEmpty"));
-    }
-    Ok(backed_up.then(|| backup_dir.to_path_buf()))
+    std::fs::write(
+        dest.join(MANIFEST),
+        serde_json::to_string_pretty(&manifest)?,
+    )?;
+    Ok(backup)
 }
 
-/// Write `body` to `out`, keeping the archive's permission bits where they mean
-/// something (the Linux server must stay executable).
-fn write_file(out: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
-    std::fs::write(out, body)?;
-    #[cfg(unix)]
-    if let Some(mode) = mode {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(out, std::fs::Permissions::from_mode(mode & 0o7777))?;
+/// `base`, or `base-1`, `base-2`… when a folder of that name already exists.
+fn unused_dir(base: &Path) -> PathBuf {
+    let mut dir = base.to_path_buf();
+    let mut n = 1;
+    while dir.exists() {
+        dir = PathBuf::from(format!("{}-{n}", base.display()));
+        n += 1;
     }
-    #[cfg(not(unix))]
-    let _ = mode;
+    dir
+}
+
+/// Replace `out` with `body`. The old file is removed first, so a link in the
+/// checkout is replaced rather than written through. Windows will not replace a
+/// running shardx-mcp.exe but lets it be renamed aside; it is put back if the
+/// write fails, so clients still start.
+fn write_release_file(out: &Path, rel: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
+    let aside = out.with_extension("old");
+    let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(out, &aside).is_ok()
+    };
+    let write = || -> std::io::Result<()> {
+        match std::fs::remove_file(out) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        std::fs::write(out, body)?;
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            // Plain permission bits only, as tar's own unpack does.
+            std::fs::set_permissions(out, std::fs::Permissions::from_mode(mode & 0o777))?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        Ok(())
+    };
+    if let Err(err) = write() {
+        if moved {
+            let _ = std::fs::rename(&aside, out);
+        }
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -320,8 +400,9 @@ mod tests {
     }
 
     #[test]
-    fn an_update_in_place_saves_every_changed_file_first() {
-        // The operator's own checkout: README edited locally, package.json identical.
+    fn an_edited_file_is_saved_before_an_update_replaces_it() {
+        // The operator's own checkout, never written by this launcher: README
+        // edited locally, package.json identical to the release.
         let tmp = TempDir::new("extract-backup");
         std::fs::write(tmp.0.join("README.md"), "my local notes").unwrap();
         std::fs::write(tmp.0.join("package.json"), "{}").unwrap();
@@ -341,6 +422,108 @@ mod tests {
             std::fs::read(tmp.0.join("README.md")).unwrap(),
             b"release readme"
         );
+    }
+
+    #[test]
+    fn a_plain_version_update_saves_nothing() {
+        // Every release changes README and package.json; only an edit counts.
+        let tmp = TempDir::new("extract-upgrade");
+        let v1 = archive(&[("README.md", b"readme v1"), ("package.json", b"v1")]);
+        let v2 = archive(&[("README.md", b"readme v2"), ("package.json", b"v2")]);
+        assert_eq!(
+            extract_archive(&v1, &tmp.0, &tmp.0.join(".bk1")).unwrap(),
+            None
+        );
+
+        assert_eq!(
+            extract_archive(&v2, &tmp.0, &tmp.0.join(".bk2")).unwrap(),
+            None
+        );
+        assert_eq!(std::fs::read(tmp.0.join("package.json")).unwrap(), b"v2");
+        assert!(!tmp.0.join(".bk2").exists());
+    }
+
+    #[test]
+    fn an_edit_after_a_download_is_saved_on_the_next_update() {
+        let tmp = TempDir::new("extract-edit-later");
+        let v1 = archive(&[("README.md", b"readme v1"), ("package.json", b"v1")]);
+        let v2 = archive(&[("README.md", b"readme v2"), ("package.json", b"v2")]);
+        extract_archive(&v1, &tmp.0, &tmp.0.join(".bk1")).unwrap();
+        std::fs::write(tmp.0.join("README.md"), "my notes on v1").unwrap();
+
+        let bk = tmp.0.join(".bk2");
+        assert_eq!(
+            extract_archive(&v2, &tmp.0, &bk).unwrap().as_deref(),
+            Some(bk.as_path())
+        );
+        assert_eq!(
+            std::fs::read_to_string(bk.join("README.md")).unwrap(),
+            "my notes on v1"
+        );
+        assert!(!bk.join("package.json").exists());
+    }
+
+    #[test]
+    fn server_binaries_are_replaced_without_a_copy() {
+        let tmp = TempDir::new("extract-binary");
+        std::fs::write(tmp.0.join("shardx-mcp.exe"), "old windows build").unwrap();
+        std::fs::write(tmp.0.join("shardx-mcp"), "old linux build").unwrap();
+        let bytes = archive(&[
+            ("shardx-mcp.exe", b"new windows"),
+            ("shardx-mcp", b"new linux"),
+        ]);
+
+        assert_eq!(
+            extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap(),
+            None
+        );
+        assert_eq!(
+            std::fs::read(tmp.0.join("shardx-mcp")).unwrap(),
+            b"new linux"
+        );
+    }
+
+    #[test]
+    fn a_taken_backup_name_gets_a_suffix() {
+        let tmp = TempDir::new("extract-suffix");
+        std::fs::create_dir_all(tmp.0.join(".bk")).unwrap();
+        std::fs::write(tmp.0.join("README.md"), "mine").unwrap();
+        let bytes = archive(&[("README.md", b"release")]);
+
+        let backup = extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
+        assert_eq!(backup, Some(tmp.0.join(".bk-1")));
+        assert_eq!(
+            std::fs::read_to_string(tmp.0.join(".bk-1").join("README.md")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn link_entries_are_skipped() {
+        let tmp = TempDir::new("extract-link");
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut builder = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        builder
+            .append_link(
+                &mut header,
+                format!("{MCP_TOP_DIR}/escape"),
+                "../../outside",
+            )
+            .unwrap();
+        let mut file = tar::Header::new_gnu();
+        file.set_size(2);
+        file.set_cksum();
+        builder
+            .append_data(&mut file, format!("{MCP_TOP_DIR}/package.json"), &b"{}"[..])
+            .unwrap();
+        let bytes = builder.into_inner().unwrap().finish().unwrap();
+
+        extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
+        assert!(std::fs::symlink_metadata(tmp.0.join("escape")).is_err());
+        assert!(tmp.0.join("package.json").is_file());
     }
 
     #[test]

@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.log
+# Written by the launcher's in-place update: copies of edited files, and what it wrote.
+.shardx-backup-*/
+.shardx-manifest.json
