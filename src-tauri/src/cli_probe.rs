@@ -18,7 +18,7 @@
 // console window without CREATE_NO_WINDOW.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
@@ -170,29 +170,40 @@ pub async fn run(program: &str, args: &[&str], timeout: Duration) -> Probe {
     let Some(exe) = find_program(program, &path) else {
         return Probe::NotFound;
     };
-    let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(args)
-        .env("PATH", &path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    run_resolved(&exe, args, &path, timeout).await
+}
 
-    match tokio::time::timeout(timeout, cmd.output()).await {
-        Ok(Ok(output)) => Probe::Ran(output),
-        // Removed between the lookup and the spawn.
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Probe::NotFound,
-        Ok(Err(_)) => Probe::Failed,
-        Err(_) => Probe::TimedOut,
+/// Run an already resolved program. A client that starts cold (the first
+/// `hermes` after the launcher opens, on a busy machine) can outlast the
+/// timeout once and then answer in a few seconds, so a timeout is retried a
+/// single time before it is reported.
+async fn run_resolved(exe: &Path, args: &[&str], path: &OsString, timeout: Duration) -> Probe {
+    for attempt in 0..2 {
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.args(args)
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        match tokio::time::timeout(timeout, cmd.output()).await {
+            Ok(Ok(output)) => return Probe::Ran(output),
+            // Removed between the lookup and the spawn.
+            Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => return Probe::NotFound,
+            Ok(Err(_)) => return Probe::Failed,
+            Err(_) if attempt == 0 => continue,
+            Err(_) => return Probe::TimedOut,
+        }
     }
+    Probe::TimedOut
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn touch(dir: &Path, name: &str) {
         std::fs::write(dir.join(name), b"").unwrap();
@@ -267,6 +278,53 @@ mod tests {
             find_program("codex", &path),
             Some(dir.path().join("codex.exe"))
         );
+    }
+
+    /// A script that sleeps `secs`, then prints "done": a stand-in for a slow CLI.
+    fn slow_script(dir: &Path, secs: u32) -> PathBuf {
+        if cfg!(windows) {
+            let p = dir.join("slow.cmd");
+            // ping waits ~1 s per extra echo request.
+            let body = format!("@ping -n {} 127.0.0.1 >nul\r\n@echo done\r\n", secs + 1);
+            std::fs::write(&p, body).unwrap();
+            p
+        } else {
+            let p = dir.join("slow.sh");
+            std::fs::write(&p, format!("#!/bin/sh\nsleep {secs}\necho done\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_retried_once_before_it_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = slow_script(dir.path(), 3);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let started = std::time::Instant::now();
+        let probe = run_resolved(&exe, &[], &path, Duration::from_millis(700)).await;
+        assert!(matches!(probe, Probe::TimedOut));
+        // Two full attempts, not one.
+        assert!(
+            started.elapsed() >= Duration::from_millis(1400),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_answers_in_time_runs_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = slow_script(dir.path(), 0);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        match run_resolved(&exe, &[], &path, Duration::from_secs(10)).await {
+            Probe::Ran(out) => assert!(String::from_utf8_lossy(&out.stdout).contains("done")),
+            _ => panic!("expected the script to run"),
+        }
     }
 
     #[cfg(windows)]
