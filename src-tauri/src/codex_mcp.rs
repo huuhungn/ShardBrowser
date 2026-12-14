@@ -179,7 +179,8 @@ pub async fn status() -> Result<Value, String> {
     match cli_probe::run(
         "codex",
         &["mcp", "get", "shardbrowser", "--json"],
-        Duration::from_secs(4),
+        // Same budget as the other clients: the first check runs cold, beside them.
+        Duration::from_secs(10),
     )
     .await
     {
@@ -234,7 +235,7 @@ pub async fn status() -> Result<Value, String> {
             "token_in_config": false,
             "ready": false,
             "state": "timeout",
-            "message": "Codex CLI did not answer within 4 seconds.",
+            "message": "Codex CLI did not answer within 10 seconds.",
             "issues": ["codex mcp get timed out"],
         })),
         cli_probe::Probe::Ran(output) => {
