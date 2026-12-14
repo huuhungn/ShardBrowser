@@ -334,6 +334,21 @@ function count(name: string) {
 }
 
 function mcpStatus() {
+  // "mcp-not-downloaded": no server folder yet, so the card offers the download.
+  if (scenario === "mcp-not-downloaded") {
+    return {
+      path: null,
+      installed: false,
+      files_downloaded: false,
+      version: null,
+      version_current: false,
+      required_version: "0.1.29",
+      api_reachable: true,
+      ready: false,
+      state: "not_downloaded",
+      message: "MCP server not downloaded.",
+    };
+  }
   // "mcp-outdated": the folder holds the previous release's server.
   if (scenario === "mcp-outdated") {
     return {
@@ -680,6 +695,28 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         issues: [],
       };
     case "codex_mcp_status":
+      count("CodexStatus");
+      // "codex-absent": Codex is not installed; its row folds into one line.
+      if (scenario === "codex-absent") {
+        return {
+          available: false,
+          registered: false,
+          enabled: false,
+          transport_type: null,
+          command: null,
+          index_path: null,
+          expected_index_path: "C:\\Users\\Example\\ShardX-MCP\\shardx-mcp.exe",
+          path_matches: null,
+          api: null,
+          expected_api: "http://127.0.0.1:40325",
+          api_matches: null,
+          token_in_config: false,
+          ready: false,
+          state: "codex_not_found",
+          message: "The Codex CLI was not found on PATH.",
+          issues: ["codex command not found"],
+        };
+      }
       if (scenario === "codex-needs-repair") {
         return {
           available: true,
