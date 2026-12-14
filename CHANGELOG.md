@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.15.3
+
+The MCP card now finds Claude Code, Hermes and Codex when the launcher was started with an incomplete PATH, and shows only the actions that fit what is installed.
+
+- Fixed: the MCP card reported Claude Code, Hermes and Codex as "not found on PATH" when
+  the launcher had inherited a PATH without the user's entries (for example after
+  Explorer restarted). The client checks now also read the user and machine PATH from
+  the registry, find `.exe` before `.cmd`, and pass that PATH to the client, so an npm
+  shim still finds `node`. The Claude Code check waits up to 10 seconds.
+- Changed: the MCP card follows the install state. With no server it offers the
+  download and "Use existing MCP folder"; with an older server it offers "Update MCP
+  server to vX", opening the folder picker at the installed folder; with the current
+  server the download controls move under "Other AI apps and MCP folder". When the
+  status cannot be read it offers a refresh, never a second download. After a download
+  the card re-reads its state.
+- Changed: Hermes and Codex each take one row. A client that is not installed folds into
+  a single "Not installed on this computer" line with a "Check again" button. Codex gets
+  a "Copy Codex add command" button; like the others it never copies a token.
+
 ## v2.15.2
 
 Claude Code becomes the main MCP client in Settings, a command-line way to drive the launcher, three new automation blocks, and Windows-only release downloads.
