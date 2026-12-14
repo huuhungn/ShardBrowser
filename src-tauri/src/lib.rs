@@ -116,7 +116,7 @@ async fn mcp_download(dir: String) -> Result<Value, String> {
     notify_store_changed("settings");
     Ok(serde_json::json!({
         "path": path_string,
-        // Where replaced files were saved; null when nothing differed.
+        // Where edited files were saved before being replaced; null when none were.
         "backup": downloaded.backup.map(|b| b.display().to_string()),
     }))
 }

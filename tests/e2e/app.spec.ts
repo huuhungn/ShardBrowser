@@ -698,7 +698,7 @@ test("an update that replaced edited files says where they were saved", async ({
   await page.getByText("Other AI apps and MCP folder", { exact: true }).click();
   await page.getByRole("button", { name: "Download again" }).click();
 
-  await expect(page.getByText(/Files you had edited were saved in .*\.shardx-backup-/)).toBeVisible();
+  await expect(page.getByText(/Files that differed from the release were saved in .*\.shardx-backup-/)).toBeVisible();
 });
 
 test("an outdated MCP server offers the update as the primary action", async ({ page }) => {

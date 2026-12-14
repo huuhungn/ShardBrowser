@@ -4,3 +4,5 @@ dist/
 # Written by the launcher's in-place update: copies of edited files, and what it wrote.
 .shardx-backup-*/
 .shardx-manifest.json
+# The running Windows server, set aside so an update can replace it.
+shardx-mcp.old

@@ -164,15 +164,19 @@ fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Optio
     let mut backup: Option<PathBuf> = None;
     for (rel, body, _) in &files {
         let out = dest.join(rel);
-        let is_binary = rel == Path::new("shardx-mcp.exe") || rel == Path::new("shardx-mcp");
+        if rel == Path::new("shardx-mcp.exe") || rel == Path::new("shardx-mcp") {
+            continue;
+        }
         let Ok(current) = std::fs::read(&out) else {
             continue;
         };
-        let edited = match written.get(&key(rel)) {
-            Some(hash) => *hash != sha256_hex(&current),
-            None => current != *body,
-        };
-        if is_binary || !edited {
+        // Nothing to lose when the file already holds the release's content
+        // (a retry after a failed update, or a checkout pulled to this version).
+        let edited = current != *body
+            && written
+                .get(&key(rel))
+                .is_none_or(|hash| *hash != sha256_hex(&current));
+        if !edited {
             continue;
         }
         let dir = match &backup {
@@ -190,26 +194,36 @@ fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Optio
         std::fs::copy(&out, &saved)?;
     }
 
-    // Pass 2: write the release.
-    let mut manifest = std::collections::BTreeMap::new();
-    for (rel, body, mode) in &files {
-        let out = dest.join(rel);
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent)?;
+    // Pass 2: write the release, then record what was written.
+    let write_all = || -> Result<()> {
+        let mut manifest = std::collections::BTreeMap::new();
+        for (rel, body, mode) in &files {
+            let out = dest.join(rel);
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            write_release_file(&out, rel, body, *mode)?;
+            manifest.insert(key(rel), sha256_hex(body));
         }
-        let result = write_release_file(&out, rel, body, *mode);
-        if let Err(err) = result {
-            return Err(match &backup {
-                Some(dir) => err.context(format!("edited files were saved in {}", dir.display())),
-                None => err,
-            });
+        std::fs::write(
+            dest.join(MANIFEST),
+            serde_json::to_string_pretty(&manifest)?,
+        )?;
+        Ok(())
+    };
+    if let Err(err) = write_all() {
+        // The copies already exist: say where, with the real cause.
+        if let Some(dir) = &backup {
+            anyhow::bail!(crate::errcode::code_with(
+                "mcp.updateFailedBackupSaved",
+                &[
+                    ("backup", &dir.display().to_string()),
+                    ("error", &format!("{err:#}"))
+                ],
+            ));
         }
-        manifest.insert(key(rel), sha256_hex(body));
+        return Err(err);
     }
-    std::fs::write(
-        dest.join(MANIFEST),
-        serde_json::to_string_pretty(&manifest)?,
-    )?;
     Ok(backup)
 }
 
@@ -495,6 +509,37 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(tmp.0.join(".bk-1").join("README.md")).unwrap(),
             "mine"
+        );
+    }
+
+    #[test]
+    fn a_failure_after_the_backup_names_it_with_the_cause() {
+        let tmp = TempDir::new("extract-fail");
+        std::fs::write(tmp.0.join("README.md"), "mine").unwrap();
+        // A folder where the release has a file: its write fails after README.
+        std::fs::create_dir_all(tmp.0.join("package.json").join("x")).unwrap();
+        let bytes = archive(&[("README.md", b"release"), ("package.json", b"{}")]);
+
+        let bk = tmp.0.join(".bk");
+        let err = extract_archive(&bytes, &tmp.0, &bk)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mcp.updateFailedBackupSaved"), "{err}");
+        assert!(err.contains(".bk"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(bk.join("README.md")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn a_retry_with_the_release_content_already_in_place_saves_nothing() {
+        let tmp = TempDir::new("extract-retry");
+        std::fs::write(tmp.0.join("README.md"), "release").unwrap();
+        let bytes = archive(&[("README.md", b"release")]);
+        assert_eq!(
+            extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap(),
+            None
         );
     }
 
