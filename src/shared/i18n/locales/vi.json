@@ -457,7 +457,7 @@
   "mcp.hermes.notRegistered": "Hermes chưa có mục MCP shardbrowser. Hãy dùng lệnh thêm rồi khởi động lại Hermes.",
   "mcp.hermes.notFound": "Không tìm thấy Hermes trong PATH. Hãy cài hoặc mở Hermes rồi chạy lệnh thêm.",
   "mcp.hermes.unavailable": "Không chạy được Hermes để đọc cấu hình MCP.",
-  "mcp.hermes.timeout": "Hermes không phản hồi trong 10 giây.",
+  "mcp.hermes.timeout": "Hermes không phản hồi sau hai lần chờ 10 giây.",
   "mcp.hermesIssueHint": "{issues}. Hãy dùng *{action}*, khởi động lại Hermes rồi chạy `health_check`.",
   "mcp.codexIssueHint": "{issues}. Hãy dùng *{action}*, khởi động lại Codex rồi chạy `health_check`.",
   "mcp.issue.disabled": "mục này đang bị tắt",

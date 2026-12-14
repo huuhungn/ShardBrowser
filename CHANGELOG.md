@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.15.6
+
+The first Hermes check after the launcher opens no longer times out on a busy machine.
+
+- Fixed: the first `hermes` started after the launcher opens can start cold and take more
+  than 10 seconds when the machine is busy, while later checks answer in about 3 seconds.
+  A Hermes check that times out is now retried once before the card reports a timeout
+  (Hermes is a native program, so the first attempt is stopped cleanly). Claude Code and
+  Codex keep a single 10-second check.
+
 ## v2.15.5
 
 Updating the MCP server in place no longer loses edited files.

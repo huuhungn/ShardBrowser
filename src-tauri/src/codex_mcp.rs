@@ -181,6 +181,7 @@ pub async fn status() -> Result<Value, String> {
         &["mcp", "get", "shardbrowser", "--json"],
         // Same budget as the other clients: the first check runs cold, beside them.
         Duration::from_secs(10),
+        0,
     )
     .await
     {

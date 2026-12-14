@@ -18,7 +18,7 @@
 // console window without CREATE_NO_WINDOW.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
@@ -164,35 +164,52 @@ mod registry {
 /// Run `program args...` with a timeout. The program is looked up on the
 /// process PATH plus (on Windows) the user's and machine's registry PATH, and
 /// gets that merged PATH itself. stdin is closed; stdout and stderr are
-/// captured. The child is killed if this future is dropped.
-pub async fn run(program: &str, args: &[&str], timeout: Duration) -> Probe {
+/// captured. The child is killed if this future is dropped. A timed-out run is
+/// tried again `retries` times (see `run_resolved`).
+pub async fn run(program: &str, args: &[&str], timeout: Duration, retries: u32) -> Probe {
     let path = search_path();
     let Some(exe) = find_program(program, &path) else {
         return Probe::NotFound;
     };
-    let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(args)
-        .env("PATH", &path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    run_resolved(&exe, args, &path, timeout, retries).await
+}
 
-    match tokio::time::timeout(timeout, cmd.output()).await {
-        Ok(Ok(output)) => Probe::Ran(output),
-        // Removed between the lookup and the spawn.
-        Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => Probe::NotFound,
-        Ok(Err(_)) => Probe::Failed,
-        Err(_) => Probe::TimedOut,
+/// Run an already resolved program, trying again after a timeout up to
+/// `retries` times. Only for a native `.exe`: killing an npm `.cmd` shim stops
+/// cmd.exe but leaves its node running, so a retry would stack a second one.
+async fn run_resolved(
+    exe: &Path,
+    args: &[&str],
+    path: &OsString,
+    timeout: Duration,
+    retries: u32,
+) -> Probe {
+    for attempt in 0..=retries {
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.args(args)
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        match tokio::time::timeout(timeout, cmd.output()).await {
+            Ok(Ok(output)) => return Probe::Ran(output),
+            // Removed between the lookup and the spawn.
+            Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => return Probe::NotFound,
+            Ok(Err(_)) => return Probe::Failed,
+            Err(_) if attempt < retries => continue,
+            Err(_) => return Probe::TimedOut,
+        }
     }
+    Probe::TimedOut
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn touch(dir: &Path, name: &str) {
         std::fs::write(dir.join(name), b"").unwrap();
@@ -267,6 +284,77 @@ mod tests {
             find_program("codex", &path),
             Some(dir.path().join("codex.exe"))
         );
+    }
+
+    /// A script that sleeps `secs`, then prints "done": a stand-in for a slow CLI.
+    fn slow_script(dir: &Path, secs: u32) -> PathBuf {
+        if cfg!(windows) {
+            let p = dir.join("slow.cmd");
+            // ping waits ~1 s per extra echo request.
+            let body = format!("@ping -n {} 127.0.0.1 >nul\r\n@echo done\r\n", secs + 1);
+            std::fs::write(&p, body).unwrap();
+            p
+        } else {
+            // Run through /bin/sh: exec'ing a script just written can fail with
+            // ETXTBSY while other test threads fork.
+            let p = dir.join("slow.sh");
+            std::fs::write(&p, format!("sleep {secs}\necho done\n")).unwrap();
+            p
+        }
+    }
+
+    /// The program and arguments that run `script` on this platform.
+    fn script_call(script: &Path) -> (PathBuf, Vec<String>) {
+        if cfg!(windows) {
+            (script.to_path_buf(), Vec::new())
+        } else {
+            (PathBuf::from("/bin/sh"), vec![script.display().to_string()])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timeout_is_retried_before_it_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, args) = script_call(&slow_script(dir.path(), 3));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let started = std::time::Instant::now();
+        let probe = run_resolved(&exe, &args, &path, Duration::from_millis(700), 1).await;
+        assert!(matches!(probe, Probe::TimedOut));
+        // Two full attempts, not one.
+        assert!(
+            started.elapsed() >= Duration::from_millis(1400),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn without_retries_a_timeout_is_reported_after_one_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, args) = script_call(&slow_script(dir.path(), 3));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let started = std::time::Instant::now();
+        let probe = run_resolved(&exe, &args, &path, Duration::from_millis(700), 0).await;
+        assert!(matches!(probe, Probe::TimedOut));
+        assert!(
+            started.elapsed() < Duration::from_millis(1400),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_answers_in_time_runs_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, args) = script_call(&slow_script(dir.path(), 0));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        match run_resolved(&exe, &args, &path, Duration::from_secs(10), 1).await {
+            Probe::Ran(out) => assert!(String::from_utf8_lossy(&out.stdout).contains("done")),
+            _ => panic!("expected the script to run"),
+        }
     }
 
     #[cfg(windows)]
