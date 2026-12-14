@@ -296,7 +296,7 @@ pub async fn status() -> Result<Value, String> {
     let expected_index_path = expected_mcp_index_path(&s);
     let expected_api = expected_api_url(&s);
 
-    match cli_probe::run("claude", &["mcp", "get", "shardbrowser"], Duration::from_secs(10)).await {
+    match cli_probe::run("claude", &["mcp", "get", "shardbrowser"], Duration::from_secs(10), 0).await {
         cli_probe::Probe::NotFound => Ok(claude_absent_status(
             false,
             "claude_not_found",

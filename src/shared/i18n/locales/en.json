@@ -457,7 +457,7 @@
   "mcp.hermes.notRegistered": "Hermes has no shardbrowser MCP entry yet. Use the add command, then restart Hermes.",
   "mcp.hermes.notFound": "Hermes was not found on PATH. Install or open Hermes, then run the add command.",
   "mcp.hermes.unavailable": "Hermes could not be started to read its MCP configuration.",
-  "mcp.hermes.timeout": "Hermes did not answer within 10 seconds.",
+  "mcp.hermes.timeout": "Hermes did not answer in two 10-second tries.",
   "mcp.hermesIssueHint": "{issues}. Use *{action}*, restart Hermes, then run `health_check`.",
   "mcp.codexIssueHint": "{issues}. Use *{action}*, restart Codex, then run `health_check`.",
   "mcp.issue.disabled": "the entry is disabled",
