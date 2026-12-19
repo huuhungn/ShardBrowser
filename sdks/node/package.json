@@ -51,6 +51,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@lickle/lock": "^0.0.1",
     "patchright": "^1.49.0",
     "socks-proxy-agent": "^8.0.4",
     "undici": "^6.29.1"

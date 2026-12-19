@@ -133,21 +133,25 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
                     self.fail("two installers at once")
         with rt._install_lock(root, timeout=0.3):
             pass
-        self.assertFalse((root / ".install.lock").exists())
+        self.assertTrue((root / ".install.lock").exists())
+        with rt._install_lock(root):
+            with rt._install_lock(self.root(), timeout=0.1):
+                pass
 
     def test_a_killed_installer_does_not_leave_a_lock(self):
         import subprocess
-        holder = subprocess.Popen([sys.executable, "-c", f"import importlib.util,sys,time; s=importlib.util.spec_from_file_location('runtime_holder', {str(RUNTIME_PY)!r}); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); c=m._install_lock(m.Path('.')); c.__enter__(); print('ready', flush=True); time.sleep(30)"], stdout=subprocess.PIPE, text=True)
+        root = self.root()
+        holder = subprocess.Popen([sys.executable, "-c", f"import importlib.util,sys,time; s=importlib.util.spec_from_file_location('runtime_holder', {str(RUNTIME_PY)!r}); m=importlib.util.module_from_spec(s); sys.modules[s.name]=m; s.loader.exec_module(m); c=m._install_lock(m.Path({str(root)!r})); c.__enter__(); print('ready', flush=True); time.sleep(30)"], stdout=subprocess.PIPE, text=True)
         try:
             self.assertEqual(holder.stdout.readline().strip(), "ready")
             with self.assertRaises(RuntimeError):
-                with rt._install_lock(self.root(), timeout=0.1):
+                with rt._install_lock(root, timeout=0.1):
                     self.fail("two installers")
         finally:
             holder.kill()
             holder.wait()
             holder.stdout.close()
-        with rt._install_lock(self.root(), timeout=2):
+        with rt._install_lock(root, timeout=2):
             pass
 
     def test_failed_extraction_or_manifest_publication_keeps_the_old_engine(self):

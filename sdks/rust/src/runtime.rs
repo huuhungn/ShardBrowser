@@ -758,40 +758,42 @@ fn replace_manifest(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// OS-owned lock shared by all SDK installers on this host/network namespace.
-/// Local caches only. The fixed port also serializes different cache roots.
-struct InstallLock(std::net::TcpListener);
+/// Persistent cache-scoped OS lock; flock on Unix, LockFileEx on Windows.
+/// Never unlink the file: waiters must keep locking the same inode.
+struct InstallLock {
+    _file: fs::File,
+}
 
 impl InstallLock {
-    async fn acquire(_root: &Path) -> Result<Self> {
-        Self::acquire_with(std::time::Duration::from_secs(30)).await
+    async fn acquire(root: &Path) -> Result<Self> {
+        Self::acquire_with(root, std::time::Duration::from_secs(30)).await
     }
 
-    async fn acquire_with(timeout: std::time::Duration) -> Result<Self> {
+    async fn acquire_with(root: &Path, timeout: std::time::Duration) -> Result<Self> {
+        fs::create_dir_all(root)?;
+        let path = root.canonicalize()?.join(".install.lock");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
         let deadline = std::time::Instant::now() + timeout;
         loop {
-            match std::net::TcpListener::bind("127.0.0.1:47659") {
-                Ok(listener) => return Ok(Self(listener)),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-                    ) =>
-                {
+            match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() >= deadline {
-                        anyhow::bail!("another process is installing the engine (127.0.0.1:47659)");
+                        anyhow::bail!(
+                            "another process is installing the engine ({})",
+                            path.display()
+                        );
                     }
                 }
                 Err(error) => return Err(error.into()),
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-    }
-}
-
-impl Drop for InstallLock {
-    fn drop(&mut self) {
-        let _ = self.0.local_addr(); // keep the listener owned until this guard drops
     }
 }
 
@@ -982,16 +984,17 @@ mod tests {
 
     #[tokio::test]
     async fn the_install_lock_is_exclusive_and_released_on_drop() {
-        let first = InstallLock::acquire_with(std::time::Duration::from_secs(2))
+        let root = std::env::temp_dir().join(format!("shardx-lock-{:x}", rand::random::<u64>()));
+        let first = InstallLock::acquire_with(&root, std::time::Duration::from_secs(2))
             .await
             .unwrap();
         assert!(
-            InstallLock::acquire_with(std::time::Duration::from_millis(100))
+            InstallLock::acquire_with(&root, std::time::Duration::from_millis(100))
                 .await
                 .is_err()
         );
         drop(first);
-        let _next = InstallLock::acquire_with(std::time::Duration::from_secs(2))
+        let _next = InstallLock::acquire_with(&root, std::time::Duration::from_secs(2))
             .await
             .unwrap();
     }
@@ -1021,7 +1024,8 @@ mod tests {
     #[ignore = "subprocess helper for scripts/test-sdk-install-lock.py"]
     async fn install_lock_subprocess_probe() {
         let mode = std::env::var("SHARDX_LOCK_PROBE").unwrap();
-        let lock = InstallLock::acquire_with(std::time::Duration::from_millis(200)).await;
+        let root = PathBuf::from(std::env::var("SHARDX_LOCK_ROOT").unwrap());
+        let lock = InstallLock::acquire_with(&root, std::time::Duration::from_millis(200)).await;
         if mode == "hold" {
             let _held = lock.unwrap();
             fs::write(std::env::var("SHARDX_LOCK_READY").unwrap(), b"ready").unwrap();

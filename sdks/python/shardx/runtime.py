@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import socket
 import time
 import uuid
 import zipfile
@@ -634,27 +633,57 @@ class Runtime:
 
 @contextlib.contextmanager
 def _install_lock(root: Path, timeout: float = 30.0):
-    """OS-owned installer lock shared by all three SDKs on this host.
-    Local caches only: different containers/hosts must not share a cache.
-    The fixed loopback port serializes installs even for different cache roots.
+    """Persistent cache-scoped OS lock: flock on Unix, LockFileEx on Windows.
+    Never unlink this file: waiters must keep locking the same inode.
     """
-    del root
+    root.mkdir(parents=True, exist_ok=True)
+    path = root.resolve() / ".install.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     deadline = time.monotonic() + timeout
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    try:
         if sys.platform == "win32":
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        while True:
-            try:
-                listener.bind(("127.0.0.1", 47659))
-                listener.listen(1)
-                break
-            except OSError as error:
-                if error.errno not in (48, 98, 10048, 10013, 13):
-                    raise
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("another process is installing the engine (127.0.0.1:47659)") from error
-                time.sleep(0.1)
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+
+            class Overlapped(ctypes.Structure):
+                _fields_ = [("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t),
+                            ("Offset", wintypes.DWORD), ("OffsetHigh", wintypes.DWORD),
+                            ("hEvent", wintypes.HANDLE)]
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.LockFileEx.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                         wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(Overlapped)]
+            kernel.LockFileEx.restype = wintypes.BOOL
+            handle = msvcrt.get_osfhandle(fd)
+            overlapped = Overlapped()
+
+            def acquire():
+                # Exclusive, nonblocking, whole-file range [0, 2**64-1).
+                if kernel.LockFileEx(handle, 3, 0, 0xffffffff, 0xffffffff, ctypes.byref(overlapped)):
+                    return True
+                error = ctypes.get_last_error()
+                if error == 33:  # ERROR_LOCK_VIOLATION
+                    return False
+                raise ctypes.WinError(error)
+        else:
+            import fcntl
+
+            def acquire():
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return True
+                except BlockingIOError:
+                    return False
+
+        while not acquire():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"another process is installing the engine ({path})")
+            time.sleep(0.1)
         yield
+    finally:
+        # Closing the owning descriptor releases the OS lock, including on death.
+        os.close(fd)
 
 
 def _check_sha256(key: str, expected: Optional[str], actual: str, tmp: Path) -> None:

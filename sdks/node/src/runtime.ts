@@ -2,7 +2,7 @@
 // library from the ProxyShard CDN, extract into a per-user cache dir,
 // place Widevine inside the engine bundle, remember etags so subsequent
 // runs are zero-network. Mirrors src-tauri/src/runtime.rs in the launcher.
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir, platform as osPlatform, arch as osArch } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createServer } from "node:net";
+import { Lock, tryOpenLock } from "@lickle/lock";
 
 export const PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
 export const CHROMIUM_VERSION = "159.0.8154.58";
@@ -561,27 +561,17 @@ export class Runtime {
 /** Only the bytes the manifest names are extracted. An archive the manifest
  *  has no hash for (or no manifest at all) is refused too: the bucket is not
  *  this fork's, and the engine runs with every profile's cookies. */
-/** OS-owned installer lock shared by all SDKs on this host. Local caches only:
- *  different containers/hosts must not share a cache. The fixed loopback port
- *  also serializes installs targeting different cache roots. */
-export async function acquireInstallLock(_root: string, timeoutMs = 30_000): Promise<() => Promise<void>> {
+/** Persistent cache-scoped OS lock. Whole-file flock on Unix, LockFileEx on
+ *  Windows, matching Python and Rust. Never unlink the file on release. */
+export async function acquireInstallLock(root: string, timeoutMs = 30_000): Promise<() => Promise<void>> {
+  mkdirSync(root, { recursive: true });
+  const lock = join(realpathSync(root), ".install.lock");
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const listener = createServer((socket) => socket.destroy());
-    try {
-      await new Promise<void>((resolve, reject) => {
-        listener.once("error", reject);
-        listener.listen({ host: "127.0.0.1", port: 47659, exclusive: true }, () => {
-          listener.removeListener("error", reject);
-          resolve();
-        });
-      });
-      return () => new Promise<void>((resolve, reject) => listener.close((e) => e ? reject(e) : resolve()));
-    } catch (e) {
-      if (!["EADDRINUSE", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      if (Date.now() >= deadline) throw new Error("another process is installing the engine (127.0.0.1:47659)");
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    const guard = await tryOpenLock(lock, Lock.Exclusive);
+    if (guard) return () => guard.drop();
+    if (Date.now() >= deadline) throw new Error(`another process is installing the engine (${lock})`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
 

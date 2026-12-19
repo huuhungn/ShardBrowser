@@ -20,7 +20,7 @@ m = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = m
 spec.loader.exec_module(m)
 try:
-    with m._install_lock(pathlib.Path('.'), timeout=0.2):
+    with m._install_lock(pathlib.Path(sys.argv[4]), timeout=0.2):
         if sys.argv[2] == 'hold':
             pathlib.Path(sys.argv[3]).write_text('ready')
             time.sleep(60)
@@ -32,7 +32,7 @@ NODE = """
 import {writeFileSync} from 'node:fs';
 const {acquireInstallLock} = await import(process.argv[1]);
 let release;
-try { release = await acquireInstallLock('.', 200); }
+try { release = await acquireInstallLock(process.argv[4], 200); }
 catch { console.log('SHARDX_LOCK_BLOCKED'); process.exit(0); }
 if (process.argv[2] === 'hold') {
   writeFileSync(process.argv[3], 'ready');
@@ -60,9 +60,12 @@ def main():
             "Rust": [binary, "runtime::tests::install_lock_subprocess_probe", "--exact", "--ignored", "--nocapture"],
         }
 
-        def command(language, mode):
-            env = dict(os.environ, SHARDX_LOCK_PROBE=mode, SHARDX_LOCK_READY=str(ready))
-            args = commands[language] + ([] if language == "Rust" else [mode, str(ready)])
+        cache = Path(scratch) / "cache"
+        other = Path(scratch) / "independent"
+
+        def command(language, mode, root=cache):
+            env = dict(os.environ, SHARDX_LOCK_PROBE=mode, SHARDX_LOCK_READY=str(ready), SHARDX_LOCK_ROOT=str(root))
+            args = commands[language] + ([] if language == "Rust" else [mode, str(ready), str(root)])
             return args, env
 
         checks = 0
@@ -83,7 +86,12 @@ def main():
                     probe = subprocess.run(args, env=env, capture_output=True, text=True, timeout=10, check=True)
                     assert "SHARDX_LOCK_BLOCKED" in probe.stdout, (holder_language, waiter_language, probe.stdout, probe.stderr)
                     checks += 1
-                    print(f"PASS {holder_language} blocks {waiter_language}")
+                    print(f"PASS {holder_language} blocks {waiter_language} on the same cache")
+                    args, env = command(waiter_language, "probe", other)
+                    independent = subprocess.run(args, env=env, capture_output=True, text=True, timeout=10, check=True)
+                    assert "SHARDX_LOCK_ACQUIRED" in independent.stdout, (holder_language, waiter_language, independent.stdout, independent.stderr)
+                    checks += 1
+                    print(f"PASS {waiter_language} acquires an independent cache while {holder_language} holds its cache")
             finally:
                 holder.kill()
                 holder.communicate(timeout=10)
@@ -93,6 +101,7 @@ def main():
                 assert "SHARDX_LOCK_ACQUIRED" in probe.stdout, (holder_language, waiter_language, probe.stdout, probe.stderr)
                 checks += 1
                 print(f"PASS {waiter_language} acquires after {holder_language} is killed")
+        assert (cache / ".install.lock").exists(), "lock file must never be unlinked"
         print(f"{checks} cross-process checks passed")
 
 
