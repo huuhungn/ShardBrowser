@@ -371,16 +371,14 @@ impl Runtime {
     /// Build stamp on disk: `<engine>/shardx-build` when the archive ships one,
     /// else what was recorded at install time.
     fn installed_engine_build(&self, local: &Manifest) -> Option<String> {
+        self.installed_engine_build_at(local, &self.engine_root.lock().unwrap())
+    }
+
+    fn installed_engine_build_at(&self, local: &Manifest, root: &Path) -> Option<String> {
         self.spec
             .binary_subpath
             .first()
-            .map(|dir| {
-                self.engine_root
-                    .lock()
-                    .unwrap()
-                    .join(dir)
-                    .join("shardx-build")
-            })
+            .map(|dir| root.join(dir).join("shardx-build"))
             .and_then(|p| fs::read_to_string(p).ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -389,7 +387,7 @@ impl Runtime {
 
     /// Chromium version, `engine_build`, or the archive hash — any one of them
     /// means the engine moved. An unknown local value is not a mismatch.
-    fn engine_outdated(&self, local: &Manifest, remote: &RemoteManifest) -> bool {
+    fn engine_outdated_at(&self, local: &Manifest, remote: &RemoteManifest, root: &Path) -> bool {
         let version_moved = remote
             .chromium_version
             .as_deref()
@@ -399,7 +397,7 @@ impl Runtime {
             _ => false,
         };
         let build_moved = differs(
-            self.installed_engine_build(local),
+            self.installed_engine_build_at(local, root),
             remote.engine_build.as_deref(),
         );
         let hash_moved = differs(
@@ -464,7 +462,9 @@ impl Runtime {
         // never lands.
         if self.installed()
             && remote.engine_build.is_some()
-            && self.installed_engine_build(&local).is_none()
+            && self
+                .installed_engine_build_at(&local, &candidate_root)
+                .is_none()
         {
             local.installed_engine_build = remote.engine_build.clone();
         }
@@ -473,9 +473,10 @@ impl Runtime {
             .spec
             .binary_subpath
             .iter()
-            .fold(candidate_root, |p, s| p.join(s));
-        let need_browser =
-            force || !candidate_binary.is_file() || self.engine_outdated(&local, &remote);
+            .fold(candidate_root.clone(), |p, s| p.join(s));
+        let need_browser = force
+            || !candidate_binary.is_file()
+            || self.engine_outdated_at(&local, &remote, &candidate_root);
         if need_browser || (self.spec.widevine.is_some() && local.widevine_etag.is_none()) {
             let generation = format!("{:032x}", rand::random::<u128>());
             let staging = self.root.join(format!(".engine-{generation}"));
@@ -993,6 +994,27 @@ mod tests {
         let _next = InstallLock::acquire_with(std::time::Duration::from_secs(2))
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn update_detection_uses_the_candidate_generation_build() {
+        let root =
+            std::env::temp_dir().join(format!("shardx-candidate-{:x}", rand::random::<u64>()));
+        let runtime = Runtime::new(Some(root.clone()), None, None).unwrap();
+        let candidate = root.join("candidate");
+        let engine = candidate.join(&runtime.spec.binary_subpath[0]);
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("shardx-build"), "2").unwrap();
+        let local = Manifest {
+            installed_engine_build: Some("1".into()),
+            ..Default::default()
+        };
+        let remote = RemoteManifest {
+            engine_build: Some("2".into()),
+            ..Default::default()
+        };
+        assert!(!runtime.engine_outdated_at(&local, &remote, &candidate));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
