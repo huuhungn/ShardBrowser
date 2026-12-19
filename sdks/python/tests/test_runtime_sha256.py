@@ -5,9 +5,11 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import os
 import shutil
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
@@ -109,6 +111,60 @@ class InstallChecksSha256(unittest.TestCase):
         self.assertIsNone(error)
         self.assertTrue(extracted)
         self.assertFalse(kept, "a verified engine replaces the old tree")
+
+
+class InstallIsSafeAcrossProcesses(unittest.TestCase):
+    def root(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        return root
+
+    def test_a_second_installer_waits_and_then_gives_up(self):
+        root = self.root()
+        with rt._install_lock(root):
+            with self.assertRaises(RuntimeError):
+                with rt._install_lock(root, timeout=0.3):
+                    self.fail("two installers at once")
+        with rt._install_lock(root, timeout=0.3):
+            pass
+        self.assertFalse((root / ".install.lock").exists())
+
+    def test_a_lock_left_by_a_crashed_installer_is_taken_over(self):
+        root = self.root()
+        lock = root / ".install.lock"
+        lock.write_text("")
+        old = time.time() - 3600
+        os.utime(lock, (old, old))
+        with rt._install_lock(root, timeout=0.3):
+            pass
+
+    def test_every_download_writes_its_own_temporary_file(self):
+        root = self.root()
+        body = zip_bytes()
+        spec = rt.host_spec()
+        seen = []
+
+        class Recording(_Response):
+            def iter_bytes(self, chunk_size=1 << 16):
+                seen.append(sorted(p.name for p in root.glob(".*.tmp")))
+                yield self._body
+
+        fake = FakeHttpx(body, [spec.browser.key], hashlib.sha256(body).hexdigest())
+        fake.stream = contextlib.contextmanager(
+            lambda method, url, **_: (yield Recording(body=body)))
+        real = rt.httpx
+        rt.httpx = fake
+        try:
+            hashes = {spec.browser.key: hashlib.sha256(body).hexdigest()}
+            runtime = rt.Runtime(cache_dir=root)
+            runtime._download_and_extract(spec.browser, root, hashes)
+            runtime._download_and_extract(spec.browser, root, hashes)
+        finally:
+            rt.httpx = real
+        first, second = seen
+        self.assertEqual(len(first), 1)
+        self.assertNotEqual(first[0], f".{spec.browser.key}.tmp")
+        self.assertNotEqual(first, second)
 
 
 if __name__ == "__main__":

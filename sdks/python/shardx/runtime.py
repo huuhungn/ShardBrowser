@@ -4,6 +4,7 @@ inside the engine bundle, and remember etags so subsequent runs are
 zero-network. Mirrors src-tauri/src/runtime.rs in the launcher."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -421,9 +424,17 @@ class Runtime:
     def install(self, force: bool = False) -> None:
         """Idempotent — re-checks remote etag, skips when nothing changed.
         Within a single process, subsequent calls are no-ops unless `force=True`.
+        One installer at a time per cache dir, across processes.
         """
         if self._checked_in_process and not force:
             return
+        self.root.mkdir(parents=True, exist_ok=True)
+        with _install_lock(self.root):
+            self._install_locked(force)
+
+    def _install_locked(self, force: bool) -> None:
+        # Read the manifest only now: a process that held the lock before us
+        # may have installed what we came for.
         local = self._load_manifest()
         manifest = self._fetch_manifest()
         remote = manifest.get("archives") if isinstance(manifest.get("archives"), dict) else {}
@@ -514,8 +525,11 @@ class Runtime:
                               replaces: Optional[Path] = None) -> str:
         """`replaces`: a tree the archive supersedes, removed once the archive is verified."""
         url = f"{PUB_BASE}/{arch.key}"
-        tmp = dest / f".{arch.key}.tmp"
+        tmp = dest / f".{arch.key}.{uuid.uuid4().hex}.tmp"
         tmp.parent.mkdir(parents=True, exist_ok=True)
+        # Leftovers of a failed install; the install lock means none is in use.
+        for stale in dest.glob(f".{arch.key}.*.tmp"):
+            stale.unlink(missing_ok=True)
         etag = ""
         digest = hashlib.sha256()
         with httpx.stream("GET", url, timeout=None, follow_redirects=True) as r:
@@ -598,6 +612,34 @@ class Runtime:
             if p.suffix == ".json":
                 shutil.copy(p, self.fingerprints_dir / p.name)
         shutil.rmtree(staging, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def _install_lock(root: Path, timeout: float = 1800.0, stale: float = 1800.0):
+    """Cross-process lock: an exclusive-create `.install.lock` in `root`, the
+    same file in the Python, Node and Rust SDKs. shortcut: a lock older than
+    `stale` seconds is taken for a crashed installer's and stolen; upgrade to a
+    heartbeat if a single install can legitimately run longer."""
+    lock = root / ".install.lock"
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > stale:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"another process is installing the engine ({lock})")
+            time.sleep(0.25)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def _check_sha256(key: str, expected: Optional[str], actual: str, tmp: Path) -> None:

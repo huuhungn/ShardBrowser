@@ -7,13 +7,13 @@
 // keeps working with no zip dependency in the tree at all.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { createHash } from "node:crypto";
 
-import { extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
+import { acquireInstallLock, extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
 
 /** Minimal STORED-method zip writer: entries are `[name, contents]`. Names are
  *  written verbatim, which is what lets us emit a traversal path. */
@@ -204,4 +204,42 @@ test("install extracts only archives whose SHA-256 the manifest names", async (t
   assert.equal(right.error, null);
   assert.equal(right.extracted, true);
   assert.equal(right.kept, false, "a verified engine replaces the old tree");
+});
+
+test("the install lock admits one installer at a time and recovers from a crashed one", async (t) => {
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const release = await acquireInstallLock(root);
+  await assert.rejects(acquireInstallLock(root, 300), /another process is installing/);
+  release();
+  (await acquireInstallLock(root, 300))();
+  assert.equal(existsSync(join(root, ".install.lock")), false);
+
+  // A lock a crashed installer left behind is taken over once it is stale.
+  writeFileSync(join(root, ".install.lock"), "");
+  utimesSync(join(root, ".install.lock"), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+  (await acquireInstallLock(root, 300, 1000))();
+});
+
+test("two installers started together both finish and leave no temporary file", async (t) => {
+  const zip = buildZip([["marker.txt", "engine"]]);
+  const hash = createHash("sha256").update(zip).digest("hex");
+  const spec = hostSpec();
+  const keys = [spec.browser.key, spec.widevine?.key, FINGERPRINTS_ARCHIVE.key].filter(Boolean);
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => url === MANIFEST_URL
+    ? new Response(JSON.stringify({
+      archives: Object.fromEntries(keys.map((key) => [key, "etag"])),
+      sha256: Object.fromEntries(keys.map((key) => [key, hash])),
+    }))
+    : new Response(zip, { headers: { etag: '"etag"' } });
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await Promise.all([
+    new Runtime({ cacheDir: root }).install({ force: true }),
+    new Runtime({ cacheDir: root }).install({ force: true }),
+  ]);
+  assert.equal(existsSync(join(root, "marker.txt")), true);
+  assert.deepEqual(readdirSync(root).filter((name) => name.endsWith(".tmp") || name === ".install.lock"), []);
 });

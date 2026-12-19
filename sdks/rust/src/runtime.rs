@@ -401,10 +401,19 @@ impl Runtime {
 
     /// Ensure the engine + Widevine + fingerprints are present and current.
     /// Cheap no-op after the first successful call in-process unless `force`.
+    /// One installer at a time per cache dir, across processes.
     pub async fn install(&self, force: bool) -> Result<()> {
         if self.checked.load(Ordering::Relaxed) && !force {
             return Ok(());
         }
+        fs::create_dir_all(&self.root)?;
+        let _lock = InstallLock::acquire(&self.root).await?;
+        self.install_locked(force).await
+    }
+
+    async fn install_locked(&self, force: bool) -> Result<()> {
+        // Read the manifest only now: a process that held the lock before us
+        // may have installed what we came for.
         let mut local = self.load_manifest();
         let remote = fetch_manifest().await;
         // Remember the engine version + grease so launch can normalise profiles.
@@ -522,7 +531,19 @@ impl Runtime {
         use sha2::Digest;
         let url = format!("{PUB_BASE}/{}", archive.key);
         fs::create_dir_all(dest)?;
-        let tmp = dest.join(format!(".{}.tmp", archive.key));
+        let tmp = dest.join(format!(
+            ".{}.{:032x}.tmp",
+            archive.key,
+            rand::random::<u128>()
+        ));
+        // Leftovers of a failed install; the install lock means none is in use.
+        let prefix = format!(".{}.", archive.key);
+        for entry in fs::read_dir(dest)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(".tmp") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
 
         let mut resp = reqwest::Client::new()
             .get(&url)
@@ -652,6 +673,64 @@ struct RemoteManifest {
 /// Only the bytes the manifest names are extracted. An archive the manifest has
 /// no hash for (or no manifest at all) is refused too: the bucket is not the
 /// manifest owner's, and the engine runs with every profile's cookies.
+/// Cross-process lock: an exclusive-create `.install.lock` in `root`, the same
+/// file in the Python, Node and Rust SDKs. shortcut: a lock older than `stale`
+/// is taken for a crashed installer's and stolen; upgrade to a heartbeat if a
+/// single install can legitimately run longer.
+struct InstallLock(PathBuf);
+
+impl InstallLock {
+    async fn acquire(root: &Path) -> Result<Self> {
+        Self::acquire_with(
+            root,
+            std::time::Duration::from_secs(1800),
+            std::time::Duration::from_secs(1800),
+        )
+        .await
+    }
+
+    async fn acquire_with(
+        root: &Path,
+        timeout: std::time::Duration,
+        stale: std::time::Duration,
+    ) -> Result<Self> {
+        let path = root.join(".install.lock");
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e).with_context(|| format!("create {}", path.display())),
+            }
+            match fs::metadata(&path).and_then(|m| m.modified()) {
+                Ok(t) if t.elapsed().is_ok_and(|age| age > stale) => {
+                    let _ = fs::remove_file(&path);
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // just released
+                _ => {}
+            }
+            if std::time::Instant::now() > deadline {
+                anyhow::bail!(
+                    "another process is installing the engine ({})",
+                    path.display()
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }
+}
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 fn check_sha256(key: &str, expected: Option<&String>, actual: &str) -> Result<()> {
     match expected {
         Some(e) if e.eq_ignore_ascii_case(actual) => Ok(()),
@@ -835,6 +914,28 @@ mod tests {
         assert!(wrong.to_string().contains("does not match"), "{wrong}");
         let none = check_sha256("a.zip", None, &hash).unwrap_err();
         assert!(none.to_string().contains("no SHA-256"), "{none}");
+    }
+
+    #[tokio::test]
+    async fn the_install_lock_admits_one_installer_and_recovers_from_a_crashed_one() {
+        use std::time::Duration;
+        let root = std::env::temp_dir().join(format!("shardx-lock-{:x}", rand::random::<u64>()));
+        fs::create_dir_all(&root).unwrap();
+        let (short, hour) = (Duration::from_millis(300), Duration::from_secs(3600));
+
+        let held = InstallLock::acquire_with(&root, short, hour).await.unwrap();
+        let second = InstallLock::acquire_with(&root, short, hour).await;
+        assert!(second.is_err(), "two installers at once");
+        drop(held);
+        assert!(!root.join(".install.lock").exists());
+
+        // A lock a crashed installer left behind is taken over once it is stale.
+        fs::write(root.join(".install.lock"), b"").unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let taken = InstallLock::acquire_with(&root, short, Duration::from_millis(10)).await;
+        assert!(taken.is_ok());
+        drop(taken);
+        let _ = fs::remove_dir_all(&root);
     }
 
     // host_spec() is the per-platform archive/layout table. Each runner must

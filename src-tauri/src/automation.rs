@@ -164,15 +164,7 @@ fn write_atomic(path: &Path, body: &[u8]) -> Result<()> {
 }
 
 fn read_db() -> Result<Db> {
-    let path = store::automation_path()?;
-    if !path.exists() {
-        return Ok(Db::default());
-    }
-    let raw = fs::read_to_string(&path)?;
-    if raw.trim().is_empty() {
-        return Ok(Db::default());
-    }
-    Ok(serde_json::from_str(&raw).unwrap_or_default())
+    store::read_json_or_default(&store::automation_path()?)
 }
 
 fn write_db(db: &Db) -> Result<()> {

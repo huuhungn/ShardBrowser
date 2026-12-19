@@ -3,7 +3,6 @@ use crate::{settings, store};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -112,17 +111,12 @@ pub struct ProxyStore {
 }
 
 pub fn load() -> Result<ProxyStore> {
-    let path = store::proxies_path()?;
-    if !path.exists() {
-        return Ok(ProxyStore::default());
-    }
-    let body = fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&body).unwrap_or_default())
+    store::read_json_or_default(&store::proxies_path()?)
 }
 
 fn save(s: &ProxyStore) -> Result<()> {
     let body = serde_json::to_string_pretty(s)?;
-    fs::write(store::proxies_path()?, body)?;
+    crate::profile::atomic_write(&store::proxies_path()?, body.as_bytes())?;
     Ok(())
 }
 
@@ -1133,17 +1127,12 @@ fn history_path() -> Result<PathBuf> {
 }
 
 fn load_history() -> Result<HistoryStore> {
-    let path = history_path()?;
-    if !path.exists() {
-        return Ok(HistoryStore::default());
-    }
-    let body = fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&body).unwrap_or_default())
+    store::read_json_or_default(&history_path()?)
 }
 
 fn save_history(s: &HistoryStore) -> Result<()> {
     let body = serde_json::to_string_pretty(s)?;
-    fs::write(history_path()?, body)?;
+    crate::profile::atomic_write(&history_path()?, body.as_bytes())?;
     Ok(())
 }
 
@@ -1541,6 +1530,38 @@ mod tests {
         assert!(empty.unwrap().is_none(), "an empty id is no proxy");
         assert_eq!(found.unwrap().unwrap().id, kept.id);
         assert_eq!(inline.unwrap().unwrap().username, "inline");
+    }
+
+    #[test]
+    fn a_corrupt_proxy_store_is_kept_and_reported_not_read_as_empty() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let path = store::proxies_path().unwrap();
+        std::fs::write(&path, br#"{"proxies":[{"id":"a""#).unwrap();
+        let loaded = load();
+        let added = upsert(entry("new", "secret"));
+        store::set_config_root(None);
+
+        let error = format!("{:#}", loaded.unwrap_err());
+        assert!(errcode::has_code(&error, "store.corrupt"), "{error}");
+        assert!(
+            added.is_ok(),
+            "the store is empty again once it is set aside"
+        );
+        let aside: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(
+            std::fs::read(&aside[0]).unwrap(),
+            br#"{"proxies":[{"id":"a""#,
+            "the damaged bytes must survive"
+        );
     }
 
     /// A one-connection SOCKS5 server on loopback: no-auth greeting, then

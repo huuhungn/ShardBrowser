@@ -1233,6 +1233,7 @@
   "storage.networkVolume": "The data folder {path} is on a network share. ShardX keeps its data on a local NTFS disk only; move the folder to a drive of this computer.",
   "storage.unsupportedVolume": "The data folder {path} is on a {filesystem} volume. ShardX keeps its data on a local NTFS disk only; move the folder to an NTFS drive of this computer.",
   "storage.volumeUnreadable": "ShardX could not check the disk that holds {path} ({detail}), so it will not keep data there.",
+  "store.corrupt": "A saved data file could not be read, so ShardX set it aside as {path} instead of overwriting it. Restore or repair that file, then try again.",
   "sync.clickToBringBackIntoTheGroup": "Click to bring back into the group",
   "sync.clickToHoldOut": "Click to hold out",
   "sync.closeEveryWindowInTheGroup": "Close every window in the group",

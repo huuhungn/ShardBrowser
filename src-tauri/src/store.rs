@@ -257,6 +257,35 @@ pub fn psapi_path() -> Result<PathBuf> {
     Ok(config_root()?.join("psapi.json"))
 }
 
+/// Reads a JSON store file. A missing or empty file is the default value. A
+/// file that does not parse is moved aside as `<name>.corrupt-<unix secs>` and
+/// reported, so the next save cannot overwrite the only copy of the data.
+pub fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let body = match std::fs::read_to_string(path) {
+        Ok(body) => body,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let json = body.trim_start_matches('\u{feff}');
+    if json.trim().is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_str(json).map_err(|_| {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".corrupt-{secs}"));
+        let aside = PathBuf::from(name);
+        // Even if the rename fails the file is still on disk untouched.
+        let _ = std::fs::rename(path, &aside);
+        anyhow::anyhow!(crate::errcode::code_with(
+            "store.corrupt",
+            &[("path", &aside.display().to_string())]
+        ))
+    })
+}
+
 /// Refuses `dir` unless it is on a local NTFS volume (ADR 0002 Q-30; plan
 /// L2335: the durability harness holds on supported filesystems only, and a
 /// network share fails closed). Off Windows every directory passes.

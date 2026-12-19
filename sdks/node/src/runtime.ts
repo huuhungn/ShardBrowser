@@ -9,7 +9,7 @@ import { join, dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export const PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
 export const CHROMIUM_VERSION = "159.0.8154.58";
@@ -301,9 +301,21 @@ export class Runtime {
 
   // ---- install ----
 
+  /** One installer at a time per cache dir, across processes. */
   async install(opts: { force?: boolean } = {}): Promise<void> {
-    const force = !!opts.force;
-    if (this._checkedInProcess && !force) return;
+    if (this._checkedInProcess && !opts.force) return;
+    mkdirSync(this.root, { recursive: true });
+    const release = await acquireInstallLock(this.root);
+    try {
+      await this.installLocked(!!opts.force);
+    } finally {
+      release();
+    }
+  }
+
+  private async installLocked(force: boolean): Promise<void> {
+    // Read the manifest only now: a process that held the lock before us may
+    // have installed what we came for.
     const local = this.loadManifest();
     const remote = await this.fetchManifest();
     // Remember the engine version + grease so launch can normalise profiles.
@@ -407,7 +419,11 @@ export class Runtime {
   ): Promise<string> {
     const url = `${PUB_BASE}/${arch.key}`;
     mkdirSync(dest, { recursive: true });
-    const tmp = join(dest, `.${arch.key}.tmp`);
+    const tmp = join(dest, `.${arch.key}.${randomUUID()}.tmp`);
+    // Leftovers of a failed install; the install lock means none is in use.
+    for (const name of readdirSync(dest)) {
+      if (name.startsWith(`.${arch.key}.`) && name.endsWith(".tmp")) rmSync(join(dest, name), { force: true });
+    }
 
     const r = await fetch(url);
     if (!r.ok || !r.body) throw new Error(`download ${arch.key}: HTTP ${r.status}`);
@@ -511,6 +527,30 @@ export class Runtime {
 /** Only the bytes the manifest names are extracted. An archive the manifest
  *  has no hash for (or no manifest at all) is refused too: the bucket is not
  *  this fork's, and the engine runs with every profile's cookies. */
+/** Cross-process lock: an exclusive-create `.install.lock` in `root`, the same
+ *  file in the Python, Node and Rust SDKs. shortcut: a lock older than `staleMs`
+ *  is taken for a crashed installer's and stolen; upgrade to a heartbeat if a
+ *  single install can legitimately run longer. Returns the release function. */
+export async function acquireInstallLock(root: string, timeoutMs = 1_800_000, staleMs = 1_800_000): Promise<() => void> {
+  const lock = join(root, ".install.lock");
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      return () => rmSync(lock, { force: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > staleMs) { rmSync(lock, { force: true }); continue; }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // just released
+    }
+    if (Date.now() > deadline) throw new Error(`another process is installing the engine (${lock})`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 function checkSha256(key: string, expected: string | undefined, actual: string, tmp: string): void {
   if (expected && expected.toLowerCase() === actual) return;
   rmSync(tmp, { force: true });
