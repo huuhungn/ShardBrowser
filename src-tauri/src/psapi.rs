@@ -13,7 +13,6 @@ use crate::store;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs;
 
 const BASE: &str = "https://user-api.proxyshard.com";
 
@@ -24,16 +23,14 @@ pub struct PsConfig {
 }
 
 pub fn load() -> Result<PsConfig> {
-    let path = store::psapi_path()?;
-    if !path.exists() {
-        return Ok(PsConfig::default());
-    }
-    let body = fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&body).unwrap_or_default())
+    store::read_json_or_default(&store::psapi_path()?)
 }
 
 fn save(c: &PsConfig) -> Result<()> {
-    fs::write(store::psapi_path()?, serde_json::to_string_pretty(c)?)?;
+    crate::profile::atomic_write(
+        &store::psapi_path()?,
+        serde_json::to_string_pretty(c)?.as_bytes(),
+    )?;
     Ok(())
 }
 

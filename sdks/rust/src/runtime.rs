@@ -132,8 +132,10 @@ pub fn default_cache_dir() -> PathBuf {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Manifest {
+    #[serde(default)]
+    engine_generation: Option<String>,
     browser_etag: Option<String>,
     widevine_etag: Option<String>,
     fingerprints_etag: Option<String>,
@@ -171,6 +173,9 @@ pub fn linux_proxy_crashes(version: &str, build: Option<&str>) -> bool {
 pub struct Runtime {
     pub root: PathBuf,
     pub spec: HostSpec,
+    pub(crate) engine_selection: tokio::sync::RwLock<()>,
+    engine_root: std::sync::Mutex<PathBuf>,
+    installed_manifest: std::sync::Mutex<Manifest>,
     profiles_override: Option<PathBuf>,
     progress: Option<ProgressCb>,
     checked: AtomicBool,
@@ -197,9 +202,17 @@ impl Runtime {
     ) -> Result<Self> {
         let root = cache_dir.unwrap_or_else(default_cache_dir);
         fs::create_dir_all(&root).with_context(|| format!("create cache dir {root:?}"))?;
+        let manifest: Manifest = fs::read(root.join("manifest.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let engine_root = generation_root(&root, &manifest)?;
         Ok(Self {
+            engine_root: std::sync::Mutex::new(engine_root),
+            installed_manifest: std::sync::Mutex::new(manifest),
             root,
             spec: host_spec()?,
+            engine_selection: tokio::sync::RwLock::new(()),
             profiles_override: profiles_dir,
             progress,
             checked: AtomicBool::new(false),
@@ -252,7 +265,11 @@ impl Runtime {
 
     /// The engine on disk as (Chromium version, engine build), from what the install recorded.
     pub fn installed_engine(&self) -> Option<(String, Option<String>)> {
-        let local = self.load_manifest();
+        let local = if self.checked.load(Ordering::Relaxed) {
+            self.installed_manifest.lock().unwrap().clone()
+        } else {
+            self.load_manifest()
+        };
         Some((
             self.effective_installed_version(&local)?,
             self.installed_engine_build(&local),
@@ -264,7 +281,7 @@ impl Runtime {
     }
 
     pub fn binary_path(&self) -> PathBuf {
-        let mut p = self.root.clone();
+        let mut p = self.engine_root.lock().unwrap().clone();
         for seg in &self.spec.binary_subpath {
             p.push(seg);
         }
@@ -298,7 +315,9 @@ impl Runtime {
         #[cfg(target_os = "macos")]
         {
             let versions = self
-                .root
+                .engine_root
+                .lock()
+                .unwrap()
                 .join("ShardX-Mac-arm64")
                 .join("ShardX.app")
                 .join("Contents")
@@ -317,7 +336,7 @@ impl Runtime {
         {
             // Only accept a `<version>.manifest` whose stem parses as a version,
             // so a stray/leftover manifest can't pin a bogus version.
-            for ent in fs::read_dir(self.root.join("ShardX-Windows"))
+            for ent in fs::read_dir(self.engine_root.lock().unwrap().join("ShardX-Windows"))
                 .ok()?
                 .flatten()
             {
@@ -352,10 +371,14 @@ impl Runtime {
     /// Build stamp on disk: `<engine>/shardx-build` when the archive ships one,
     /// else what was recorded at install time.
     fn installed_engine_build(&self, local: &Manifest) -> Option<String> {
+        self.installed_engine_build_at(local, &self.engine_root.lock().unwrap())
+    }
+
+    fn installed_engine_build_at(&self, local: &Manifest, root: &Path) -> Option<String> {
         self.spec
             .binary_subpath
             .first()
-            .map(|dir| self.root.join(dir).join("shardx-build"))
+            .map(|dir| root.join(dir).join("shardx-build"))
             .and_then(|p| fs::read_to_string(p).ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -364,7 +387,7 @@ impl Runtime {
 
     /// Chromium version, `engine_build`, or the archive hash — any one of them
     /// means the engine moved. An unknown local value is not a mismatch.
-    fn engine_outdated(&self, local: &Manifest, remote: &RemoteManifest) -> bool {
+    fn engine_outdated_at(&self, local: &Manifest, remote: &RemoteManifest, root: &Path) -> bool {
         let version_moved = remote
             .chromium_version
             .as_deref()
@@ -374,7 +397,7 @@ impl Runtime {
             _ => false,
         };
         let build_moved = differs(
-            self.installed_engine_build(local),
+            self.installed_engine_build_at(local, root),
             remote.engine_build.as_deref(),
         );
         let hash_moved = differs(
@@ -395,34 +418,37 @@ impl Runtime {
     }
 
     fn save_manifest(&self, m: &Manifest) -> Result<()> {
-        fs::write(self.manifest_path(), serde_json::to_string_pretty(m)?)?;
-        Ok(())
+        let tmp = self
+            .root
+            .join(format!(".manifest.{:032x}.tmp", rand::random::<u128>()));
+        let result = (|| -> Result<()> {
+            fs::write(&tmp, serde_json::to_vec_pretty(m)?)?;
+            replace_manifest(&tmp, &self.manifest_path())
+        })();
+        let _ = fs::remove_file(tmp);
+        result
     }
 
     /// Ensure the engine + Widevine + fingerprints are present and current.
     /// Cheap no-op after the first successful call in-process unless `force`.
+    /// One installer at a time per cache dir, across processes.
     pub async fn install(&self, force: bool) -> Result<()> {
         if self.checked.load(Ordering::Relaxed) && !force {
             return Ok(());
         }
-        let mut local = self.load_manifest();
+        let _selection = self.engine_selection.write().await;
+        // Fetched before the lock: a slow network must not hold other installers.
         let remote = fetch_manifest().await;
-        // Remember the engine version + grease so launch can normalise profiles.
-        *self.engine_version.lock().unwrap() = remote
-            .chromium_version
-            .clone()
-            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
-        *self.grease.lock().unwrap() = (remote.grease_brand.clone(), remote.grease_version.clone());
-        *self.tls.lock().unwrap() = remote.tls.clone();
-        *self.android_version.lock().unwrap() = remote
-            .android_chromium_version
-            .clone()
-            .or_else(|| local.installed_android_chromium_version.clone());
-        *self.desktop_versions.lock().unwrap() = remote
-            .desktop_chromium_versions
-            .clone()
-            .or_else(|| local.installed_desktop_chromium_versions.clone());
+        fs::create_dir_all(&self.root)?;
+        let _lock = InstallLock::acquire(&self.root).await?;
+        self.install_locked(force, remote).await
+    }
 
+    async fn install_locked(&self, force: bool, remote: RemoteManifest) -> Result<()> {
+        // Read the local manifest only now: a process that held the lock before
+        // us may have installed what we came for.
+        let mut local = self.load_manifest();
+        let candidate_root = generation_root(&self.root, &local)?;
         // Refused rather than installed: this SDK could not configure it.
         if let Some(min) = remote.min_sdk_version.as_deref() {
             if version_lt(SDK_VERSION, min) {
@@ -436,43 +462,58 @@ impl Runtime {
         // never lands.
         if self.installed()
             && remote.engine_build.is_some()
-            && self.installed_engine_build(&local).is_none()
+            && self
+                .installed_engine_build_at(&local, &candidate_root)
+                .is_none()
         {
             local.installed_engine_build = remote.engine_build.clone();
         }
         // A None manifest (unreachable) forces nothing.
-        let need_browser = force || !self.installed() || self.engine_outdated(&local, &remote);
-        if need_browser {
-            // Wipe the old engine tree before extracting so a leftover
-            // `<old>.manifest` / stale libs can't linger beside the new ones
-            // (that pinned the detected version → endless re-download), but
-            // only once the new archive passed its checksum. binary_subpath[0]
-            // is the engine root dir.
-            let engine_dir = self.spec.binary_subpath.first().map(|d| self.root.join(d));
-            let etag = self
-                .download_and_extract(
-                    &self.spec.browser,
-                    &self.root,
-                    &remote.sha256,
-                    engine_dir.as_deref(),
-                )
-                .await?;
-            local.browser_etag = Some(etag);
-            if remote.engine_build.is_some() {
-                local.installed_engine_build = remote.engine_build.clone();
+        let candidate_binary = self
+            .spec
+            .binary_subpath
+            .iter()
+            .fold(candidate_root.clone(), |p, s| p.join(s));
+        let need_browser = force
+            || !candidate_binary.is_file()
+            || self.engine_outdated_at(&local, &remote, &candidate_root);
+        if need_browser || (self.spec.widevine.is_some() && local.widevine_etag.is_none()) {
+            let generation = format!("{:032x}", rand::random::<u128>());
+            let staging = self.root.join(format!(".engine-{generation}"));
+            fs::create_dir(&staging)?;
+            let result = async {
+                local.browser_etag = Some(
+                    self.download_and_extract(&self.spec.browser, &staging, &remote.sha256)
+                        .await?,
+                );
+                if let Some(wv) = &self.spec.widevine {
+                    local.widevine_etag = Some(
+                        self.download_and_extract(wv, &staging, &remote.sha256)
+                            .await?,
+                    );
+                    self.place_widevine(&staging)?;
+                }
+                let binary = self
+                    .spec
+                    .binary_subpath
+                    .iter()
+                    .fold(staging.clone(), |p, s| p.join(s));
+                anyhow::ensure!(binary.is_file(), "engine archive is missing its executable");
+                #[cfg(unix)]
+                fix_unix_exec_bits(&staging);
+                let published = self.root.join("engines").join(&generation);
+                fs::create_dir_all(published.parent().unwrap())?;
+                fs::rename(&staging, published)?;
+                local.engine_generation = Some(generation);
+                if remote.engine_build.is_some() {
+                    local.installed_engine_build = remote.engine_build.clone();
+                }
+                Ok::<(), anyhow::Error>(())
             }
+            .await;
+            let _ = fs::remove_dir_all(&staging);
+            result?;
         }
-
-        if let Some(wv) = self.spec.widevine.clone() {
-            if need_browser || local.widevine_etag.is_none() {
-                let etag = self
-                    .download_and_extract(&wv, &self.root, &remote.sha256, None)
-                    .await?;
-                self.place_widevine();
-                local.widevine_etag = Some(etag);
-            }
-        }
-
         let remote_fp = remote.archives.get(FINGERPRINTS_KEY);
         let fp_has_json = fs::read_dir(self.fingerprints_dir())
             .map(|it| {
@@ -492,9 +533,13 @@ impl Runtime {
             }
         }
 
-        // Authoritative: we just extracted exactly this version (old tree wiped
-        // first). Recording the known value beats re-reading it off disk.
-        local.installed_chromium_version = Some(self.chromium_version());
+        // Record the version alongside the generation before committing its manifest.
+        local.installed_chromium_version = Some(
+            remote
+                .chromium_version
+                .clone()
+                .unwrap_or_else(|| CHROMIUM_VERSION.to_string()),
+        );
         if remote.android_chromium_version.is_some() {
             local.installed_android_chromium_version = remote.android_chromium_version.clone();
         }
@@ -503,27 +548,43 @@ impl Runtime {
         }
 
         self.save_manifest(&local)?;
+        // Remember the engine version + grease so launch can normalise profiles.
+        *self.engine_version.lock().unwrap() = remote
+            .chromium_version
+            .clone()
+            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
+        *self.grease.lock().unwrap() = (remote.grease_brand.clone(), remote.grease_version.clone());
+        *self.tls.lock().unwrap() = remote.tls.clone();
+        *self.android_version.lock().unwrap() = remote
+            .android_chromium_version
+            .clone()
+            .or_else(|| local.installed_android_chromium_version.clone());
+        *self.desktop_versions.lock().unwrap() = remote
+            .desktop_chromium_versions
+            .clone()
+            .or_else(|| local.installed_desktop_chromium_versions.clone());
 
-        #[cfg(unix)]
-        fix_unix_exec_bits(&self.root);
+        *self.engine_root.lock().unwrap() = generation_root(&self.root, &local)?;
 
+        *self.installed_manifest.lock().unwrap() = local;
         self.checked.store(true, Ordering::Relaxed);
         Ok(())
     }
 
-    /// `replaces`: a tree the archive supersedes, removed once it is verified.
     async fn download_and_extract(
         &self,
         archive: &Archive,
         dest: &Path,
         hashes: &std::collections::HashMap<String, String>,
-        replaces: Option<&Path>,
     ) -> Result<String> {
         use sha2::Digest;
         let url = format!("{PUB_BASE}/{}", archive.key);
         fs::create_dir_all(dest)?;
-        let tmp = dest.join(format!(".{}.tmp", archive.key));
-
+        let tmp = dest.join(format!(
+            ".{}.{:032x}.tmp",
+            archive.key,
+            rand::random::<u128>()
+        ));
         let mut resp = reqwest::Client::new()
             .get(&url)
             .send()
@@ -557,9 +618,6 @@ impl Runtime {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        if let Some(dir) = replaces {
-            let _ = fs::remove_dir_all(dir);
-        }
 
         let zip_path = tmp.clone();
         let dest = dest.to_path_buf();
@@ -573,14 +631,13 @@ impl Runtime {
         hashes: &std::collections::HashMap<String, String>,
     ) -> Result<()> {
         let dir = self.fingerprints_dir();
-        let staging = dir.join(".staging");
-        let _ = fs::remove_dir_all(&staging);
+        let staging = dir.join(format!(".staging-{:032x}", rand::random::<u128>()));
         fs::create_dir_all(&staging)?;
         let archive = Archive {
             key: FINGERPRINTS_KEY.into(),
             label: "Fingerprint library".into(),
         };
-        self.download_and_extract(&archive, &staging, hashes, None)
+        self.download_and_extract(&archive, &staging, hashes)
             .await?;
 
         let src = staging.join(FINGERPRINTS_TOP_DIR);
@@ -600,27 +657,39 @@ impl Runtime {
         Ok(())
     }
 
-    fn place_widevine(&self) {
+    fn place_widevine(&self, root: &Path) -> Result<()> {
         let Some(wv) = &self.spec.widevine else {
-            return;
+            return Ok(());
         };
         let wrapper = wv.key.trim_end_matches(".zip");
-        let src = self.root.join(wrapper).join("WidevineCdm");
-        if !src.exists() {
-            return;
+        let src = root.join(wrapper).join("WidevineCdm");
+        anyhow::ensure!(src.is_dir(), "Widevine archive is missing WidevineCdm");
+        #[allow(unused_mut)]
+        let mut parts = self.spec.widevine_subpath.clone();
+        #[cfg(target_os = "macos")]
+        {
+            let versions = root
+                .join(&self.spec.binary_subpath[0])
+                .join("ShardX.app/Contents/Frameworks/ShardX Framework.framework/Versions");
+            let version = fs::read_dir(versions)?
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .find(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                .context("engine archive is missing its framework version")?;
+            for part in &mut parts {
+                if part == CHROMIUM_VERSION {
+                    *part = version.clone();
+                }
+            }
         }
-        let mut dst = self.root.clone();
-        for seg in &self.spec.widevine_subpath {
-            dst.push(seg);
-        }
+        let dst = parts.iter().fold(root.to_path_buf(), |p, s| p.join(s));
         if dst.exists() {
-            let _ = fs::remove_dir_all(&dst);
+            fs::remove_dir_all(&dst)?;
         }
-        if let Some(parent) = dst.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::rename(&src, &dst);
-        let _ = fs::remove_dir_all(self.root.join(wrapper));
+        fs::create_dir_all(dst.parent().unwrap())?;
+        fs::rename(src, dst)?;
+        fs::remove_dir_all(root.join(wrapper))?;
+        Ok(())
     }
 }
 
@@ -652,6 +721,84 @@ struct RemoteManifest {
 /// Only the bytes the manifest names are extracted. An archive the manifest has
 /// no hash for (or no manifest at all) is refused too: the bucket is not the
 /// manifest owner's, and the engine runs with every profile's cookies.
+fn generation_root(root: &Path, manifest: &Manifest) -> Result<PathBuf> {
+    match manifest.engine_generation.as_deref() {
+        None => Ok(root.to_path_buf()),
+        Some(id)
+            if id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Ok(root.join("engines").join(id))
+        }
+        Some(_) => anyhow::bail!("invalid engine generation in manifest.json"),
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_manifest(source: &Path, target: &Path) -> Result<()> {
+    fs::rename(source, target)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn replace_manifest(source: &Path, target: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(source: *const u16, target: *const u16, flags: u32) -> i32;
+    }
+    let source: Vec<_> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let target: Vec<_> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    // Both paths are owned, null-terminated UTF-16 buffers alive for this call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 1 | 8) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+/// Persistent cache-scoped OS lock; flock on Unix, LockFileEx on Windows.
+/// Never unlink the file: waiters must keep locking the same inode.
+struct InstallLock {
+    _file: fs::File,
+}
+
+impl InstallLock {
+    async fn acquire(root: &Path) -> Result<Self> {
+        Self::acquire_with(root, std::time::Duration::from_secs(30)).await
+    }
+
+    async fn acquire_with(root: &Path, timeout: std::time::Duration) -> Result<Self> {
+        fs::create_dir_all(root)?;
+        let path = root.canonicalize()?.join(".install.lock");
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        anyhow::bail!(
+                            "another process is installing the engine ({})",
+                            path.display()
+                        );
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+}
+
 fn check_sha256(key: &str, expected: Option<&String>, actual: &str) -> Result<()> {
     match expected {
         Some(e) if e.eq_ignore_ascii_case(actual) => Ok(()),
@@ -835,6 +982,105 @@ mod tests {
         assert!(wrong.to_string().contains("does not match"), "{wrong}");
         let none = check_sha256("a.zip", None, &hash).unwrap_err();
         assert!(none.to_string().contains("no SHA-256"), "{none}");
+    }
+
+    #[tokio::test]
+    async fn the_install_lock_is_exclusive_and_released_on_drop() {
+        let root = std::env::temp_dir().join(format!("shardx-lock-{:x}", rand::random::<u64>()));
+        let first = InstallLock::acquire_with(&root, std::time::Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert!(
+            InstallLock::acquire_with(&root, std::time::Duration::from_millis(100))
+                .await
+                .is_err()
+        );
+        drop(first);
+        let _next = InstallLock::acquire_with(&root, std::time::Duration::from_secs(2))
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn update_detection_uses_the_candidate_generation_build() {
+        let root =
+            std::env::temp_dir().join(format!("shardx-candidate-{:x}", rand::random::<u64>()));
+        let runtime = Runtime::new(Some(root.clone()), None, None).unwrap();
+        let candidate = root.join("candidate");
+        let engine = candidate.join(&runtime.spec.binary_subpath[0]);
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("shardx-build"), "2").unwrap();
+        let local = Manifest {
+            installed_engine_build: Some("1".into()),
+            ..Default::default()
+        };
+        let remote = RemoteManifest {
+            engine_build: Some("2".into()),
+            ..Default::default()
+        };
+        assert!(!runtime.engine_outdated_at(&local, &remote, &candidate));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "subprocess helper for scripts/test-sdk-install-lock.py"]
+    async fn install_lock_subprocess_probe() {
+        let mode = std::env::var("SHARDX_LOCK_PROBE").unwrap();
+        let root = PathBuf::from(std::env::var("SHARDX_LOCK_ROOT").unwrap());
+        let lock = InstallLock::acquire_with(&root, std::time::Duration::from_millis(200)).await;
+        if mode == "hold" {
+            let _held = lock.unwrap();
+            fs::write(std::env::var("SHARDX_LOCK_READY").unwrap(), b"ready").unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        } else {
+            println!(
+                "SHARDX_LOCK_{}",
+                if lock.is_ok() { "ACQUIRED" } else { "BLOCKED" }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_extraction_or_manifest_publication_keeps_the_old_generation() {
+        let root =
+            std::env::temp_dir().join(format!("shardx-generation-{:x}", rand::random::<u64>()));
+        fs::create_dir_all(&root).unwrap();
+        let runtime = Runtime::new(Some(root.clone()), None, None).unwrap();
+        let generation = "1".repeat(32);
+        let local = Manifest {
+            engine_generation: Some(generation.clone()),
+            ..Default::default()
+        };
+        let old_root = generation_root(&root, &local).unwrap();
+        let old_binary = runtime
+            .spec
+            .binary_subpath
+            .iter()
+            .fold(old_root.clone(), |p, s| p.join(s));
+        fs::create_dir_all(old_binary.parent().unwrap()).unwrap();
+        fs::write(&old_binary, b"working engine").unwrap();
+        runtime.save_manifest(&local).unwrap();
+        let before = fs::read(runtime.manifest_path()).unwrap();
+        let reader = Runtime::new(Some(root.clone()), None, None).unwrap();
+        let staging = root.join(".engine-failed");
+        fs::create_dir(&staging).unwrap();
+        let archive = root.join("broken.zip");
+        fs::write(&archive, b"not a zip").unwrap();
+        assert!(extract_zip(&archive, &staging).is_err());
+        assert_eq!(fs::read(runtime.manifest_path()).unwrap(), before);
+        assert_eq!(fs::read(&old_binary).unwrap(), b"working engine");
+
+        // A refused atomic commit must leave the previous pointer intact.
+        assert!(replace_manifest(&root.join("missing.tmp"), &runtime.manifest_path()).is_err());
+        assert_eq!(fs::read(runtime.manifest_path()).unwrap(), before);
+        let next = Manifest {
+            engine_generation: Some("2".repeat(32)),
+            ..Default::default()
+        };
+        runtime.save_manifest(&next).unwrap();
+        assert_eq!(reader.binary_path(), old_binary);
+        assert_eq!(fs::read(&old_binary).unwrap(), b"working engine");
+        fs::remove_dir_all(root).unwrap();
     }
 
     // host_spec() is the per-platform archive/layout table. Each runner must

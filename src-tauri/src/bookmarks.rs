@@ -31,15 +31,14 @@ struct BookmarkStore {
 }
 
 fn load_store() -> Result<BookmarkStore> {
-    let path = store::bookmarks_path()?;
-    if !path.exists() {
-        return Ok(BookmarkStore::default());
-    }
-    Ok(serde_json::from_str(&fs::read_to_string(path)?).unwrap_or_default())
+    store::read_json_or_default(&store::bookmarks_path()?)
 }
 
 fn save_store(s: &BookmarkStore) -> Result<()> {
-    fs::write(store::bookmarks_path()?, serde_json::to_string_pretty(s)?)?;
+    crate::profile::atomic_write(
+        &store::bookmarks_path()?,
+        serde_json::to_string_pretty(s)?.as_bytes(),
+    )?;
     Ok(())
 }
 

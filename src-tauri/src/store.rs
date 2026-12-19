@@ -257,6 +257,23 @@ pub fn psapi_path() -> Result<PathBuf> {
     Ok(config_root()?.join("psapi.json"))
 }
 
+/// Only a missing store defaults to empty. Keep an unreadable store in place
+/// and fail every read so no later mutation can overwrite the damaged data.
+pub fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    serde_json::from_slice(json).map_err(|_| {
+        anyhow::anyhow!(crate::errcode::code_with(
+            "store.corrupt",
+            &[("path", &path.display().to_string())]
+        ))
+    })
+}
+
 /// Refuses `dir` unless it is on a local NTFS volume (ADR 0002 Q-30; plan
 /// L2335: the durability harness holds on supported filesystems only, and a
 /// network share fails closed). Off Windows every directory passes.
@@ -355,6 +372,46 @@ mod volume_tests {
             crate::errcode::has_code(&err, "storage.networkVolume"),
             "{err}"
         );
+    }
+}
+
+#[cfg(test)]
+mod json_store_tests {
+    use super::*;
+
+    #[test]
+    fn every_json_store_refuses_corrupt_or_empty_data_without_overwriting_it() {
+        let _lock = config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        set_config_root(Some(root.path().to_path_buf()));
+        for name in [
+            "proxies.json",
+            "proxies-history.json",
+            "bookmarks.json",
+            "psapi.json",
+            "automation.json",
+        ] {
+            for bytes in [b"{broken".as_slice(), b"", b" \n", b"\xFF\xFE"] {
+                let path = root.path().join(name);
+                std::fs::write(&path, bytes).unwrap();
+                for _ in 0..2 {
+                    let result = match name {
+                        "proxies.json" => crate::proxy::load().map(|_| ()),
+                        "proxies-history.json" => crate::proxy::history("x").map(|_| ()),
+                        "bookmarks.json" => crate::bookmarks::delete("x"),
+                        "psapi.json" => crate::psapi::set_key(String::new()),
+                        "automation.json" => crate::automation::create("x").map(|_| ()),
+                        _ => unreachable!(),
+                    };
+                    assert!(result.is_err(), "{name} must not default to empty");
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+                }
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        set_config_root(None);
     }
 }
 

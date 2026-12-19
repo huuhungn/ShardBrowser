@@ -339,11 +339,17 @@ async fn fetch_manifest() -> RemoteManifest {
 }
 
 async fn fetch_manifest_from(url: &str) -> RemoteManifest {
-    async fn inner(url: &str) -> Option<RemoteManifest> {
+    let Ok(builder) = crate::net::client_builder() else {
+        return RemoteManifest::default();
+    };
+    fetch_manifest_with(url, builder).await
+}
+
+async fn fetch_manifest_with(url: &str, builder: reqwest::ClientBuilder) -> RemoteManifest {
+    async fn inner(url: &str, builder: reqwest::ClientBuilder) -> Option<RemoteManifest> {
         // Bounded: the first-run gate waits on this, and a network that accepts
         // and never answers would otherwise keep the window blank (#114).
-        let resp = crate::net::client_builder()
-            .ok()?
+        let resp = builder
             .connect_timeout(std::time::Duration::from_secs(4))
             .timeout(std::time::Duration::from_secs(8))
             .build()
@@ -393,7 +399,7 @@ async fn fetch_manifest_from(url: &str) -> RemoteManifest {
                 .filter(|m| !m.is_empty()),
         })
     }
-    inner(url).await.unwrap_or_default()
+    inner(url, builder).await.unwrap_or_default()
 }
 
 /// Migrate every `*.json` in `dir` to a new engine descriptor: bump
@@ -2196,7 +2202,7 @@ mod tests {
         let started = std::time::Instant::now();
         let got = tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            fetch_manifest_from(&url),
+            fetch_manifest_with(&url, reqwest::Client::builder().no_proxy()),
         )
         .await
         .expect("fetch_manifest must give up on its own");
@@ -2238,7 +2244,7 @@ mod tests {
             );
         });
 
-        let got = fetch_manifest_from(&url).await;
+        let got = fetch_manifest_with(&url, reqwest::Client::builder().no_proxy()).await;
         assert!(!got.sha256.is_empty());
         // Every archive the launcher may download is named: one without is refused at install.
         for key in got.archives.keys() {

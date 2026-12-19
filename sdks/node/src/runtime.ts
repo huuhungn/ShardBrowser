@@ -2,14 +2,15 @@
 // library from the ProxyShard CDN, extract into a per-user cache dir,
 // place Widevine inside the engine bundle, remember etags so subsequent
 // runs are zero-network. Mirrors src-tauri/src/runtime.rs in the launcher.
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
+import { mkdir, open } from "node:fs/promises";
 import { homedir, platform as osPlatform, arch as osArch } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { Lock, tryOpenLock } from "@lickle/lock";
 
 export const PUB_BASE = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
 export const CHROMIUM_VERSION = "159.0.8154.58";
@@ -126,6 +127,7 @@ function systemTar(): string {
 }
 
 interface Manifest {
+  engine_generation?: string;
   browser_etag?: string;
   widevine_etag?: string;
   fingerprints_etag?: string;
@@ -141,9 +143,24 @@ interface Manifest {
   installed_engine_build?: string;
 }
 
+interface RemoteManifest {
+  archives: Record<string, string>;
+  sha256: Record<string, string>;
+  chromiumVersion?: string;
+  engineBuild?: string;
+  minSdkVersion?: string;
+  greaseBrand?: string;
+  greaseVersion?: string;
+  androidChromiumVersion?: string;
+  desktopChromiumVersions?: Record<string, string>;
+  tls?: Record<string, unknown>;
+}
+
 export class Runtime {
   readonly root: string;
   readonly spec: HostSpec;
+  private engineRoot: string;
+  private installedManifest: Manifest = {};
   private readonly progress?: ProgressCb;
   private readonly _profilesRoot?: string;
   /** Set after a successful in-process install() so subsequent launches
@@ -175,10 +192,11 @@ export class Runtime {
     this._profilesRoot = opts.profilesDir ? resolve(opts.profilesDir) : undefined;
     this.progress = opts.progress;
     this.spec = hostSpec();
+    this.engineRoot = this.generationRoot(this.loadManifest());
   }
 
   get manifestPath(): string  { return join(this.root, "manifest.json"); }
-  get binaryPath(): string    { return join(this.root, ...this.spec.binarySubpath); }
+  get binaryPath(): string    { return join(this.engineRoot, ...this.spec.binarySubpath); }
   get fingerprintsDir(): string {
     const d = join(this.root, "fingerprints");
     mkdirSync(d, { recursive: true });
@@ -218,7 +236,7 @@ export class Runtime {
     try {
       const plat = osPlatform();
       if (plat === "darwin") {
-        const versions = join(this.root, "ShardX-Mac-arm64", "ShardX.app", "Contents",
+        const versions = join(this.engineRoot, "ShardX-Mac-arm64", "ShardX.app", "Contents",
           "Frameworks", "ShardX Framework.framework", "Versions");
         const v = readdirSync(versions).find((n) => n !== "Current" && /^\d/.test(n));
         return v;
@@ -226,7 +244,7 @@ export class Runtime {
       if (plat === "win32") {
         // Only accept a `<version>.manifest` whose stem parses as a version,
         // so a stray/leftover manifest can't feed a bogus version.
-        return readdirSync(join(this.root, "ShardX-Windows"))
+        return readdirSync(join(this.engineRoot, "ShardX-Windows"))
           .filter((f) => f.endsWith(".manifest"))
           .map((f) => f.replace(/\.manifest$/, ""))
           .find((s) => /^\d/.test(s) && s.includes("."));
@@ -245,17 +263,17 @@ export class Runtime {
 
   /** The engine on disk as recorded by the install: its Chromium version and engine build. */
   installedEngine(): { version: string; build?: string } | undefined {
-    const local = this.loadManifest();
+    const local = this._checkedInProcess ? this.installedManifest : this.loadManifest();
     const version = this.effectiveInstalledVersion(local);
     return version ? { version, build: this.installedEngineBuild(local) } : undefined;
   }
 
   /** Build stamp on disk: `<engine>/shardx-build` when the archive ships one,
    *  else what was recorded at install time. */
-  private installedEngineBuild(local: Manifest): string | undefined {
+  private installedEngineBuild(local: Manifest, root = this.engineRoot): string | undefined {
     try {
       const stamp = readFileSync(
-        join(this.root, this.spec.binarySubpath[0], "shardx-build"), "utf8",
+        join(root, this.spec.binarySubpath[0], "shardx-build"), "utf8",
       ).trim();
       if (stamp) return stamp;
     } catch { /* archive predates the stamp */ }
@@ -279,13 +297,14 @@ export class Runtime {
   private engineOutdated(
     local: Manifest,
     remote: { archives: Record<string, string>; chromiumVersion?: string; engineBuild?: string },
+    root = this.engineRoot,
   ): boolean {
     if (remote.chromiumVersion !== undefined
         && this.effectiveInstalledVersion(local) !== remote.chromiumVersion) {
       return true;
     }
     const differs = (have?: string, want?: string) => !!have && !!want && have !== want;
-    if (differs(this.installedEngineBuild(local), remote.engineBuild)) return true;
+    if (differs(this.installedEngineBuild(local, root), remote.engineBuild)) return true;
     return differs(local.browser_etag, remote.archives[this.spec.browser.key]);
   }
 
@@ -295,25 +314,43 @@ export class Runtime {
     try { return JSON.parse(readFileSync(this.manifestPath, "utf8")); }
     catch { return {}; }
   }
+  private generationRoot(m: Manifest): string {
+    if (m.engine_generation === undefined) return this.root;
+    if (!/^[0-9a-f]{32}$/.test(m.engine_generation)) throw new Error("invalid engine generation in manifest.json");
+    return join(this.root, "engines", m.engine_generation);
+  }
+
   private saveManifest(m: Manifest): void {
-    writeFileSync(this.manifestPath, JSON.stringify(m, null, 2));
+    const tmp = join(this.root, `.manifest.${randomUUID()}.tmp`);
+    try {
+      writeFileSync(tmp, JSON.stringify(m, null, 2));
+      renameSync(tmp, this.manifestPath);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 
   // ---- install ----
 
+  /** One installer at a time per cache dir, across processes. */
   async install(opts: { force?: boolean } = {}): Promise<void> {
-    const force = !!opts.force;
-    if (this._checkedInProcess && !force) return;
-    const local = this.loadManifest();
+    if (this._checkedInProcess && !opts.force) return;
+    // Fetched before the lock: a slow network must not hold other installers.
     const remote = await this.fetchManifest();
-    // Remember the engine version + grease so launch can normalise profiles.
-    this._chromiumVersion = remote.chromiumVersion ?? CHROMIUM_VERSION;
-    this._greaseBrand = remote.greaseBrand;
-    this._greaseVersion = remote.greaseVersion;
-    this._androidVersion = remote.androidChromiumVersion ?? local.installed_android_chromium_version;
-    this._desktopVersions = remote.desktopChromiumVersions ?? local.installed_desktop_chromium_versions;
-    this._tls = remote.tls;
+    mkdirSync(this.root, { recursive: true });
+    const release = await acquireInstallLock(this.root);
+    try {
+      await this.installLocked(!!opts.force, remote);
+    } finally {
+      await release();
+    }
+  }
 
+  private async installLocked(force: boolean, remote: RemoteManifest): Promise<void> {
+    // Read the local manifest only now: a process that held the lock before us
+    // may have installed what we came for.
+    const local = this.loadManifest();
+    const candidateRoot = this.generationRoot(local);
     // Refused rather than installed: this SDK could not configure it.
     if (remote.minSdkVersion && Runtime.versionLt(SDK_VERSION, remote.minSdkVersion)) {
       throw new Error(
@@ -323,24 +360,31 @@ export class Runtime {
     }
     // Unknown is never a mismatch, so adopt a stamp once or the first bump
     // never lands.
-    if (this.installed && remote.engineBuild && !this.installedEngineBuild(local)) {
+    if (this.installed && remote.engineBuild && !this.installedEngineBuild(local, candidateRoot)) {
       local.installed_engine_build = remote.engineBuild;
     }
     // Manifest unreachable → don't force a re-download.
-    const needBrowser = force || !this.installed || this.engineOutdated(local, remote);
-    if (needBrowser) {
-      // Wipe the old engine tree before extracting so a leftover `<old>.manifest`
-      // / stale libs can't linger beside the new ones (that pinned the detected
-      // version → endless re-download), but only once the new archive passed its
-      // checksum. binarySubpath[0] is the engine root dir.
-      local.browser_etag = await this.downloadAndExtract(
-        this.spec.browser, this.root, remote.sha256, join(this.root, this.spec.binarySubpath[0]),
-      );
-      if (remote.engineBuild) local.installed_engine_build = remote.engineBuild;
-    }
-    if (this.spec.widevine && (needBrowser || !local.widevine_etag)) {
-      local.widevine_etag = await this.downloadAndExtract(this.spec.widevine, this.root, remote.sha256);
-      this.placeWidevine();
+    const needBrowser = force || !existsSync(join(candidateRoot, ...this.spec.binarySubpath)) || this.engineOutdated(local, remote, candidateRoot);
+    if (needBrowser || (this.spec.widevine && !local.widevine_etag)) {
+      const generation = randomUUID().replaceAll("-", "");
+      const staging = join(this.root, `.engine-${generation}`);
+      mkdirSync(staging);
+      try {
+        local.browser_etag = await this.downloadAndExtract(this.spec.browser, staging, remote.sha256);
+        if (this.spec.widevine) {
+          local.widevine_etag = await this.downloadAndExtract(this.spec.widevine, staging, remote.sha256);
+          this.placeWidevine(staging);
+        }
+        if (!existsSync(join(staging, ...this.spec.binarySubpath))) throw new Error("engine archive is missing its executable");
+        if (osPlatform() !== "win32") fixUnixExecBits(staging);
+        const published = join(this.root, "engines", generation);
+        mkdirSync(dirname(published), { recursive: true });
+        renameSync(staging, published);
+        local.engine_generation = generation;
+        if (remote.engineBuild) local.installed_engine_build = remote.engineBuild;
+      } finally {
+        rmSync(staging, { recursive: true, force: true });
+      }
     }
     const remoteFp = remote.archives[FINGERPRINTS_ARCHIVE.key];
     const fpDirHasJson = readdirSync(this.fingerprintsDir).some((f) => f.endsWith(".json"));
@@ -348,20 +392,21 @@ export class Runtime {
       await this.installFingerprints(remote.sha256);
       if (remoteFp !== undefined) local.fingerprints_etag = remoteFp;
     }
-    // Authoritative: we just extracted exactly this version (old tree wiped
-    // first). Recording the known value beats re-reading it off disk.
-    local.installed_chromium_version = this._chromiumVersion;
+    // Record the version alongside the generation before committing its manifest.
+    local.installed_chromium_version = remote.chromiumVersion ?? CHROMIUM_VERSION;
     if (remote.androidChromiumVersion) local.installed_android_chromium_version = remote.androidChromiumVersion;
     if (remote.desktopChromiumVersions) local.installed_desktop_chromium_versions = remote.desktopChromiumVersions;
     this.saveManifest(local);
+    // Remember the engine version + grease so launch can normalise profiles.
+    this._chromiumVersion = remote.chromiumVersion ?? CHROMIUM_VERSION;
+    this._greaseBrand = remote.greaseBrand;
+    this._greaseVersion = remote.greaseVersion;
+    this._androidVersion = remote.androidChromiumVersion ?? local.installed_android_chromium_version;
+    this._desktopVersions = remote.desktopChromiumVersions ?? local.installed_desktop_chromium_versions;
+    this._tls = remote.tls;
 
-    // Linux/mac archives produced on Windows lose every Unix exec bit;
-    // restore +x on every ELF/Mach-O file under the engine tree (not
-    // just the main binary — chrome spawns chrome_crashpad_handler,
-    // chrome_sandbox, etc., and they need the exec bit too).
-    if (osPlatform() !== "win32") {
-      fixUnixExecBits(this.root);
-    }
+    this.engineRoot = this.generationRoot(local);
+    this.installedManifest = { ...local };
     this._checkedInProcess = true;
   }
 
@@ -370,7 +415,7 @@ export class Runtime {
   /** Fetch the version manifest (GitHub raw) — one request that yields every
    *  archive's current etag + the chromium version, replacing per-archive HEADs
    *  against R2/S3. Empty archives / undefined version when unreachable. */
-  private async fetchManifest(): Promise<{ archives: Record<string, string>; sha256: Record<string, string>; chromiumVersion?: string; engineBuild?: string; minSdkVersion?: string; greaseBrand?: string; greaseVersion?: string; androidChromiumVersion?: string; desktopChromiumVersions?: Record<string, string>; tls?: Record<string, unknown> }> {
+  private async fetchManifest(): Promise<RemoteManifest> {
     try {
       const r = await fetch(MANIFEST_URL);
       if (!r.ok) return { archives: {}, sha256: {} };
@@ -401,13 +446,12 @@ export class Runtime {
     } catch { return { archives: {}, sha256: {} }; }
   }
 
-  /** `replaces`: a tree the archive supersedes, removed once the archive is verified. */
   private async downloadAndExtract(
-    arch: Archive, dest: string, sha256: Record<string, string>, replaces?: string,
+    arch: Archive, dest: string, sha256: Record<string, string>,
   ): Promise<string> {
     const url = `${PUB_BASE}/${arch.key}`;
     mkdirSync(dest, { recursive: true });
-    const tmp = join(dest, `.${arch.key}.tmp`);
+    const tmp = join(dest, `.${arch.key}.${randomUUID()}.tmp`);
 
     const r = await fetch(url);
     if (!r.ok || !r.body) throw new Error(`download ${arch.key}: HTTP ${r.status}`);
@@ -434,7 +478,6 @@ export class Runtime {
     }
     await pipeline(stream, out);
     checkSha256(arch.key, sha256[arch.key], hash.digest("hex"), tmp);
-    if (replaces) rmSync(replaces, { recursive: true, force: true });
 
     // Extract.  IMPORTANT: on macOS/Linux shell out to the system
     // `unzip`, which preserves the symlinks (every `Versions/Current/...`
@@ -449,16 +492,23 @@ export class Runtime {
     return etag;
   }
 
-  private placeWidevine(): void {
+  private placeWidevine(root: string): void {
     if (!this.spec.widevine) return;
     const wrapper = this.spec.widevine.key.replace(/\.zip$/, "");
-    const src = join(this.root, wrapper, "WidevineCdm");
-    if (!existsSync(src)) return;
-    const dst = join(this.root, ...this.spec.widevineSubpath);
+    const src = join(root, wrapper, "WidevineCdm");
+    if (!existsSync(src)) throw new Error("Widevine archive is missing WidevineCdm");
+    let parts = this.spec.widevineSubpath;
+    if (osPlatform() === "darwin") {
+      const versions = join(root, this.spec.binarySubpath[0], "ShardX.app", "Contents", "Frameworks", "ShardX Framework.framework", "Versions");
+      const version = readdirSync(versions).find((v) => /^\d/.test(v));
+      if (!version) throw new Error("engine archive is missing its framework version");
+      parts = parts.map((p) => p === CHROMIUM_VERSION ? version : p);
+    }
+    const dst = join(root, ...parts);
     if (existsSync(dst)) rmSync(dst, { recursive: true, force: true });
     mkdirSync(dirname(dst), { recursive: true });
     renameSync(src, dst);
-    rmSync(join(this.root, wrapper), { recursive: true, force: true });
+    rmSync(join(root, wrapper), { recursive: true, force: true });
   }
 
   private async installFingerprints(sha256: Record<string, string>): Promise<void> {
@@ -511,6 +561,22 @@ export class Runtime {
 /** Only the bytes the manifest names are extracted. An archive the manifest
  *  has no hash for (or no manifest at all) is refused too: the bucket is not
  *  this fork's, and the engine runs with every profile's cookies. */
+/** Persistent cache-scoped OS lock. Whole-file flock on Unix, LockFileEx on
+ *  Windows, matching Python and Rust. Never unlink the file on release. */
+export async function acquireInstallLock(root: string, timeoutMs = 30_000): Promise<() => Promise<void>> {
+  mkdirSync(root, { recursive: true });
+  const lock = join(realpathSync(root), ".install.lock");
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const guard = await tryOpenLock(lock, Lock.Exclusive, {
+      fs: { open: (file) => open(file, "a+", 0o600) },
+    });
+    if (guard) return () => guard.drop();
+    if (Date.now() >= deadline) throw new Error(`another process is installing the engine (${lock})`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 function checkSha256(key: string, expected: string | undefined, actual: string, tmp: string): void {
   if (expected && expected.toLowerCase() === actual) return;
   rmSync(tmp, { force: true });
