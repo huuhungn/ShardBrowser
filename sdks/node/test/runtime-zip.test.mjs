@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { createHash } from "node:crypto";
+import { createConnection } from "node:net";
 
 import { CHROMIUM_VERSION, acquireInstallLock, extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
 
@@ -219,7 +220,17 @@ test("the OS install lock excludes a second installer and releases on close", as
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const release = await acquireInstallLock(root);
   await assert.rejects(acquireInstallLock(root, 100), /another process is installing/);
-  await release();
+  // A stray connection must not hold server.close() and the installer open.
+  const stray = createConnection({ host: "127.0.0.1", port: 47659 });
+  await new Promise((resolve, reject) => { stray.once("connect", resolve); stray.once("error", reject); });
+  try {
+    await Promise.race([
+      release(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("lock release hung on a TCP client")), 1000)),
+    ]);
+  } finally {
+    stray.destroy();
+  }
   await (await acquireInstallLock(root, 100))();
 });
 
