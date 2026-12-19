@@ -165,6 +165,12 @@ export class Browser {
     // this; the call is here too so low-level Browser.launch users
     // don't have to remember).
     await this.runtime.install();
+    const binaryPath = this.runtime.binaryPath;
+    const version = this.runtime.chromiumVersion;
+    const greaseBrand = this.runtime.greaseBrand;
+    const greaseVersion = this.runtime.greaseVersion;
+    const tls = this.runtime.tls;
+    const claimedVersion = this.runtime.claimedChromiumVersion(profile.platform, profile.claimsMobile);
 
     const parsed: ParsedProxy | null = opts.proxy ? parseProxy(opts.proxy) : null;
 
@@ -198,9 +204,7 @@ export class Browser {
     console.log(`[shardx] profile '${profile.id}' → ${udd}`);
     // Keep the spoofed Chrome version coherent with the installed engine,
     // regardless of where the profile config came from (library / file / dict).
-    applyEngineVersion(profile.config, this.runtime.chromiumVersion, this.runtime.greaseBrand,
-                       this.runtime.greaseVersion, this.runtime.tls,
-                       this.runtime.claimedChromiumVersion(profile.platform, profile.claimsMobile));
+    applyEngineVersion(profile.config, version, greaseBrand, greaseVersion, tls, claimedVersion);
     applyAppleWebGpuFeatures(profile.config);
     if (profile.claimsMobile) applyChromeBrand(profile.config);
     applyNoiseSeeds(profile.config, profile.id);
@@ -254,7 +258,7 @@ export class Browser {
     if (opts.headless) argv.push("--headless=new");
     if (opts.extraArgs) argv.push(...opts.extraArgs);
 
-    const child = spawn(this.runtime.binaryPath, argv, {
+    const child = spawn(binaryPath, argv, {
       env: { ...process.env, ...(opts.env ?? {}) },
       stdio: "ignore",
       detached: process.platform !== "win32",

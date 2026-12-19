@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import threading
+import socket
 import time
 import uuid
 import zipfile
@@ -245,6 +245,8 @@ class Runtime:
         self._profiles_root = Path(profiles_dir).resolve() if profiles_dir else None
         self._progress = progress
         self._spec = host_spec()
+        self._installed_manifest = self._load_manifest()
+        self._engine_root = self._generation_root(self._installed_manifest)
         # Engine chromium version (manifest-driven; set on install()). Used by
         # launch to normalise profile UA + client_hints to the running engine.
         self._chromium_version = CHROMIUM_VERSION
@@ -281,7 +283,7 @@ class Runtime:
 
     @property
     def binary_path(self) -> Path:
-        return self.root.joinpath(*self._spec.binary_subpath)
+        return self._engine_root.joinpath(*self._spec.binary_subpath)
 
     @property
     def fingerprints_dir(self) -> Path:
@@ -337,7 +339,7 @@ class Runtime:
         Returns None on Linux (no on-disk version marker) or when unreadable."""
         try:
             if sys.platform == "darwin":
-                versions = self.root / "ShardX-Mac-arm64" / "ShardX.app" / "Contents" / \
+                versions = self._engine_root / "ShardX-Mac-arm64" / "ShardX.app" / "Contents" / \
                     "Frameworks" / "ShardX Framework.framework" / "Versions"
                 for entry in versions.iterdir():
                     if entry.name != "Current" and entry.name[:1].isdigit():
@@ -346,7 +348,7 @@ class Runtime:
             if sys.platform == "win32":
                 # Only accept a `<version>.manifest` whose stem parses as a
                 # version, so a stray/leftover manifest can't pin a bogus version.
-                for entry in (self.root / "ShardX-Windows").iterdir():
+                for entry in (self._engine_root / "ShardX-Windows").iterdir():
                     if entry.suffix == ".manifest" and entry.stem[:1].isdigit() and "." in entry.stem:
                         return entry.stem
                 return None
@@ -354,11 +356,11 @@ class Runtime:
         except OSError:
             return None
 
-    def _installed_engine_build(self, local: dict) -> Optional[str]:
+    def _installed_engine_build(self, local: dict, root: Optional[Path] = None) -> Optional[str]:
         """Build stamp on disk: `<engine>/shardx-build` when the archive ships
         one, else what was recorded at install time."""
         try:
-            stamp = (self.root / self._spec.binary_subpath[0] / "shardx-build").read_text(encoding="utf-8").strip()
+            stamp = ((root or self._engine_root) / self._spec.binary_subpath[0] / "shardx-build").read_text(encoding="utf-8").strip()
             if stamp:
                 return stamp
         except OSError:
@@ -367,7 +369,7 @@ class Runtime:
 
     def installed_engine(self) -> Optional[tuple[str, Optional[str]]]:
         """The engine on disk as (Chromium version, engine build), from what the install recorded."""
-        local = self._load_manifest()
+        local = self._installed_manifest if self._checked_in_process else self._load_manifest()
         version = self._effective_installed_version(local)
         return (version, self._installed_engine_build(local)) if version else None
 
@@ -386,8 +388,21 @@ class Runtime:
         except Exception:
             return {}
 
+    def _generation_root(self, manifest: dict) -> Path:
+        generation = manifest.get("engine_generation")
+        if generation is None:
+            return self.root
+        if not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{32}", generation):
+            raise RuntimeError("invalid engine generation in manifest.json")
+        return self.root / "engines" / generation
+
     def _save_manifest(self, m: dict) -> None:
-        self.manifest_path.write_text(json.dumps(m, indent=2), encoding="utf-8")
+        tmp = self.root / f".manifest.{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_text(json.dumps(m, indent=2), encoding="utf-8")
+            os.replace(tmp, self.manifest_path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     # ---- install ----
 
@@ -407,7 +422,7 @@ class Runtime:
                 return x < y
         return False
 
-    def _engine_outdated(self, local: dict, manifest: dict) -> bool:
+    def _engine_outdated(self, local: dict, manifest: dict, root: Optional[Path] = None) -> bool:
         """Chromium version, `engine_build`, or the archive hash — any one of
         them means the engine moved. An unknown local value is not a mismatch."""
         remote_ver = manifest.get("chromium_version")
@@ -417,7 +432,7 @@ class Runtime:
         def differs(have, want) -> bool:
             return bool(have) and bool(want) and have != want
 
-        if differs(self._installed_engine_build(local), manifest.get("engine_build")):
+        if differs(self._installed_engine_build(local, root), manifest.get("engine_build")):
             return True
         archives = manifest.get("archives") if isinstance(manifest.get("archives"), dict) else {}
         return differs(local.get("browser_etag"), archives.get(self._spec.browser.key))
@@ -439,9 +454,62 @@ class Runtime:
         # Read the local manifest only now: a process that held the lock before
         # us may have installed what we came for.
         local = self._load_manifest()
+        candidate_root = self._generation_root(local)
         remote = manifest.get("archives") if isinstance(manifest.get("archives"), dict) else {}
         hashes = manifest.get("sha256")
         hashes = hashes if isinstance(hashes, dict) else {}
+        # Refused rather than installed: this SDK could not configure it.
+        min_sdk = manifest.get("min_sdk_version")
+        if min_sdk and self._version_lt(SDK_VERSION, str(min_sdk)):
+            raise RuntimeError(
+                f"this engine build needs shardx {min_sdk} or newer — "
+                f"you are on {SDK_VERSION}; upgrade the SDK first"
+            )
+        # Unknown is never a mismatch, so adopt a stamp once or the first bump
+        # never lands.
+        if self.installed and manifest.get("engine_build") \
+                and not self._installed_engine_build(local, candidate_root):
+            local["installed_engine_build"] = manifest["engine_build"]
+        # A None manifest (unreachable) must NOT force a re-download.
+        need_browser = force or not candidate_root.joinpath(*self._spec.binary_subpath).is_file() or self._engine_outdated(local, manifest, candidate_root)
+        if need_browser or (self._spec.widevine and not local.get("widevine_etag")):
+            generation = uuid.uuid4().hex
+            staging = self.root / f".engine-{generation}"
+            staging.mkdir()
+            try:
+                local["browser_etag"] = self._download_and_extract(self._spec.browser, staging, hashes)
+                if self._spec.widevine:
+                    local["widevine_etag"] = self._download_and_extract(self._spec.widevine, staging, hashes)
+                    self._place_widevine(staging)
+                binary = staging.joinpath(*self._spec.binary_subpath)
+                if not binary.is_file():
+                    raise RuntimeError(f"engine archive is missing {binary.name}")
+                if sys.platform != "win32":
+                    _fix_unix_exec_bits(staging)
+                published = self.root / "engines" / generation
+                published.parent.mkdir(exist_ok=True)
+                staging.rename(published)
+                local["engine_generation"] = generation
+                if manifest.get("engine_build"):
+                    local["installed_engine_build"] = manifest["engine_build"]
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+        # Fingerprints — additive seed (etag changed → re-extract, never
+        # overwrites user-renamed files).
+        fp_remote = remote.get(FINGERPRINTS_ARCHIVE.key)
+        need_fp = force or not any(self.fingerprints_dir.glob("*.json")) or \
+            (fp_remote is not None and local.get("fingerprints_etag") != fp_remote)
+        if need_fp:
+            self._install_fingerprints(hashes)
+            if fp_remote is not None:
+                local["fingerprints_etag"] = fp_remote
+        # Record the version alongside the generation before committing its manifest.
+        local["installed_chromium_version"] = manifest.get("chromium_version") or CHROMIUM_VERSION
+        if manifest.get("android_chromium_version"):
+            local["installed_android_chromium_version"] = manifest["android_chromium_version"]
+        if isinstance(manifest.get("desktop_chromium_versions"), dict) and manifest["desktop_chromium_versions"]:
+            local["installed_desktop_chromium_versions"] = manifest["desktop_chromium_versions"]
+        self._save_manifest(local)
         # Remember the engine version so launch can normalise profiles to it.
         self._chromium_version = manifest.get("chromium_version") or CHROMIUM_VERSION
         self._grease_brand = manifest.get("grease_brand") or None
@@ -454,58 +522,8 @@ class Runtime:
         self._desktop_versions = dv if isinstance(dv, dict) and dv else None
         remote_tls = manifest.get("tls")
         self._tls = remote_tls if isinstance(remote_tls, dict) else None
-        # Refused rather than installed: this SDK could not configure it.
-        min_sdk = manifest.get("min_sdk_version")
-        if min_sdk and self._version_lt(SDK_VERSION, str(min_sdk)):
-            raise RuntimeError(
-                f"this engine build needs shardx {min_sdk} or newer — "
-                f"you are on {SDK_VERSION}; upgrade the SDK first"
-            )
-        # Unknown is never a mismatch, so adopt a stamp once or the first bump
-        # never lands.
-        if self.installed and manifest.get("engine_build") \
-                and not self._installed_engine_build(local):
-            local["installed_engine_build"] = manifest["engine_build"]
-        # A None manifest (unreachable) must NOT force a re-download.
-        need_browser = force or not self.installed or self._engine_outdated(local, manifest)
-        if need_browser:
-            # Wipe the old engine tree before extracting so a leftover
-            # `<old>.manifest` / stale libs can't linger beside the new ones
-            # (that pinned the detected version → endless re-download), but only
-            # once the new archive passed its checksum. binary_subpath[0] is the
-            # engine root dir.
-            local["browser_etag"] = self._download_and_extract(
-                self._spec.browser, self.root, hashes,
-                replaces=self.root / self._spec.binary_subpath[0])
-            if manifest.get("engine_build"):
-                local["installed_engine_build"] = manifest["engine_build"]
-        # Widevine — only re-pull when browser changed (versions must match).
-        if self._spec.widevine and (need_browser or not local.get("widevine_etag")):
-            local["widevine_etag"] = self._download_and_extract(self._spec.widevine, self.root, hashes)
-            self._place_widevine()
-        # Fingerprints — additive seed (etag changed → re-extract, never
-        # overwrites user-renamed files).
-        fp_remote = remote.get(FINGERPRINTS_ARCHIVE.key)
-        need_fp = force or not any(self.fingerprints_dir.glob("*.json")) or \
-            (fp_remote is not None and local.get("fingerprints_etag") != fp_remote)
-        if need_fp:
-            self._install_fingerprints(hashes)
-            if fp_remote is not None:
-                local["fingerprints_etag"] = fp_remote
-        # Authoritative: we just extracted exactly this version (old tree wiped
-        # first). Recording the known value beats re-reading it off disk.
-        local["installed_chromium_version"] = self._chromium_version
-        if manifest.get("android_chromium_version"):
-            local["installed_android_chromium_version"] = manifest["android_chromium_version"]
-        if isinstance(manifest.get("desktop_chromium_versions"), dict) and manifest["desktop_chromium_versions"]:
-            local["installed_desktop_chromium_versions"] = manifest["desktop_chromium_versions"]
-        self._save_manifest(local)
-        # Linux/mac archives produced on Windows lose every Unix exec bit;
-        # restore +x on every ELF/Mach-O file under the engine tree (not
-        # just the main binary — chrome spawns chrome_crashpad_handler,
-        # chrome_sandbox, etc., and they need the exec bit too).
-        if sys.platform != "win32":
-            _fix_unix_exec_bits(self.root)
+        self._engine_root = self._generation_root(local)
+        self._installed_manifest = local.copy()
         self._checked_in_process = True
 
     def _fetch_manifest(self) -> dict:
@@ -523,15 +541,10 @@ class Runtime:
         except Exception:
             return {}
 
-    def _download_and_extract(self, arch: Archive, dest: Path, hashes: dict,
-                              replaces: Optional[Path] = None) -> str:
-        """`replaces`: a tree the archive supersedes, removed once the archive is verified."""
+    def _download_and_extract(self, arch: Archive, dest: Path, hashes: dict) -> str:
         url = f"{PUB_BASE}/{arch.key}"
         tmp = dest / f".{arch.key}.{uuid.uuid4().hex}.tmp"
         tmp.parent.mkdir(parents=True, exist_ok=True)
-        # Leftovers of a failed install; the install lock means none is in use.
-        for stale in (*dest.glob(f".{arch.key}.*.tmp"), dest / f".{arch.key}.tmp"):
-            stale.unlink(missing_ok=True)
         etag = ""
         digest = hashlib.sha256()
         with httpx.stream("GET", url, timeout=None, follow_redirects=True) as r:
@@ -547,8 +560,6 @@ class Runtime:
                     if self._progress:
                         self._progress(arch.label, received, total)
         _check_sha256(arch.key, hashes.get(arch.key), digest.hexdigest(), tmp)
-        if replaces:
-            shutil.rmtree(replaces, ignore_errors=True)
         # Extract.  IMPORTANT: on macOS/Linux we shell out to the system
         # `unzip` instead of Python's `zipfile` because zipfile cannot
         # restore symlinks (every `Versions/Current/...` link in a `.app`
@@ -564,21 +575,26 @@ class Runtime:
         tmp.unlink(missing_ok=True)
         return etag
 
-    def _place_widevine(self) -> None:
+    def _place_widevine(self, root: Path) -> None:
         if not self._spec.widevine:
             return
         # Source dir inside the extracted Widevine archive (mirrors the
         # `ShardX-Widevine-<plat>/WidevineCdm` layout from the launcher).
         wrapper_name = self._spec.widevine.key.removesuffix(".zip")
-        src = self.root / wrapper_name / "WidevineCdm"
-        if not src.exists():
-            return
-        dst = self.root.joinpath(*self._spec.widevine_subpath)
+        src = root / wrapper_name / "WidevineCdm"
+        if not src.is_dir():
+            raise RuntimeError("Widevine archive is missing WidevineCdm")
+        parts = list(self._spec.widevine_subpath)
+        if sys.platform == "darwin":
+            versions = root.joinpath(*self._spec.binary_subpath[:1], "ShardX.app", "Contents", "Frameworks", "ShardX Framework.framework", "Versions")
+            version = next(p.name for p in versions.iterdir() if p.is_dir() and p.name[0].isdigit())
+            parts = [version if p == CHROMIUM_VERSION else p for p in parts]
+        dst = root.joinpath(*parts)
         if dst.exists():
             shutil.rmtree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
-        shutil.rmtree(self.root / wrapper_name, ignore_errors=True)
+        shutil.rmtree(root / wrapper_name, ignore_errors=True)
 
     def _install_fingerprints(self, hashes: dict) -> None:
         url = f"{PUB_BASE}/{FINGERPRINTS_ARCHIVE.key}"
@@ -617,50 +633,28 @@ class Runtime:
 
 
 @contextlib.contextmanager
-def _install_lock(root: Path, timeout: float = 1800.0, stale: float = 300.0, beat: float = 15.0):
-    """Cross-process lock: an exclusive-create `.install.lock` in `root`, the
-    same file in the Python, Node and Rust SDKs. It holds its owner's token, and
-    the owner touches it every `beat` seconds; one untouched for `stale` seconds
-    belongs to a crashed installer and is taken over. shortcut: the takeover
-    re-reads the token before deleting but is not atomic; fine for installers
-    that start minutes apart."""
-    lock = root / ".install.lock"
-    token = uuid.uuid4().hex
+def _install_lock(root: Path, timeout: float = 30.0):
+    """OS-owned installer lock shared by all three SDKs on this host.
+    Local caches only: different containers/hosts must not share a cache.
+    The fixed loopback port serializes installs even for different cache roots.
+    """
+    del root
     deadline = time.monotonic() + timeout
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w") as f:
-                f.write(token)
-            break
-        except FileExistsError:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        if sys.platform == "win32":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        while True:
             try:
-                owner = lock.read_text()
-                if time.time() - lock.stat().st_mtime > stale and lock.read_text() == owner:
-                    lock.unlink(missing_ok=True)
-                    continue
-            except FileNotFoundError:
-                continue
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"another process is installing the engine ({lock})")
-            time.sleep(0.25)
-    done = threading.Event()
-
-    def keep_alive() -> None:
-        while not done.wait(beat):
-            with contextlib.suppress(OSError):
-                os.utime(lock)
-
-    heartbeat = threading.Thread(target=keep_alive, daemon=True)
-    heartbeat.start()
-    try:
+                listener.bind(("127.0.0.1", 47659))
+                listener.listen(1)
+                break
+            except OSError as error:
+                if error.errno not in (48, 98, 10048, 10013, 13):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("another process is installing the engine (127.0.0.1:47659)") from error
+                time.sleep(0.1)
         yield
-    finally:
-        done.set()
-        heartbeat.join()
-        with contextlib.suppress(OSError):
-            if lock.read_text() == token:
-                lock.unlink()
 
 
 def _check_sha256(key: str, expected: Optional[str], actual: str, tmp: Path) -> None:

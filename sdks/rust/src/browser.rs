@@ -211,6 +211,14 @@ impl Browser {
         opts: LaunchOptions,
     ) -> Result<BrowserSession> {
         self.runtime.install(false).await?;
+        let selection = self.runtime.engine_selection.read().await;
+        let binary_path = self.runtime.binary_path();
+        let (grease_brand, grease_version) = self.runtime.grease();
+        let engine = self.runtime.chromium_version();
+        let claimed = self
+            .runtime
+            .claimed_chromium_version(&profile.platform(), profile.claims_mobile());
+        let tls = self.runtime.tls();
 
         let parsed: Option<ParsedProxy> = match &opts.proxy {
             Some(u) => Some(parse_proxy(u)?),
@@ -260,17 +268,12 @@ impl Browser {
         eprintln!("[shardx] profile '{}' → {}", profile.id, udd.display());
         // Keep the spoofed Chrome version coherent with the installed engine,
         // regardless of where the profile config came from (library / file / value).
-        let (grease_brand, grease_version) = self.runtime.grease();
-        let engine = self.runtime.chromium_version();
-        let claimed = self
-            .runtime
-            .claimed_chromium_version(&profile.platform(), profile.claims_mobile());
         crate::profile::apply_engine_version(
             &mut profile.config,
             crate::profile::reported_build(&engine, claimed.as_deref()),
             grease_brand.as_deref(),
             grease_version.as_deref(),
-            self.runtime.tls().as_ref(),
+            tls.as_ref(),
         );
         crate::profile::apply_apple_webgpu_features(&mut profile.config);
         if profile.claims_mobile() {
@@ -355,7 +358,7 @@ impl Browser {
         }
         argv.extend(opts.extra_args.iter().cloned());
 
-        let mut cmd = Command::new(self.runtime.binary_path());
+        let mut cmd = Command::new(binary_path);
         cmd.args(&argv)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -364,6 +367,7 @@ impl Browser {
             cmd.env(k, v);
         }
         let child = cmd.spawn()?;
+        drop(selection);
         let pid = child.id();
 
         let cdp_url = if opts.cdp {

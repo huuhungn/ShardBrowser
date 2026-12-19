@@ -158,6 +158,12 @@ class Browser:
         # this; the call is here too so low-level Browser.launch users
         # don't have to remember).
         self.runtime.install()
+        binary_path = self.runtime.binary_path
+        engine_version = self.runtime.chromium_version
+        grease_brand = self.runtime.grease_brand
+        grease_version = self.runtime.grease_version
+        tls = self.runtime.tls
+        claimed_version = self.runtime.claimed_chromium_version(profile.platform, profile.claims_mobile)
 
         parsed: Optional[ParsedProxy] = parse_proxy(proxy) if proxy else None
 
@@ -193,11 +199,11 @@ class Browser:
         # regardless of where the profile config came from (library / file / dict).
         apply_engine_version(
             profile.config,
-            self.runtime.chromium_version,
-            self.runtime.grease_brand,
-            self.runtime.grease_version,
-            self.runtime.tls,
-            self.runtime.claimed_chromium_version(profile.platform, profile.claims_mobile),
+            engine_version,
+            grease_brand,
+            grease_version,
+            tls,
+            claimed_version,
         )
         apply_apple_webgpu_features(profile.config)
         if profile.claims_mobile:
@@ -207,7 +213,7 @@ class Browser:
         fp_file.write_text(json.dumps(profile.config), encoding="utf-8")
 
         argv: list[str] = [
-            str(self.runtime.binary_path),
+            str(binary_path),
             f"--fingerprint-profile={fp_file}",
             f"--user-data-dir={udd}",
             "--no-first-run",

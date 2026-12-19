@@ -1233,7 +1233,7 @@
   "storage.networkVolume": "Thư mục dữ liệu {path} nằm trên ổ chia sẻ qua mạng. ShardX chỉ lưu dữ liệu trên ổ NTFS cục bộ; hãy chuyển thư mục sang một ổ của máy tính này.",
   "storage.unsupportedVolume": "Thư mục dữ liệu {path} nằm trên phân vùng {filesystem}. ShardX chỉ lưu dữ liệu trên ổ NTFS cục bộ; hãy chuyển thư mục sang một ổ NTFS của máy tính này.",
   "storage.volumeUnreadable": "ShardX không kiểm tra được ổ đĩa chứa {path} ({detail}), nên sẽ không lưu dữ liệu ở đó.",
-  "store.corrupt": "Không đọc được một tệp dữ liệu đã lưu, nên ShardX giữ nó lại ở {path} thay vì ghi đè. Hãy khôi phục hoặc sửa tệp đó rồi thử lại.",
+  "store.corrupt": "Tệp dữ liệu {path} không đọc được và được giữ nguyên. Hãy khôi phục hoặc sửa tệp trước khi lưu thay đổi.",
   "sync.clickToBringBackIntoTheGroup": "Bấm để đưa trở lại nhóm",
   "sync.clickToHoldOut": "Bấm để tách riêng",
   "sync.closeEveryWindowInTheGroup": "Đóng mọi cửa sổ trong nhóm",

@@ -1556,17 +1556,11 @@ mod tests {
         let error = format!("{:#}", bound.unwrap_err());
         assert!(errcode::has_code(&error, "store.corrupt"), "{error}");
         assert!(
-            added.is_ok(),
-            "the store is empty again once it is set aside"
+            added.is_err(),
+            "every mutation must refuse the damaged store"
         );
-        let aside: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.to_string_lossy().contains(".corrupt-"))
-            .collect();
-        assert_eq!(aside.len(), 1, "{aside:?}");
         assert_eq!(
-            std::fs::read(&aside[0]).unwrap(),
+            std::fs::read(&path).unwrap(),
             br#"{"proxies":[{"id":"a""#,
             "the damaged bytes must survive"
         );

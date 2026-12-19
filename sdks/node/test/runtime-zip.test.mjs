@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { createHash } from "node:crypto";
 
-import { acquireInstallLock, extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
+import { CHROMIUM_VERSION, acquireInstallLock, extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
 
 /** Minimal STORED-method zip writer: entries are `[name, contents]`. Names are
  *  written verbatim, which is what lets us emit a traversal path. */
@@ -165,8 +165,16 @@ test("reports a useful error when the archive is not a zip", () => {
   }
 });
 
+function engineEntries() {
+  const spec = hostSpec();
+  const entries = [["marker.txt", "engine"], [spec.binarySubpath.join("/"), "engine"]];
+  if (process.platform === "darwin") entries.push([`ShardX-Mac-arm64/ShardX.app/Contents/Frameworks/ShardX Framework.framework/Versions/${CHROMIUM_VERSION}/marker`, "framework"]);
+  if (spec.widevine) entries.push([`${spec.widevine.key.replace(/\.zip$/, "")}/WidevineCdm/module`, "cdm"]);
+  return entries;
+}
+
 test("install extracts only archives whose SHA-256 the manifest names", async (t) => {
-  const zip = buildZip([["marker.txt", "engine"]]);
+  const zip = buildZip(engineEntries());
   const good = createHash("sha256").update(zip).digest("hex");
   const spec = hostSpec();
   const keys = [spec.browser.key, spec.widevine?.key, FINGERPRINTS_ARCHIVE.key].filter(Boolean);
@@ -187,7 +195,7 @@ test("install extracts only archives whose SHA-256 the manifest names", async (t
     mkdirSync(join(root, spec.binarySubpath[0]), { recursive: true });
     writeFileSync(oldEngine, "working engine");
     const result = await new Runtime({ cacheDir: root }).install({ force: true }).then(() => null, (e) => e);
-    return { error: result, extracted: existsSync(join(root, "marker.txt")), kept: existsSync(oldEngine) };
+    return { error: result, extracted: existsSync(join(root, "engines")), kept: existsSync(oldEngine) };
   };
 
   const missing = await install(undefined);
@@ -203,37 +211,20 @@ test("install extracts only archives whose SHA-256 the manifest names", async (t
   const right = await install(good.toUpperCase());
   assert.equal(right.error, null);
   assert.equal(right.extracted, true);
-  assert.equal(right.kept, false, "a verified engine replaces the old tree");
+  assert.equal(right.kept, true, "a running browser keeps its immutable engine tree");
 });
 
-test("the install lock admits one installer at a time and recovers from a crashed one", async (t) => {
+test("the OS install lock excludes a second installer and releases on close", async (t) => {
   const root = scratch();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const release = await acquireInstallLock(root);
-  await assert.rejects(acquireInstallLock(root, 300), /another process is installing/);
-  release();
-  (await acquireInstallLock(root, 300))();
-  assert.equal(existsSync(join(root, ".install.lock")), false);
-
-  // A lock a crashed installer left behind is taken over once it stops beating.
-  writeFileSync(join(root, ".install.lock"), "crashed");
-  await new Promise((r) => setTimeout(r, 150));
-  (await acquireInstallLock(root, 600, 100))();
-
-  // A live installer keeps beating, so it is not taken over however long it runs.
-  const live = await acquireInstallLock(root, 600, 300, 50);
-  await assert.rejects(acquireInstallLock(root, 900, 300), /another process is installing/);
-  live();
-
-  // Releasing never deletes a lock somebody else now holds.
-  const first = await acquireInstallLock(root, 300);
-  writeFileSync(join(root, ".install.lock"), "someone else");
-  first();
-  assert.equal(existsSync(join(root, ".install.lock")), true);
+  await assert.rejects(acquireInstallLock(root, 100), /another process is installing/);
+  await release();
+  await (await acquireInstallLock(root, 100))();
 });
 
 test("two installers started together both finish and leave no temporary file", async (t) => {
-  const zip = buildZip([["marker.txt", "engine"]]);
+  const zip = buildZip(engineEntries());
   const hash = createHash("sha256").update(zip).digest("hex");
   const spec = hostSpec();
   const keys = [spec.browser.key, spec.widevine?.key, FINGERPRINTS_ARCHIVE.key].filter(Boolean);
@@ -251,6 +242,42 @@ test("two installers started together both finish and leave no temporary file", 
     new Runtime({ cacheDir: root }).install({ force: true }),
     new Runtime({ cacheDir: root }).install({ force: true }),
   ]);
-  assert.equal(existsSync(join(root, "marker.txt")), true);
+  assert.equal(readdirSync(join(root, "engines")).length, 2);
   assert.deepEqual(readdirSync(root).filter((name) => name.endsWith(".tmp") || name === ".install.lock"), []);
+});
+
+
+test("failed extraction and publication preserve the old engine and pinned readers", async (t) => {
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const spec = hostSpec();
+  const zip = buildZip(engineEntries());
+  const keys = [spec.browser.key, spec.widevine?.key, FINGERPRINTS_ARCHIVE.key].filter(Boolean);
+  const hash = createHash("sha256").update(zip).digest("hex");
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => url === MANIFEST_URL
+    ? new Response(JSON.stringify({ archives: Object.fromEntries(keys.map((k) => [k, "etag"])), sha256: Object.fromEntries(keys.map((k) => [k, hash])) }))
+    : new Response(zip);
+  const old = new Runtime({ cacheDir: root });
+  await old.install({ force: true });
+  const path = old.binaryPath;
+  const manifest = readFileSync(old.manifestPath, "utf8");
+  const failed = new Runtime({ cacheDir: root });
+  failed.downloadAndExtract = async () => { throw new Error("partial extraction"); };
+  await assert.rejects(failed.install({ force: true }), /partial extraction/);
+  assert.equal(readFileSync(old.manifestPath, "utf8"), manifest);
+  assert.equal(existsSync(path), true);
+  const refused = new Runtime({ cacheDir: root });
+  refused.saveManifest = () => { throw new Error("publication failed"); };
+  await assert.rejects(refused.install({ force: true }), /publication failed/);
+  assert.equal(readFileSync(old.manifestPath, "utf8"), manifest);
+  const newer = new Runtime({ cacheDir: root });
+  await newer.install({ force: true });
+  assert.notEqual(newer.binaryPath, path);
+  assert.equal(old.binaryPath, path);
+  assert.equal(existsSync(path), true);
+  old.downloadAndExtract = async () => { throw new Error("partial extraction"); };
+  await assert.rejects(old.install({ force: true }), /partial extraction/);
+  assert.equal(old.binaryPath, path);
 });
