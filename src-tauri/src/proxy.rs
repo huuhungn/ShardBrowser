@@ -217,10 +217,14 @@ pub fn get(id: &str) -> Result<Option<ProxyEntry>> {
 /// writes it.
 pub fn bound_to(meta: &crate::profile::StoredMeta) -> Result<Option<ProxyEntry>> {
     let id = meta.proxy_id.as_deref().filter(|id| !id.is_empty());
-    match id
-        .and_then(|id| get(id).ok().flatten())
-        .or_else(|| meta.inline_proxy.clone())
-    {
+    // A store that cannot be read refuses the launch with its own error, unless
+    // the profile carries an inline proxy to use instead.
+    let stored = match id.map(get).transpose() {
+        Ok(found) => found.flatten(),
+        Err(error) if meta.inline_proxy.is_none() => return Err(error),
+        Err(_) => None,
+    };
+    match stored.or_else(|| meta.inline_proxy.clone()) {
         None if id.is_some() => anyhow::bail!(errcode::code("proxy.boundProxyMissing")),
         bound => Ok(bound),
     }
@@ -1541,11 +1545,15 @@ mod tests {
         store::set_config_root(Some(dir.path().to_path_buf()));
         let path = store::proxies_path().unwrap();
         std::fs::write(&path, br#"{"proxies":[{"id":"a""#).unwrap();
-        let loaded = load();
+        // The launch path reports the damaged store, not a merely missing proxy.
+        let bound = bound_to(&crate::profile::StoredMeta {
+            proxy_id: Some("a".into()),
+            ..Default::default()
+        });
         let added = upsert(entry("new", "secret"));
         store::set_config_root(None);
 
-        let error = format!("{:#}", loaded.unwrap_err());
+        let error = format!("{:#}", bound.unwrap_err());
         assert!(errcode::has_code(&error, "store.corrupt"), "{error}");
         assert!(
             added.is_ok(),
@@ -1562,6 +1570,21 @@ mod tests {
             br#"{"proxies":[{"id":"a""#,
             "the damaged bytes must survive"
         );
+    }
+
+    #[test]
+    fn a_proxy_store_that_is_not_utf8_is_kept_and_reported_too() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        std::fs::write(store::proxies_path().unwrap(), b"\xEF\xBB\xBF{\xFF\xFE").unwrap();
+        let loaded = load();
+        store::set_config_root(None);
+
+        let error = format!("{:#}", loaded.unwrap_err());
+        assert!(errcode::has_code(&error, "store.corrupt"), "{error}");
     }
 
     /// A one-connection SOCKS5 server on loopback: no-auth greeting, then

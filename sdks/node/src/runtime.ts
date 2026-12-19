@@ -2,7 +2,7 @@
 // library from the ProxyShard CDN, extract into a per-user cache dir,
 // place Widevine inside the engine bundle, remember etags so subsequent
 // runs are zero-network. Mirrors src-tauri/src/runtime.rs in the launcher.
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir, platform as osPlatform, arch as osArch } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -139,6 +139,19 @@ interface Manifest {
   installed_desktop_chromium_versions?: Record<string, string>;
   /** Build stamp of the archive last extracted; fallback when it ships none. */
   installed_engine_build?: string;
+}
+
+interface RemoteManifest {
+  archives: Record<string, string>;
+  sha256: Record<string, string>;
+  chromiumVersion?: string;
+  engineBuild?: string;
+  minSdkVersion?: string;
+  greaseBrand?: string;
+  greaseVersion?: string;
+  androidChromiumVersion?: string;
+  desktopChromiumVersions?: Record<string, string>;
+  tls?: Record<string, unknown>;
 }
 
 export class Runtime {
@@ -304,20 +317,21 @@ export class Runtime {
   /** One installer at a time per cache dir, across processes. */
   async install(opts: { force?: boolean } = {}): Promise<void> {
     if (this._checkedInProcess && !opts.force) return;
+    // Fetched before the lock: a slow network must not hold other installers.
+    const remote = await this.fetchManifest();
     mkdirSync(this.root, { recursive: true });
     const release = await acquireInstallLock(this.root);
     try {
-      await this.installLocked(!!opts.force);
+      await this.installLocked(!!opts.force, remote);
     } finally {
       release();
     }
   }
 
-  private async installLocked(force: boolean): Promise<void> {
-    // Read the manifest only now: a process that held the lock before us may
-    // have installed what we came for.
+  private async installLocked(force: boolean, remote: RemoteManifest): Promise<void> {
+    // Read the local manifest only now: a process that held the lock before us
+    // may have installed what we came for.
     const local = this.loadManifest();
-    const remote = await this.fetchManifest();
     // Remember the engine version + grease so launch can normalise profiles.
     this._chromiumVersion = remote.chromiumVersion ?? CHROMIUM_VERSION;
     this._greaseBrand = remote.greaseBrand;
@@ -382,7 +396,7 @@ export class Runtime {
   /** Fetch the version manifest (GitHub raw) — one request that yields every
    *  archive's current etag + the chromium version, replacing per-archive HEADs
    *  against R2/S3. Empty archives / undefined version when unreachable. */
-  private async fetchManifest(): Promise<{ archives: Record<string, string>; sha256: Record<string, string>; chromiumVersion?: string; engineBuild?: string; minSdkVersion?: string; greaseBrand?: string; greaseVersion?: string; androidChromiumVersion?: string; desktopChromiumVersions?: Record<string, string>; tls?: Record<string, unknown> }> {
+  private async fetchManifest(): Promise<RemoteManifest> {
     try {
       const r = await fetch(MANIFEST_URL);
       if (!r.ok) return { archives: {}, sha256: {} };
@@ -528,27 +542,43 @@ export class Runtime {
  *  has no hash for (or no manifest at all) is refused too: the bucket is not
  *  this fork's, and the engine runs with every profile's cookies. */
 /** Cross-process lock: an exclusive-create `.install.lock` in `root`, the same
- *  file in the Python, Node and Rust SDKs. shortcut: a lock older than `staleMs`
- *  is taken for a crashed installer's and stolen; upgrade to a heartbeat if a
- *  single install can legitimately run longer. Returns the release function. */
-export async function acquireInstallLock(root: string, timeoutMs = 1_800_000, staleMs = 1_800_000): Promise<() => void> {
+ *  file in the Python, Node and Rust SDKs. It holds its owner's token, and the
+ *  owner touches it every `beatMs`; one untouched for `staleMs` belongs to a
+ *  crashed installer and is taken over. shortcut: the takeover re-reads the
+ *  token before deleting but is not atomic; fine for installers that start
+ *  minutes apart. Returns the release function. */
+export async function acquireInstallLock(
+  root: string, timeoutMs = 1_800_000, staleMs = 300_000, beatMs = 15_000,
+): Promise<() => void> {
   const lock = join(root, ".install.lock");
+  const token = randomUUID();
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx"));
-      return () => rmSync(lock, { force: true });
+      writeFileSync(lock, token, { flag: "wx" });
+      break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
     try {
-      if (Date.now() - statSync(lock).mtimeMs > staleMs) { rmSync(lock, { force: true }); continue; }
+      const owner = readFileSync(lock, "utf8");
+      if (Date.now() - statSync(lock).mtimeMs > staleMs && readFileSync(lock, "utf8") === owner) {
+        rmSync(lock, { force: true });
+        continue;
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // just released
     }
     if (Date.now() > deadline) throw new Error(`another process is installing the engine (${lock})`);
     await new Promise((r) => setTimeout(r, 250));
   }
+  const heartbeat = setInterval(() => {
+    try { const now = new Date(); utimesSync(lock, now, now); } catch { /* released or gone */ }
+  }, beatMs);
+  return () => {
+    clearInterval(heartbeat);
+    try { if (readFileSync(lock, "utf8") === token) rmSync(lock, { force: true }); } catch { /* already gone */ }
+  };
 }
 
 function checkSha256(key: string, expected: string | undefined, actual: string, tmp: string): void {

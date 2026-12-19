@@ -406,16 +406,17 @@ impl Runtime {
         if self.checked.load(Ordering::Relaxed) && !force {
             return Ok(());
         }
+        // Fetched before the lock: a slow network must not hold other installers.
+        let remote = fetch_manifest().await;
         fs::create_dir_all(&self.root)?;
         let _lock = InstallLock::acquire(&self.root).await?;
-        self.install_locked(force).await
+        self.install_locked(force, remote).await
     }
 
-    async fn install_locked(&self, force: bool) -> Result<()> {
-        // Read the manifest only now: a process that held the lock before us
-        // may have installed what we came for.
+    async fn install_locked(&self, force: bool, remote: RemoteManifest) -> Result<()> {
+        // Read the local manifest only now: a process that held the lock before
+        // us may have installed what we came for.
         let mut local = self.load_manifest();
-        let remote = fetch_manifest().await;
         // Remember the engine version + grease so launch can normalise profiles.
         *self.engine_version.lock().unwrap() = remote
             .chromium_version
@@ -674,17 +675,24 @@ struct RemoteManifest {
 /// no hash for (or no manifest at all) is refused too: the bucket is not the
 /// manifest owner's, and the engine runs with every profile's cookies.
 /// Cross-process lock: an exclusive-create `.install.lock` in `root`, the same
-/// file in the Python, Node and Rust SDKs. shortcut: a lock older than `stale`
-/// is taken for a crashed installer's and stolen; upgrade to a heartbeat if a
-/// single install can legitimately run longer.
-struct InstallLock(PathBuf);
+/// file in the Python, Node and Rust SDKs. It holds its owner's token, and the
+/// owner touches it every `beat`; one untouched for `stale` belongs to a crashed
+/// installer and is taken over. shortcut: the takeover re-reads the token before
+/// deleting but is not atomic; fine for installers that start minutes apart.
+struct InstallLock {
+    path: PathBuf,
+    token: String,
+    heartbeat: tokio::task::JoinHandle<()>,
+}
 
 impl InstallLock {
     async fn acquire(root: &Path) -> Result<Self> {
+        use std::time::Duration;
         Self::acquire_with(
             root,
-            std::time::Duration::from_secs(1800),
-            std::time::Duration::from_secs(1800),
+            Duration::from_secs(1800),
+            Duration::from_secs(300),
+            Duration::from_secs(15),
         )
         .await
     }
@@ -693,8 +701,11 @@ impl InstallLock {
         root: &Path,
         timeout: std::time::Duration,
         stale: std::time::Duration,
+        beat: std::time::Duration,
     ) -> Result<Self> {
+        use std::io::Write;
         let path = root.join(".install.lock");
+        let token = format!("{:032x}", rand::random::<u128>());
         let deadline = std::time::Instant::now() + timeout;
         loop {
             match fs::OpenOptions::new()
@@ -702,13 +713,19 @@ impl InstallLock {
                 .create_new(true)
                 .open(&path)
             {
-                Ok(_) => return Ok(Self(path)),
+                Ok(mut file) => {
+                    file.write_all(token.as_bytes())?;
+                    break;
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e).with_context(|| format!("create {}", path.display())),
             }
+            let owner = fs::read_to_string(&path);
             match fs::metadata(&path).and_then(|m| m.modified()) {
                 Ok(t) if t.elapsed().is_ok_and(|age| age > stale) => {
-                    let _ = fs::remove_file(&path);
+                    if owner.is_ok() && fs::read_to_string(&path).ok() == owner.ok() {
+                        let _ = fs::remove_file(&path);
+                    }
                     continue;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // just released
@@ -722,12 +739,29 @@ impl InstallLock {
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
+        let beating = path.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(beat).await;
+                if let Ok(file) = fs::OpenOptions::new().write(true).open(&beating) {
+                    let _ = file.set_modified(std::time::SystemTime::now());
+                }
+            }
+        });
+        Ok(Self {
+            path,
+            token,
+            heartbeat,
+        })
     }
 }
 
 impl Drop for InstallLock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        self.heartbeat.abort();
+        if fs::read_to_string(&self.path).is_ok_and(|owner| owner == self.token) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -921,20 +955,39 @@ mod tests {
         use std::time::Duration;
         let root = std::env::temp_dir().join(format!("shardx-lock-{:x}", rand::random::<u64>()));
         fs::create_dir_all(&root).unwrap();
-        let (short, hour) = (Duration::from_millis(300), Duration::from_secs(3600));
+        let ms = Duration::from_millis;
+        let (hour, never) = (Duration::from_secs(3600), Duration::from_secs(3600));
 
-        let held = InstallLock::acquire_with(&root, short, hour).await.unwrap();
-        let second = InstallLock::acquire_with(&root, short, hour).await;
+        let held = InstallLock::acquire_with(&root, ms(300), hour, never)
+            .await
+            .unwrap();
+        let second = InstallLock::acquire_with(&root, ms(300), hour, never).await;
         assert!(second.is_err(), "two installers at once");
         drop(held);
         assert!(!root.join(".install.lock").exists());
 
-        // A lock a crashed installer left behind is taken over once it is stale.
-        fs::write(root.join(".install.lock"), b"").unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let taken = InstallLock::acquire_with(&root, short, Duration::from_millis(10)).await;
+        // A lock a crashed installer left behind is taken over once it stops beating.
+        fs::write(root.join(".install.lock"), b"crashed").unwrap();
+        tokio::time::sleep(ms(150)).await;
+        let taken = InstallLock::acquire_with(&root, ms(600), ms(100), never).await;
         assert!(taken.is_ok());
         drop(taken);
+
+        // A live installer keeps beating, so it is not taken over however long it runs.
+        let live = InstallLock::acquire_with(&root, ms(600), ms(300), ms(50))
+            .await
+            .unwrap();
+        let rival = InstallLock::acquire_with(&root, ms(900), ms(300), ms(50)).await;
+        assert!(rival.is_err(), "a beating lock was taken over");
+        drop(live);
+
+        // Releasing never deletes a lock somebody else now holds.
+        let first = InstallLock::acquire_with(&root, ms(300), hour, never)
+            .await
+            .unwrap();
+        fs::write(root.join(".install.lock"), b"someone else").unwrap();
+        drop(first);
+        assert!(root.join(".install.lock").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

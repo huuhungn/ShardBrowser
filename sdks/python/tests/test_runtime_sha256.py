@@ -132,11 +132,21 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
     def test_a_lock_left_by_a_crashed_installer_is_taken_over(self):
         root = self.root()
         lock = root / ".install.lock"
-        lock.write_text("")
-        old = time.time() - 3600
-        os.utime(lock, (old, old))
-        with rt._install_lock(root, timeout=0.3):
+        lock.write_text("crashed")
+        time.sleep(0.15)
+        with rt._install_lock(root, timeout=0.6, stale=0.1):
             pass
+
+    def test_a_live_installer_keeps_its_lock_and_never_releases_anothers(self):
+        root = self.root()
+        lock = root / ".install.lock"
+        with rt._install_lock(root, stale=0.3, beat=0.05):
+            with self.assertRaises(RuntimeError):
+                with rt._install_lock(root, timeout=0.9, stale=0.3):
+                    self.fail("took over a lock that is still beating")
+        with rt._install_lock(root, stale=3600):
+            lock.write_text("someone else")
+        self.assertTrue(lock.exists())
 
     def test_every_download_writes_its_own_temporary_file(self):
         root = self.root()

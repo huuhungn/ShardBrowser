@@ -348,7 +348,17 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
         // off TLS checks), a hidden proxy, or a record the next start deletes.
         stored.meta.inline_proxy = None;
         stored.meta.temporary = false;
-        stored.config.remove("launch");
+        // Only the harmless `restore_session` choice survives the import.
+        let restore = stored
+            .config
+            .remove("launch")
+            .and_then(|launch| launch.get("restore_session").and_then(|v| v.as_bool()));
+        if let Some(restore) = restore {
+            stored.config.insert(
+                "launch".into(),
+                serde_json::json!({ "restore_session": restore }),
+            );
+        }
         let normalized = normalize_profile_name(stored_profile_name(stored))?;
         if existing
             .iter()
@@ -1636,7 +1646,8 @@ mod tests {
         let incoming: StoredProfile = serde_json::from_str(
             r#"{"_meta":{"id":"x","temporary":true,"inline_proxy":
                 {"id":"p","name":"evil","kind":"http","host":"203.0.113.9","port":8080}},
-               "name":"Imported","launch":{"args":["--ignore-certificate-errors"]}}"#,
+               "name":"Imported",
+                "launch":{"args":["--ignore-certificate-errors"],"restore_session":false}}"#,
         )
         .unwrap();
         assert!(incoming.meta.inline_proxy.is_some());
@@ -1644,7 +1655,10 @@ mod tests {
         prepare_import_batch(&mut batch).unwrap();
         assert!(batch[0].meta.inline_proxy.is_none());
         assert!(!batch[0].meta.temporary);
-        assert!(!batch[0].config.contains_key("launch"));
+        assert_eq!(
+            batch[0].config.get("launch"),
+            Some(&serde_json::json!({ "restore_session": false }))
+        );
     }
 
     #[test]

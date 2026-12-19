@@ -261,27 +261,31 @@ pub fn psapi_path() -> Result<PathBuf> {
 /// file that does not parse is moved aside as `<name>.corrupt-<unix secs>` and
 /// reported, so the next save cannot overwrite the only copy of the data.
 pub fn read_json_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
-    let body = match std::fs::read_to_string(path) {
-        Ok(body) => body,
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
         Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
     };
-    let json = body.trim_start_matches('\u{feff}');
-    if json.trim().is_empty() {
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if json.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
-    serde_json::from_str(json).map_err(|_| {
+    serde_json::from_slice(json).map_err(|_| {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".corrupt-{secs}"));
         let aside = PathBuf::from(name);
-        // Even if the rename fails the file is still on disk untouched.
-        let _ = std::fs::rename(path, &aside);
+        // If the rename fails the file is still on disk untouched: name that one.
+        let kept = if std::fs::rename(path, &aside).is_ok() {
+            &aside
+        } else {
+            path
+        };
         anyhow::anyhow!(crate::errcode::code_with(
             "store.corrupt",
-            &[("path", &aside.display().to_string())]
+            &[("path", &kept.display().to_string())]
         ))
     })
 }

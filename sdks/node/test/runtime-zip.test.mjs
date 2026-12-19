@@ -7,7 +7,7 @@
 // keeps working with no zip dependency in the tree at all.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
@@ -215,10 +215,21 @@ test("the install lock admits one installer at a time and recovers from a crashe
   (await acquireInstallLock(root, 300))();
   assert.equal(existsSync(join(root, ".install.lock")), false);
 
-  // A lock a crashed installer left behind is taken over once it is stale.
-  writeFileSync(join(root, ".install.lock"), "");
-  utimesSync(join(root, ".install.lock"), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
-  (await acquireInstallLock(root, 300, 1000))();
+  // A lock a crashed installer left behind is taken over once it stops beating.
+  writeFileSync(join(root, ".install.lock"), "crashed");
+  await new Promise((r) => setTimeout(r, 150));
+  (await acquireInstallLock(root, 600, 100))();
+
+  // A live installer keeps beating, so it is not taken over however long it runs.
+  const live = await acquireInstallLock(root, 600, 300, 50);
+  await assert.rejects(acquireInstallLock(root, 900, 300), /another process is installing/);
+  live();
+
+  // Releasing never deletes a lock somebody else now holds.
+  const first = await acquireInstallLock(root, 300);
+  writeFileSync(join(root, ".install.lock"), "someone else");
+  first();
+  assert.equal(existsSync(join(root, ".install.lock")), true);
 });
 
 test("two installers started together both finish and leave no temporary file", async (t) => {

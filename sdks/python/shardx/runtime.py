@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
 import zipfile
@@ -428,15 +429,16 @@ class Runtime:
         """
         if self._checked_in_process and not force:
             return
+        # Fetched before the lock: a slow network must not hold other installers.
+        manifest = self._fetch_manifest()
         self.root.mkdir(parents=True, exist_ok=True)
         with _install_lock(self.root):
-            self._install_locked(force)
+            self._install_locked(force, manifest)
 
-    def _install_locked(self, force: bool) -> None:
-        # Read the manifest only now: a process that held the lock before us
-        # may have installed what we came for.
+    def _install_locked(self, force: bool, manifest: dict) -> None:
+        # Read the local manifest only now: a process that held the lock before
+        # us may have installed what we came for.
         local = self._load_manifest()
-        manifest = self._fetch_manifest()
         remote = manifest.get("archives") if isinstance(manifest.get("archives"), dict) else {}
         hashes = manifest.get("sha256")
         hashes = hashes if isinstance(hashes, dict) else {}
@@ -528,7 +530,7 @@ class Runtime:
         tmp = dest / f".{arch.key}.{uuid.uuid4().hex}.tmp"
         tmp.parent.mkdir(parents=True, exist_ok=True)
         # Leftovers of a failed install; the install lock means none is in use.
-        for stale in dest.glob(f".{arch.key}.*.tmp"):
+        for stale in (*dest.glob(f".{arch.key}.*.tmp"), dest / f".{arch.key}.tmp"):
             stale.unlink(missing_ok=True)
         etag = ""
         digest = hashlib.sha256()
@@ -615,20 +617,26 @@ class Runtime:
 
 
 @contextlib.contextmanager
-def _install_lock(root: Path, timeout: float = 1800.0, stale: float = 1800.0):
+def _install_lock(root: Path, timeout: float = 1800.0, stale: float = 300.0, beat: float = 15.0):
     """Cross-process lock: an exclusive-create `.install.lock` in `root`, the
-    same file in the Python, Node and Rust SDKs. shortcut: a lock older than
-    `stale` seconds is taken for a crashed installer's and stolen; upgrade to a
-    heartbeat if a single install can legitimately run longer."""
+    same file in the Python, Node and Rust SDKs. It holds its owner's token, and
+    the owner touches it every `beat` seconds; one untouched for `stale` seconds
+    belongs to a crashed installer and is taken over. shortcut: the takeover
+    re-reads the token before deleting but is not atomic; fine for installers
+    that start minutes apart."""
     lock = root / ".install.lock"
+    token = uuid.uuid4().hex
     deadline = time.monotonic() + timeout
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w") as f:
+                f.write(token)
             break
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > stale:
+                owner = lock.read_text()
+                if time.time() - lock.stat().st_mtime > stale and lock.read_text() == owner:
                     lock.unlink(missing_ok=True)
                     continue
             except FileNotFoundError:
@@ -636,10 +644,23 @@ def _install_lock(root: Path, timeout: float = 1800.0, stale: float = 1800.0):
             if time.monotonic() > deadline:
                 raise RuntimeError(f"another process is installing the engine ({lock})")
             time.sleep(0.25)
+    done = threading.Event()
+
+    def keep_alive() -> None:
+        while not done.wait(beat):
+            with contextlib.suppress(OSError):
+                os.utime(lock)
+
+    heartbeat = threading.Thread(target=keep_alive, daemon=True)
+    heartbeat.start()
     try:
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        done.set()
+        heartbeat.join()
+        with contextlib.suppress(OSError):
+            if lock.read_text() == token:
+                lock.unlink()
 
 
 def _check_sha256(key: str, expected: Optional[str], actual: str, tmp: Path) -> None:
