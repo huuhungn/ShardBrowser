@@ -3,7 +3,7 @@
 // place Widevine inside the engine bundle, remember etags so subsequent
 // runs are zero-network. Mirrors src-tauri/src/runtime.rs in the launcher.
 import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, copyFileSync, lstatSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, open } from "node:fs/promises";
 import { homedir, platform as osPlatform, arch as osArch } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -568,7 +568,9 @@ export async function acquireInstallLock(root: string, timeoutMs = 30_000): Prom
   const lock = join(realpathSync(root), ".install.lock");
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const guard = await tryOpenLock(lock, Lock.Exclusive);
+    const guard = await tryOpenLock(lock, Lock.Exclusive, {
+      fs: { open: (file) => open(file, "a+", 0o600) },
+    });
     if (guard) return () => guard.drop();
     if (Date.now() >= deadline) throw new Error(`another process is installing the engine (${lock})`);
     await new Promise((resolve) => setTimeout(resolve, 100));

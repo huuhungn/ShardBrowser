@@ -772,12 +772,14 @@ impl InstallLock {
     async fn acquire_with(root: &Path, timeout: std::time::Duration) -> Result<Self> {
         fs::create_dir_all(root)?;
         let path = root.canonicalize()?.join(".install.lock");
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
         let deadline = std::time::Instant::now() + timeout;
         loop {
             match fs2::FileExt::try_lock_exclusive(&file) {
