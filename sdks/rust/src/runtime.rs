@@ -177,6 +177,8 @@ pub struct Runtime {
     engine_root: std::sync::Mutex<PathBuf>,
     installed_manifest: std::sync::Mutex<Manifest>,
     profiles_override: Option<PathBuf>,
+    /// Where the archives come from; a test serves its own.
+    archive_base: String,
     progress: Option<ProgressCb>,
     checked: AtomicBool,
     /// Engine chromium version (manifest-driven; set on install()).
@@ -214,6 +216,7 @@ impl Runtime {
             spec: host_spec()?,
             engine_selection: tokio::sync::RwLock::new(()),
             profiles_override: profiles_dir,
+            archive_base: PUB_BASE.to_string(),
             progress,
             checked: AtomicBool::new(false),
             engine_version: std::sync::Mutex::new(CHROMIUM_VERSION.to_string()),
@@ -505,6 +508,7 @@ impl Runtime {
                 fs::create_dir_all(published.parent().unwrap())?;
                 publish_engine(&staging, &published).await?;
                 local.engine_generation = Some(generation);
+                local.installed_chromium_version = None; // it named the engine before
                 if remote.engine_build.is_some() {
                     local.installed_engine_build = remote.engine_build.clone();
                 }
@@ -514,6 +518,23 @@ impl Runtime {
             let _ = fs::remove_dir_all(&staging);
             result?;
         }
+        // Record the version alongside the generation and commit both now: a failed
+        // fingerprint download below must not cost the engine a second time.
+        // Offline, the engine on disk is still the one recorded.
+        let version = remote
+            .chromium_version
+            .clone()
+            .or_else(|| local.installed_chromium_version.clone())
+            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
+        local.installed_chromium_version = Some(version.clone());
+        if remote.android_chromium_version.is_some() {
+            local.installed_android_chromium_version = remote.android_chromium_version.clone();
+        }
+        if remote.desktop_chromium_versions.is_some() {
+            local.installed_desktop_chromium_versions = remote.desktop_chromium_versions.clone();
+        }
+
+        self.save_manifest(&local)?;
         let remote_fp = remote.archives.get(FINGERPRINTS_KEY);
         let fp_has_json = fs::read_dir(self.fingerprints_dir())
             .map(|it| {
@@ -533,26 +554,9 @@ impl Runtime {
             }
         }
 
-        // Record the version alongside the generation before committing its manifest.
-        local.installed_chromium_version = Some(
-            remote
-                .chromium_version
-                .clone()
-                .unwrap_or_else(|| CHROMIUM_VERSION.to_string()),
-        );
-        if remote.android_chromium_version.is_some() {
-            local.installed_android_chromium_version = remote.android_chromium_version.clone();
-        }
-        if remote.desktop_chromium_versions.is_some() {
-            local.installed_desktop_chromium_versions = remote.desktop_chromium_versions.clone();
-        }
-
         self.save_manifest(&local)?;
         // Remember the engine version + grease so launch can normalise profiles.
-        *self.engine_version.lock().unwrap() = remote
-            .chromium_version
-            .clone()
-            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
+        *self.engine_version.lock().unwrap() = version;
         *self.grease.lock().unwrap() = (remote.grease_brand.clone(), remote.grease_version.clone());
         *self.tls.lock().unwrap() = remote.tls.clone();
         *self.android_version.lock().unwrap() = remote
@@ -578,7 +582,7 @@ impl Runtime {
         hashes: &std::collections::HashMap<String, String>,
     ) -> Result<String> {
         use sha2::Digest;
-        let url = format!("{PUB_BASE}/{}", archive.key);
+        let url = format!("{}/{}", self.archive_base, archive.key);
         fs::create_dir_all(dest)?;
         let tmp = dest.join(format!(
             ".{}.{:032x}.tmp",
@@ -1130,6 +1134,88 @@ mod tests {
         runtime.save_manifest(&next).unwrap();
         assert_eq!(reader.binary_path(), old_binary);
         assert_eq!(fs::read(&old_binary).unwrap(), b"working engine");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Serves `zip` for every path, 503 for the first fingerprint request, and
+    /// lists the paths asked for.
+    async fn bucket(zip: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(c.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap()[1..].to_string();
+                let refused = path == FINGERPRINTS_KEY && !log.lock().unwrap().contains(&path);
+                log.lock().unwrap().push(path);
+                let (status, body) = if refused {
+                    ("503 Busy", &[][..])
+                } else {
+                    ("200 OK", &zip[..])
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\netag: \"etag\"\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                c.write_all(head.as_bytes()).await.unwrap();
+                c.write_all(body).await.unwrap();
+            }
+        });
+        (base, asked)
+    }
+
+    #[tokio::test]
+    async fn a_failed_fingerprint_download_does_not_cost_the_engine_again() {
+        use sha2::Digest;
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("shardx-keep-{:x}", rand::random::<u64>()));
+        let runtime = || {
+            let mut r = Runtime::new(Some(root.clone()), None, None).unwrap();
+            r.spec.widevine = None;
+            r
+        };
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in [runtime().spec.binary_subpath.join("/"), "a.json".into()] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"{}").unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let engine = runtime().spec.browser.key.clone();
+        let hash = format!("{:x}", sha2::Sha256::digest(&zip));
+        let keys = [engine.clone(), FINGERPRINTS_KEY.to_string()];
+        let (base, asked) = bucket(zip).await;
+        let online = || RemoteManifest {
+            archives: keys.iter().map(|k| (k.clone(), "etag".into())).collect(),
+            sha256: keys.iter().map(|k| (k.clone(), hash.clone())).collect(),
+            chromium_version: Some("999.0.1.2".into()),
+            ..Default::default()
+        };
+
+        for remote in [online(), online(), RemoteManifest::default()] {
+            let mut r = runtime();
+            r.archive_base = base.clone();
+            let first = asked.lock().unwrap().is_empty();
+            let result = r.install_locked(false, remote).await;
+            assert_eq!(result.is_err(), first, "{result:?}");
+            // Also offline: the recorded version stays.
+            assert_eq!(
+                r.load_manifest().installed_chromium_version.as_deref(),
+                Some("999.0.1.2")
+            );
+        }
+        let fingerprints = FINGERPRINTS_KEY.to_string();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [engine, fingerprints.clone(), fingerprints]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
