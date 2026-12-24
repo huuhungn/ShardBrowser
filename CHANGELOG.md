@@ -21,7 +21,7 @@ launch switches, and the launcher commands work without Node.
   dates, numbers and browser menus. Before, they could follow this computer or the machine its
   fingerprint template came from. Changing the language through the Automation API or MCP now
   also updates the locale, the language list and `Accept-Language`; a value the edit sets itself
-  is kept. (#401)
+  is kept, also when the same edit is sent again. (#401, #407)
 - Fixed: a desktop profile whose window was larger than its claimed screen now opens at a size
   that fits that screen, so sites no longer see an impossible window. The saved profile is not
   changed, and "Real screen" mode is not affected. (#402)
@@ -30,8 +30,19 @@ launch switches, and the launcher commands work without Node.
   choice to restore the last session is kept, and so are extensions chosen from this launcher's
   own library. (#398)
 - SDKs (Python, Node, Rust): updating the engine no longer deletes the engine in use, and two
-  installers can no longer mix files in the same cache. Each update goes into its own folder and
-  becomes active only when it is complete. (#398)
+  installers can no longer mix files in the same cache: the second one waits for the first, up to
+  10 minutes. Each update goes into its own folder and becomes active only when it is complete.
+  On Windows, a virus scan of the new files no longer makes the update fail. (#398, #411)
+- SDKs (Python, Node, Rust): deleting a profile now refuses an id that is empty, only dots and
+  spaces, or contains `/`, `\` or `:`. Before, an empty id deleted every saved profile, and `..`
+  deleted the folder above them too. (#408)
+- SDKs: with an automatic language, the language list and `Accept-Language` now match Chrome's own
+  list for that language, as in the launcher. This changes what sites see for some languages, such
+  as Vietnamese, Thai, Spanish and British English, from the next start of the profile. (#408)
+- SDKs: new Windows, macOS and Linux profiles now vary their network delay, and their audio rate and
+  platform authenticator by the system they claim. Before, all had the same audio rate, and Linux
+  profiles claimed an authenticator that Chrome does not have there. Saved profiles and phone
+  profiles keep their values. (#408)
 
 ## v2.15.6
 
