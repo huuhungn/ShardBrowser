@@ -273,6 +273,9 @@ jobs:
       - name: Visible-poll back-off tests
         run: npm run test:visible-poll
 
+      - name: Proxy call order test
+        run: npm run test:proxy-order
+
       - name: Updater signature verification tests
         run: npm run test:updater-signatures
 

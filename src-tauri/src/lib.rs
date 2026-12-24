@@ -1634,7 +1634,9 @@ async fn process_kill(profile_id: String) -> Result<bool, String> {
 
 // ---- Proxies ----
 
-#[tauri::command]
+// Off the main thread: a write may wait up to half a second for a file another program holds open.
+// `src/entities/proxy/model/api.ts` keeps the calls that change or list proxies in order.
+#[tauri::command(async)]
 fn proxy_list() -> Result<Vec<proxy::ProxyEntry>, String> {
     // Newest-first display order; internal paths still read raw on-disk order.
     let mut list = proxy::list().map_err(|e| e.to_string())?;
@@ -1642,12 +1644,12 @@ fn proxy_list() -> Result<Vec<proxy::ProxyEntry>, String> {
     Ok(list)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_save(entry: proxy::ProxyEntry) -> Result<proxy::ProxyEntry, String> {
     proxy::upsert(entry).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_delete(id: String) -> Result<(), String> {
     proxy::delete(&id).map_err(|e| e.to_string())
 }
@@ -1677,17 +1679,17 @@ async fn proxy_full_test(entry: proxy::ProxyEntry) -> Result<proxy::TestSnapshot
     proxy::full_test(&entry).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_history(id: String) -> Result<Vec<proxy::TestSnapshot>, String> {
     proxy::history(&id).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_last_test(id: String) -> Option<proxy::TestSnapshot> {
     proxy::latest_test(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_bulk_import(text: String, kind: String) -> Result<usize, String> {
     let default_kind = match kind.as_str() {
         "http" => proxy::ProxyKind::Http,
@@ -1710,7 +1712,7 @@ fn proxy_bulk_parse(text: String, kind: String) -> Vec<proxy::ProxyEntry> {
 }
 
 /// Persist pre-tested proxies (bulk dialog).
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_bulk_save(entries: Vec<proxy::ProxyEntry>) -> Result<usize, String> {
     proxy::bulk_save(entries).map_err(|e| e.to_string())
 }
