@@ -142,7 +142,7 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
         const txns: Buffer[] = [];
 
         // A request that got a wrong answer or could not be sent: ask the next
-        // server, and give up only when no request is still waiting.
+        // server, and give up after as many bad answers as servers were asked.
         const requestFailed = () => {
           failed++;
           if (stunIdx < STUN_TARGETS.length) sendNextStun();
