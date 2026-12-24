@@ -9,6 +9,7 @@ import { AddIcon, DeleteIcon, NavBookmarksIcon } from "../../shared/icons";
 import { useBookmarks, emptyBookmark, type Bookmark } from "../../entities/bookmark";
 import { useFolders, useProfile } from "../../entities/profile";
 import { useT } from "../../shared/i18n";
+import { fold } from "../../shared/lib/utils";
 import { Rich } from "../../shared/i18n/Rich";
 
 function Editor({ initial, folders, onClose }: {
@@ -83,11 +84,11 @@ export function BookmarksPage() {
   useStoreChanged(reload);
 
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     return items.filter(
       (b) =>
         (folder === "all" || b.folder === (folder === "__any__" ? "" : folder)) &&
-        (!q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q)),
+        (!q || fold(b.title).includes(q) || fold(b.url).includes(q)),
     );
   }, [items, search, folder]);
 

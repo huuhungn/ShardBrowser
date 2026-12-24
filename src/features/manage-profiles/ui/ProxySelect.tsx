@@ -7,7 +7,7 @@ import { proxyBulkParse, proxySave, type ProxyEntry } from "../../../entities/pr
 import { useProfile } from "../../../entities/profile";
 import { storeBus } from "../../../shared/lib/storeBus";
 import { useT } from "../../../shared/i18n";
-import { safeUiError } from "../../../shared/lib/utils";
+import { fold, safeUiError } from "../../../shared/lib/utils";
 
 const label = (p: ProxyEntry) =>
   p.name && p.name !== `${p.host}:${p.port}`
@@ -73,14 +73,14 @@ export function ProxySelect({
   }, [open]);
 
   const selected = value ? proxies.find((p) => p.id === value) ?? null : null;
-  const needle = q.trim().toLowerCase();
+  const needle = fold(q.trim());
   const shown = needle
     ? proxies.filter(
         (p) =>
-          p.name.toLowerCase().includes(needle) ||
-          p.host.toLowerCase().includes(needle) ||
+          fold(p.name).includes(needle) ||
+          fold(p.host).includes(needle) ||
           String(p.port).includes(needle) ||
-          p.country.toLowerCase().includes(needle),
+          fold(p.country).includes(needle),
       )
     : proxies;
 

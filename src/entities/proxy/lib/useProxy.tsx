@@ -6,7 +6,7 @@ import { toast } from '../../../shared/lib/toast';
 import { clip } from '../../../shared/lib/clipboard';
 import { confirmModal } from '../../../shared/lib/confirm';
 import { storeBus } from '../../../shared/lib/storeBus';
-import { safeUiError } from '../../../shared/lib/utils';
+import { fold, safeUiError } from '../../../shared/lib/utils';
 import { ProfileMeta } from '../../profile/model/types';
 import { t } from "../../../shared/i18n";
 
@@ -18,20 +18,20 @@ export function filterProxies(
     snapshots: Record<string, ProxyTestSnapshot>,
     search: string,
 ): ProxyEntry[] {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     if (!q) return proxies;
     return proxies.filter((p) => {
         const snap = snapshots[p.id];
         return (
-            p.name.toLowerCase().includes(q) ||
-            p.host.toLowerCase().includes(q) ||
+            fold(p.name).includes(q) ||
+            fold(p.host).includes(q) ||
             String(p.port).includes(q) ||
-            p.country.toLowerCase().includes(q) ||
-            p.notes.toLowerCase().includes(q) ||
-            p.username.toLowerCase().includes(q) ||
-            (snap?.ip ?? '').toLowerCase().includes(q) ||
-            (snap?.city ?? '').toLowerCase().includes(q) ||
-            (snap?.isp ?? '').toLowerCase().includes(q)
+            fold(p.country).includes(q) ||
+            fold(p.notes).includes(q) ||
+            fold(p.username).includes(q) ||
+            fold(snap?.ip ?? '').includes(q) ||
+            fold(snap?.city ?? '').includes(q) ||
+            fold(snap?.isp ?? '').includes(q)
         );
     });
 }

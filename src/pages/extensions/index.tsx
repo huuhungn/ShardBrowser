@@ -6,7 +6,7 @@ import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { AddIcon, DeleteIcon, FolderIcon, GlobeIcon, NavExtensionsIcon } from "../../shared/icons";
 import { Field } from "../../shared/ui/Field";
 import { useExtensions, type ExtensionEntry } from "../../entities/extension";
-import { fmtBytes } from "../../shared/lib/utils";
+import { fmtBytes, fold } from "../../shared/lib/utils";
 import { useT } from "../../shared/i18n";
 
 function Card({ e }: { e: ExtensionEntry }) {
@@ -101,10 +101,10 @@ export function ExtensionsPage() {
   useStoreChanged(reload);
 
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     if (!q) return items;
     return items.filter(
-      (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q),
+      (e) => fold(e.name).includes(q) || fold(e.description).includes(q),
     );
   }, [items, search]);
 

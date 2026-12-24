@@ -4,6 +4,7 @@ import { ChevronDownIcon, CloseIcon } from "../../../shared/icons";
 import { useExtensions, type ExtensionEntry } from "../../../entities/extension";
 import { useNav } from "../../../shared/model/navigation";
 import { useT } from "../../../shared/i18n";
+import { fold } from "../../../shared/lib/utils";
 
 function Icon({ e, className }: { e: ExtensionEntry; className?: string }) {
   return e.icon ? (
@@ -45,10 +46,10 @@ export function ExtensionPicker({
     [value, items],
   );
   const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = fold(q.trim());
     if (!needle) return items;
     return items.filter(
-      (e) => e.name.toLowerCase().includes(needle) || e.description.toLowerCase().includes(needle),
+      (e) => fold(e.name).includes(needle) || fold(e.description).includes(needle),
     );
   }, [items, q]);
 

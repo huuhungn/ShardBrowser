@@ -22,7 +22,7 @@ import {
 } from "../../entities/automation";
 import { useProfile } from "../../entities/profile";
 import { useT } from "../../shared/i18n";
-import { safeUiError } from "../../shared/lib/utils";
+import { fold, safeUiError } from "../../shared/lib/utils";
 
 type ParamSpec = {
   key: string;
@@ -454,10 +454,10 @@ export function AutomationPage() {
 
   const t = useT();
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     if (!q) return items;
     return items.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.notes.toLowerCase().includes(q),
+      (p) => fold(p.name).includes(q) || fold(p.notes).includes(q),
     );
   }, [items, search]);
 
