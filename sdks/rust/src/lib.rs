@@ -39,6 +39,7 @@ mod browser;
 mod control;
 mod geo;
 mod host;
+mod languages;
 #[cfg(feature = "control")]
 pub mod motion;
 mod profile;
@@ -68,8 +69,8 @@ pub use motion::Motion;
 pub use profile::{apply_engine_version, user_data_dir, FingerprintLibrary, Profile};
 pub use proxy::{parse_proxy, probe_udp, proxy_to_arg, ParsedProxy, ProxyScheme};
 pub use randomize::{
-    mac_hw_configs, randomize_hardware, randomize_platform_version, LINUX_PLATFORM_VERSIONS,
-    MACOS_PLATFORM_VERSIONS, WINDOWS_PLATFORM_VERSIONS, X86_CORES,
+    mac_hw_configs, randomize_device_claims, randomize_hardware, randomize_platform_version,
+    LINUX_PLATFORM_VERSIONS, MACOS_PLATFORM_VERSIONS, WINDOWS_PLATFORM_VERSIONS, X86_CORES,
 };
 pub use runtime::{
     default_cache_dir, host_spec, Archive, HostSpec, ProgressCb, Runtime, CHROMIUM_VERSION,
@@ -207,6 +208,7 @@ impl ShardX {
         // Seed hardware by the new id so the pick is stable across reopens.
         randomize_hardware(&mut config, Some(&id));
         randomize_platform_version(&mut config);
+        randomize_device_claims(&mut config);
         if let Some(hz) = refresh_rate {
             set_refresh_rate(&mut config, hz)?;
         }
@@ -256,6 +258,11 @@ impl ShardX {
 
     /// Delete a saved profile and all its state (cookies, cache, …).
     pub fn delete_profile(&self, id: &str) -> Result<()> {
+        // "", ".." or "C:" name a folder above the profile, up to all of them;
+        // Windows also reads "..." as the folder itself.
+        if id.trim_matches(['.', ' ']).is_empty() || id.contains(['/', '\\', ':']) {
+            return Err(anyhow!("invalid profile id '{id}'"));
+        }
         let dir = self.runtime.profiles_root().join(id);
         if dir.exists() {
             fs::remove_dir_all(&dir)?;
@@ -358,6 +365,27 @@ impl ShardX {
 mod tests {
     use super::set_refresh_rate;
     use serde_json::json;
+
+    /// An empty or parent id used to delete every saved profile.
+    #[test]
+    fn delete_profile_takes_only_a_folder_below_the_profiles() {
+        let root = std::env::temp_dir().join(format!("shardx-delete-{}", super::new_profile_id()));
+        let profiles = root.join("profiles");
+        for id in ["keep", "gone"] {
+            std::fs::create_dir_all(profiles.join(id)).unwrap();
+        }
+        let sx = super::ShardX::new(super::ShardXOptions {
+            profiles_dir: Some(profiles.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        for id in ["", ".", "..", "...", ".. ", "../profiles", "a\\b", "C:"] {
+            assert!(sx.delete_profile(id).is_err(), "{id:?}");
+        }
+        sx.delete_profile("gone").unwrap();
+        assert!(profiles.join("keep").exists() && !profiles.join("gone").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn refresh_rate_is_bounded_and_merged_into_screen() {

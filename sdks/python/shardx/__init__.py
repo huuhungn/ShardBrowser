@@ -50,7 +50,7 @@ from .host import (
 )
 from .profile import FingerprintLibrary, Profile
 from .proxy import ParsedProxy, parse_proxy, probe_udp
-from .randomize import randomize_hardware, randomize_platform_version
+from .randomize import randomize_device_claims, randomize_hardware, randomize_platform_version
 from .runtime import RUNTIME_DIR, Runtime, apply_engine_version
 from .screen import apply_screen_strategy, default_mode_for
 
@@ -128,6 +128,7 @@ class ShardX:
         # Seed hardware by the new id so the pick is stable across reopens.
         randomize_hardware(config, profile_id=pid)
         randomize_platform_version(config)
+        randomize_device_claims(config)
         if refresh_rate is not None:
             if (
                 isinstance(refresh_rate, bool)
@@ -165,6 +166,10 @@ class ShardX:
 
     def delete_profile(self, id: str) -> None:
         """Delete a saved profile and all its state (cookies, cache, …)."""
+        # "", ".." or "C:" name a folder above the profile, up to all of them;
+        # Windows also reads "..." as the folder itself.
+        if not id.strip(". ") or any(c in id for c in "/\\:"):
+            raise ValueError(f"invalid profile id {id!r}")
         d = self.runtime.profiles_root / id
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)
@@ -277,7 +282,7 @@ __all__ = [
     "Runtime", "RUNTIME_DIR", "apply_engine_version",
     "Profile", "FingerprintLibrary",
     "Browser", "BrowserSession",
-    "randomize_hardware", "randomize_platform_version",
+    "randomize_device_claims", "randomize_hardware", "randomize_platform_version",
     "ParsedProxy", "parse_proxy", "probe_udp",
     "host_logical_cores", "host_ram_gb", "host_ram_bucket_gb", "host_screen_size",
     "apply_screen_strategy", "default_mode_for",

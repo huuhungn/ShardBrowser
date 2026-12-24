@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { Runtime, type ProgressCb } from "./runtime.js";
 import { FingerprintLibrary, Profile } from "./profile.js";
 import { Browser, type LaunchOptions, type BrowserSession } from "./browser.js";
-import { randomizeHardware, randomizePlatformVersion } from "./randomize.js";
+import { randomizeDeviceClaims, randomizeHardware, randomizePlatformVersion } from "./randomize.js";
 import { parseProxy, probeUdp } from "./proxy.js";
 import { geoCheckVia, type GeoInfo } from "./geo.js";
 
@@ -92,6 +92,7 @@ export class ShardX {
     // Seed hardware by the new id so the pick is stable across reopens.
     randomizeHardware(profile.config, id);
     randomizePlatformVersion(profile.config);
+    randomizeDeviceClaims(profile.config);
     if (opts.refreshRate != null) {
       if (!Number.isInteger(opts.refreshRate) || opts.refreshRate < 24 || opts.refreshRate > 480) {
         throw new Error(`refreshRate must be an integer 24..480, got ${opts.refreshRate}`);
@@ -129,6 +130,9 @@ export class ShardX {
 
   /** Delete a saved profile and all its state (cookies, cache, …). */
   deleteProfile(id: string): void {
+    // "", ".." or "C:" name a folder above the profile, up to all of them;
+    // Windows also reads "..." as the folder itself.
+    if (/^[. ]*$|[\\/:]/.test(id)) throw new Error(`invalid profile id '${id}'`);
     const d = join(this.runtime.profilesRoot, id);
     if (existsSync(d)) rmSync(d, { recursive: true, force: true });
   }
@@ -236,7 +240,7 @@ export type { LaunchOptions, WebRtcMode, ScreenMode } from "./browser.js";
 export { parseProxy, probeUdp, proxyToArg } from "./proxy.js";
 export type { ParsedProxy } from "./proxy.js";
 export {
-  randomizeHardware, randomizePlatformVersion,
+  randomizeDeviceClaims, randomizeHardware, randomizePlatformVersion,
   MAC_HW_CONFIGS, X86_CORES,
   MACOS_PLATFORM_VERSIONS, WINDOWS_PLATFORM_VERSIONS, LINUX_PLATFORM_VERSIONS,
 } from "./randomize.js";

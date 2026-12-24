@@ -7,6 +7,7 @@
 import { readlinkSync } from "node:fs";
 
 import { geoCheckVia, type GeoInfo } from "./geo.js";
+import { acceptLanguageHeader, chromeLanguages } from "./languages.js";
 import type { ParsedProxy } from "./proxy.js";
 
 
@@ -145,19 +146,14 @@ export async function resolveAutoFields(
   if (wantTz) cfg["timezone"] = resolvedTz;
 
   if (wantLang) {
-    const base = resolvedLocale.split("-", 1)[0];
-    const accept = resolvedLocale === "en-US"
-      ? "en-US,en;q=0.9"
-      : `${resolvedLocale},${base};q=0.9,en-US;q=0.8,en;q=0.7`;
-    const languages = resolvedLocale === "en-US"
-      ? ["en-US", "en"]
-      : [resolvedLocale, base, "en-US", "en"];
+    const languages = chromeLanguages(resolvedLocale);
     const navObj = (cfg["navigator"] ??= {}) as Record<string, unknown>;
-    navObj["language"] = resolvedLocale;
-    navObj["accept_language"] = accept;
+    // Chrome reports the first listed language as navigator.language.
+    navObj["language"] = languages[0];
+    navObj["accept_language"] = acceptLanguageHeader(languages);
     navObj["languages"] = languages;
     // Always overwrite — matches launch.rs (even hardcoded values are replaced).
-    cfg["icu_locale"] = resolvedLocale;
+    cfg["icu_locale"] = languages[0];
   }
 
   if (wantGeo) {
