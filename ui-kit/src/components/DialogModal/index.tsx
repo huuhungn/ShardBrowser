@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useId } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn'
+import { useModal } from '@/lib/useModal'
 import Button from '@/components/Button'
 import type { ButtonVariant } from '@/components/Button'
 import { CloseIcon } from '@/lib/icons'
@@ -57,36 +58,11 @@ export default function DialogModal({
   bodyClassName,
   className,
 }: DialogModalProps) {
-  const [mounted, setMounted] = useState(false)
-  const [render, setRender] = useState(false)
-  const [visible, setVisible] = useState(false)
+  // A dialog needs an accessible name; derive it from the title we already render.
+  const titleId = useId()
+  const { ref, rendered, visible, onLeft } = useModal(open, onClose)
 
-  useEffect(() => setMounted(true), [])
-
-  useEffect(() => {
-    if (open) {
-      setRender(true)
-      requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)))
-    } else {
-      setVisible(false)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  useEffect(() => {
-    document.body.style.overflow = open ? 'hidden' : ''
-    return () => {
-      document.body.style.overflow = ''
-    }
-  }, [open])
-
-  if (!mounted || !render) return null
+  if (!rendered) return null
 
   const target = document.getElementById('portal-root') ?? document.body
   const showDefaultFooter = !hideFooter && (footer != null || onConfirm != null || !hideCancel)
@@ -96,16 +72,17 @@ export default function DialogModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 transition-colors duration-200"
       style={{ backgroundColor: visible ? 'var(--backdrop)' : 'transparent' }}
       onClick={onClose}
-      onTransitionEnd={() => {
-        if (!open) setRender(false)
-      }}
+      onTransitionEnd={onLeft}
     >
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
+        aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[20px] border border-stroke-soft-200 bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
+          'outline-none flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[20px] border border-stroke-soft-200 bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
           maxWidthClassName,
           className,
         )}
@@ -122,7 +99,7 @@ export default function DialogModal({
             </span>
           )}
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h2 className="text-label-sm text-text-strong-950">{title}</h2>
+            <h2 id={titleId} className="text-label-sm text-text-strong-950">{title}</h2>
             {subtitle && <p className="text-paragraph-xs text-text-sub-600">{subtitle}</p>}
           </div>
           {showClose && (

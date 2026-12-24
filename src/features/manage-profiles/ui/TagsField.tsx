@@ -1,4 +1,4 @@
-import { Input } from "@proxyshard/shardx-ui-kit";
+import { Input, fold } from "@proxyshard/shardx-ui-kit";
 import { TagChip, cleanTag, sameTag, useTags } from "../../../entities/tag";
 import { useT } from "../../../shared/i18n";
 
@@ -23,7 +23,7 @@ export function TagsField({ value, onChange, query, onQuery }: {
   const q = cleanTag(query);
   const suggestions = known
     .filter((k) => !value.some((v) => sameTag(v, k.name)))
-    .filter((k) => !q || k.name.toLowerCase().includes(q.toLowerCase()))
+    .filter((k) => !q || fold(k.name).includes(fold(q)))
     .slice(0, 8);
 
   const add = (name: string) => {

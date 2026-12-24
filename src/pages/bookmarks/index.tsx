@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, DialogModal, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, Checkbox, DialogModal, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
@@ -83,11 +83,11 @@ export function BookmarksPage() {
   useStoreChanged(reload);
 
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     return items.filter(
       (b) =>
         (folder === "all" || b.folder === (folder === "__any__" ? "" : folder)) &&
-        (!q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q)),
+        (!q || fold(b.title).includes(q) || fold(b.url).includes(q)),
     );
   }, [items, search, folder]);
 

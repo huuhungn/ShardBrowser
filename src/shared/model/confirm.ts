@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { ConfirmButton, ConfirmReq } from "../types";
 import { t } from "../i18n";
+import { usePalette } from "./palette";
 
 /// Imperative confirm dialog backed by a zustand store; the ConfirmHost
 /// widget renders the current request with the UI-kit modal.
@@ -22,6 +23,8 @@ export function confirmModal(opts: {
   buttons?: ConfirmButton[];
   danger?: boolean;
 }): Promise<any> {
+  // The palette is drawn above every dialog and would cover the question.
+  usePalette.getState().setOpen(false);
   return new Promise((resolve) => {
     const buttons =
       opts.buttons ?? [

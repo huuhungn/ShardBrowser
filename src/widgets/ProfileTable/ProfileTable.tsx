@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
-import { ShardLogo } from "../../shared/icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Checkbox, cn, Pagination } from "@proxyshard/shardx-ui-kit";
+import { ChevronDownIcon, ShardLogo } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import {
@@ -9,6 +9,7 @@ import {
   useVisibleProfiles,
   useProxyMap,
   useSharedExitNames,
+  type ProfileSortKey,
 } from "../../entities/profile";
 import {
   ProfileInlineEditor,
@@ -17,9 +18,53 @@ import {
 } from "../../features/manage-profiles";
 import { ProfileRow } from "./ProfileRow";
 import { useT } from "../../shared/i18n";
-import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 const PAGE_SIZE = 20;
+
+/// A column title that sorts by its column. The arrow keeps its room while
+/// hidden, so sorting never moves the title.
+function SortHeading({ column, label }: { column: ProfileSortKey; label: string }) {
+  const t = useT();
+  const sort = useProfile((s) => (s.sort?.key === column ? s.sort : null));
+  const cycleSort = useProfile((s) => s.cycleSort);
+  const button = useRef<HTMLButtonElement>(null);
+  const sorted = !!sort;
+  // A narrower window hides some columns: an order nobody can see or change ends.
+  useEffect(() => {
+    if (!sorted) return;
+    const check = () => { if (!button.current?.getClientRects().length) useProfile.setState({ sort: null }); };
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [sorted]);
+  const title = t(
+    !sort ? "profileTable.sortBy" : sort.desc ? "profileTable.sortedDown" : "profileTable.sortedUp",
+    { column: label },
+  );
+  return (
+    <button
+      ref={button}
+      type="button"
+      title={title}
+      aria-label={title}
+      onClick={() => cycleSort(column)}
+      className={cn(
+        "group flex max-w-full cursor-pointer items-center gap-0.5 rounded-4 border-0 bg-transparent px-0 py-1.5 -my-1.5 transition-colors",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base",
+        sort ? "text-text-strong-950" : "text-inherit hover:text-text-strong-950",
+      )}
+      style={{ font: "inherit", letterSpacing: "inherit", textTransform: "inherit" }}
+    >
+      <span className="truncate">{label}</span>
+      <ChevronDownIcon
+        className={cn(
+          "size-3 shrink-0 transition-[opacity,transform] duration-150",
+          sort ? "opacity-100" : "opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
+          !sort?.desc && "rotate-180",
+        )}
+      />
+    </button>
+  );
+}
 
 export function ProfileTable() {
   const t = useT();
@@ -32,7 +77,7 @@ export function ProfileTable() {
   const filters = useProfile((s) => s.filters);
   const clearFilters = useProfile((s) => s.clearFilters);
   const filtered = activeFilterCount(filters) > 0;
-  const running = useProfile((s) => s.running);
+  const sort = useProfile((s) => s.sort);
 
   const visible = useVisibleProfiles();
   const proxyMap = useProxyMap();
@@ -43,32 +88,37 @@ export function ProfileTable() {
   const [page, setPage] = useState(1);
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   // Reset to page 1 when the filter changes; clamp if the list shrank.
-  useEffect(() => { setPage(1); }, [folder, search]);
+  useEffect(() => { setPage(1); }, [folder, search, sort]);
   useEffect(() => { if (page > pageCount) setPage(pageCount); }, [pageCount, page]);
   const paged = useMemo(
     () => visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
     [visible, page],
   );
 
-  // Re-render every second so the uptime label ticks without re-fetching the
-  // process list (which polls every 2s in the store).
-  const [, setUptimeTick] = useState(0);
+  // The page follows an open editor: one opened from elsewhere (the command
+  // palette) may sit on another page, and a sort can move its row there.
+  // Runs after the reset above, which the same command can trigger.
+  const expandedAt = expanded ? visible.findIndex((p) => p.id === expanded) : -1;
   useEffect(() => {
-    if (Object.keys(running).length === 0) return;
-    // Nobody reads the label while hidden; the first tick back catches it up.
-    return pollWhileVisible(() => setUptimeTick((t) => t + 1), 1000, null);
-  }, [running]);
+    if (expandedAt >= 0) setPage(Math.floor(expandedAt / PAGE_SIZE) + 1);
+  }, [expanded, expandedAt, sort]);
 
   // Scroll the expanded editor into view after the expand animation.
   useEffect(() => {
     if (!expanded || expanded === "__new__") return;
     const t = setTimeout(() => {
-      const el = document.querySelector<HTMLElement>(".row-wrap.row-expanded .inline-editor");
+      const el = document.querySelector<HTMLElement>(".row-expanded .inline-editor");
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       el?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
     }, 60);
     return () => clearTimeout(t);
   }, [expanded]);
+
+  const heading = (key: ProfileSortKey, label: string, className?: string) => (
+    <div className={className}>
+      <SortHeading column={key} label={label} />
+    </div>
+  );
 
   const allPageSelected = paged.length > 0 && paged.every((p) => selected.has(p.id));
   const anyPageSelected = paged.some((p) => selected.has(p.id));
@@ -88,12 +138,12 @@ export function ProfileTable() {
               onChange={(e) => selectProfiles(e.target.checked, paged)}
             />
           </div>
-          <div>{t("profileTable.name")}</div>
-          <div>{t("profileTable.status")}</div>
-          <div>{t("profileTable.proxy")}</div>
-          <div className="head-notes">{t("profileTable.notes")}</div>
-          <div className="head-time">{t("profileTable.time")}</div>
-          <div className="head-lastrun">{t("profileTable.lastRun")}</div>
+          {heading("name", t("profileTable.name"))}
+          {heading("status", t("profileTable.status"))}
+          {heading("proxy", t("profileTable.proxy"))}
+          {heading("notes", t("profileTable.notes"), "head-notes")}
+          {heading("time", t("profileTable.time"), "head-time")}
+          {heading("lastRun", t("profileTable.lastRun"), "head-lastrun")}
           <div></div>
         </div>
         {expanded === "__new__" && (

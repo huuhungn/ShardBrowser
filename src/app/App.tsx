@@ -8,6 +8,7 @@ import { ToastHost } from "../widgets/ToastHost/ToastHost";
 import { ConfirmHost } from "../widgets/ConfirmHost/ConfirmHost";
 
 import { PassphraseHost } from "../widgets/PassphraseHost/PassphraseHost";
+import { CommandPalette } from "../widgets/CommandPalette/CommandPalette";
 import { StarModal } from "../widgets/StarModal/StarModal";
 import { HelperWatcher } from "../widgets/HelperWatcher";
 import { OpenLinkWatcher } from "../widgets/OpenLinkWatcher";
@@ -69,8 +70,8 @@ export function App() {
           </main>
           <ToastHost />
           <ConfirmHost />
-
-      <PassphraseHost />
+          <PassphraseHost />
+          <CommandPalette />
           <StarModal />
         </div>
       </FirstRunGate>

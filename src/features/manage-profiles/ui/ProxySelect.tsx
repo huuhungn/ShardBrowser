@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button, Input, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { AddIcon, ChevronDownIcon } from "../../../shared/icons";
 import { toast } from "../../../shared/model/toast";
 import { proxyBulkParse, proxySave, type ProxyEntry } from "../../../entities/proxy";
@@ -73,14 +73,14 @@ export function ProxySelect({
   }, [open]);
 
   const selected = value ? proxies.find((p) => p.id === value) ?? null : null;
-  const needle = q.trim().toLowerCase();
+  const needle = fold(q.trim());
   const shown = needle
     ? proxies.filter(
         (p) =>
-          p.name.toLowerCase().includes(needle) ||
-          p.host.toLowerCase().includes(needle) ||
+          fold(p.name).includes(needle) ||
+          fold(p.host).includes(needle) ||
           String(p.port).includes(needle) ||
-          p.country.toLowerCase().includes(needle),
+          fold(p.country).includes(needle),
       )
     : proxies;
 

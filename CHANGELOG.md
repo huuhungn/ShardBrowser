@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Added: a command palette (`Ctrl+P`, or `Cmd+P` on macOS) finds a profile, a page, a Settings
+  card or an action by typing. Enter starts or stops a profile, `Ctrl+Enter` opens its editor.
+  It searches in English and Vietnamese at once.
+- Added: clicking a column title in the profile list sorts by it: ascending, descending, then
+  the default order. Pinned profiles stay on top. (Idea: upstream issue #255.)
+- Added: every search box now finds Vietnamese text typed without accents.
+- Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
+  and give the focus back to the button that opened them. Row menus work with the arrow keys,
+  Home, End and Escape.
+- Fixed: the profile list no longer redraws every row each second while a profile runs.
+- Fixed: opening a profile's editor from another place now scrolls to it, and one sentence of the
+  restore dialog is no longer always in English.
+- Changed: the launcher loads only the code and the country flags each window needs, so its
+  stylesheet is much smaller, and switching the theme now spreads from the button (a plain switch
+  when Windows is set to reduce motion).
+
 ## v2.16.0
 
 Damaged data files are no longer overwritten, an imported profile can no longer bring its own

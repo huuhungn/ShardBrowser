@@ -1,3 +1,4 @@
+import { fold } from "@proxyshard/shardx-ui-kit";
 import { create } from "zustand";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -44,6 +45,9 @@ export type ProfileFilters = {
   tag: string;
 };
 
+export type ProfileSortKey = "name" | "status" | "proxy" | "notes" | "time" | "lastRun";
+export type ProfileSort = { key: ProfileSortKey; desc: boolean };
+
 export const emptyFilters = (): ProfileFilters => ({ status: "all", country: "", proxy: "all", tag: "" });
 
 export type ProfileStore = {
@@ -83,6 +87,8 @@ export type ProfileStore = {
   templatePickerOpen: boolean;
   quickEdit: QuickEditTarget | null;
   filters: ProfileFilters;
+  /// Column the list is sorted by; null = the launcher's own order.
+  sort: ProfileSort | null;
   /// Row the last plain click landed on; a shift-click selects the run from it.
   anchorId: string | null;
 
@@ -103,6 +109,8 @@ export type ProfileStore = {
   setFolderModal: (target: FolderModalTarget | null) => void;
   setFilters: (f: Partial<ProfileFilters>) => void;
   clearFilters: () => void;
+  /** Ascending, then descending, then back to the default order. */
+  cycleSort: (key: ProfileSortKey) => void;
 
   rememberFolder: (f: string) => void;
   forgetFolder: (f: string) => void;
@@ -171,6 +179,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   templatePickerOpen: false,
   quickEdit: null,
   filters: emptyFilters(),
+  sort: null,
   anchorId: null,
 
   init: async () => {
@@ -232,7 +241,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
         const cdp: Record<string, CdpInfo> = {};
         for (const r of list) if (r.cdp) cdp[r.profile_id] = r.cdp;
         const justExited = Object.keys(prev).some((id) => !(id in next));
-        set({ running: next, runningCdp: cdp });
+        // Most polls find nothing new; a fresh object would redraw the table anyway.
+        if (JSON.stringify([next, cdp]) !== JSON.stringify([prev, get().runningCdp])) {
+          set({ running: next, runningCdp: cdp });
+        }
         if (justExited) get().reload();
       } catch (e) {
         if (cancelled) return;
@@ -299,6 +311,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   setFolderModal: (folderModal) => set({ folderModal }),
   setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
   clearFilters: () => set({ filters: emptyFilters() }),
+  cycleSort: (key) => {
+    const cur = get().sort;
+    set({ sort: cur?.key !== key ? { key, desc: false } : cur.desc ? null : { key, desc: true } });
+  },
 
   rememberFolder: (f) => {
     const next = get().folderRegistry.includes(f)
@@ -330,7 +346,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   // Ordered as the table paints it. The clicked row decides the direction: a
   // ticked one clears the run, an unticked one selects it.
   selectRangeTo: (id) => {
-    const order = visibleIds(get());
+    const order = visibleProfiles(get()).map((p) => p.id);
     const to = order.indexOf(id);
     if (to < 0) return;
     const anchor = get().anchorId;
@@ -531,8 +547,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       if ((await confirmModal({
         title: t("profile.restoreProfile"),
         message:
-          "This replaces the current profile data with the backup's contents. " +
-          t("profile.anythingNotInTheBackupIsLost"),
+          `${t("profile.restoreReplacesData")} ${t("profile.anythingNotInTheBackupIsLost")}`,
         danger: true,
         buttons: [{ label: t("common.cancel"), value: false }, { label: t("profile.restore"), value: true, danger: true }],
       })) !== true) return;
@@ -770,16 +785,54 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   },
 }));
 
-/// The ids in the order the table paints them — a range covers what is visible.
-function visibleIds(s: ProfileStore): string[] {
-  return applyProfileFilters(
-    s.profiles, s.proxies, s.search, s.folder, s.filters, s.running,
-  ).map((p) => p.id);
+let painted: { from: unknown[]; rows: ProfileMeta[] } | null = null;
+
+/// The rows the table paints, in its order. Remembered until something they come
+/// from changes, so a range covers exactly the rows on screen: the "Time" order
+/// depends on the clock and would come out different at the click.
+export function visibleProfiles(s: ProfileStore): ProfileMeta[] {
+  const from = [s.profiles, s.proxies, s.search, s.folder, s.filters, s.running, s.sort];
+  if (!painted || from.some((x, i) => x !== painted!.from[i])) {
+    const rows = applyProfileFilters(s.profiles, s.proxies, s.search, s.folder, s.filters, s.running);
+    painted = { from, rows: sortProfiles(rows, s.sort, s.proxies, s.running) };
+  }
+  return painted.rows;
 }
 
-/// Shared with `useVisibleProfiles` so the rows on screen and the rows a range
-/// covers cannot drift apart.
-export function applyProfileFilters(
+/// Pinned profiles stay on top whatever the column, and a profile with nothing
+/// in the column goes last in both directions.
+function sortProfiles(
+  profiles: ProfileMeta[],
+  sort: ProfileSort | null,
+  proxies: ProxyEntry[],
+  running: Record<string, number>,
+): ProfileMeta[] {
+  if (!sort) return profiles;
+  const byId = new Map(proxies.map((p) => [p.id, p]));
+  const now = Date.now();
+  const value = (p: ProfileMeta): string | number => {
+    switch (sort.key) {
+      case "name": return p.name;
+      case "notes": return p.notes;
+      case "proxy": return byId.get(p.proxy_id ?? "")?.host ?? "";
+      case "status": return running[p.id] ? 1 : 2;
+      case "time": return p.total_runtime_ms + (running[p.id] ? now - running[p.id] : 0);
+      case "lastRun": return p.last_launched_at ?? "";
+    }
+  };
+  const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  return profiles
+    .map((p) => ({ p, v: value(p) }))
+    .sort((a, b) => {
+      if (a.p.pinned !== b.p.pinned) return a.p.pinned ? -1 : 1;
+      if (!a.v || !b.v) return a.v ? -1 : b.v ? 1 : 0;
+      const d = typeof a.v === "number" ? a.v - (b.v as number) : order.compare(a.v, b.v as string);
+      return sort.desc ? -d : d;
+    })
+    .map((x) => x.p);
+}
+
+function applyProfileFilters(
   profiles: ProfileMeta[],
   proxies: ProxyEntry[],
   search: string,
@@ -787,13 +840,13 @@ export function applyProfileFilters(
   filters: ProfileFilters,
   running: Record<string, number> = {},
 ): ProfileMeta[] {
-  const q = search.trim().toLowerCase();
+  const q = fold(search.trim());
   const byId = new Map(proxies.map((p) => [p.id, p]));
   return profiles.filter((p) => {
     if (folder !== "all" && p.folder !== folder) return false;
     const tags = p.tags;
-    if (q && !p.name.toLowerCase().includes(q) && !p.notes.toLowerCase().includes(q)
-      && !tags.some((x) => x.toLowerCase().includes(q))) return false;
+    if (q && !fold(p.name).includes(q) && !fold(p.notes).includes(q)
+      && !tags.some((x) => fold(x).includes(q))) return false;
     if (filters.tag && !tags.some((x) => sameTag(x, filters.tag))) return false;
     if (filters.proxy === "bound" && !p.proxy_id) return false;
     if (filters.proxy === "direct" && p.proxy_id) return false;

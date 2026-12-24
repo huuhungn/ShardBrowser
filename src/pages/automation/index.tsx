@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Button, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
@@ -454,10 +454,10 @@ export function AutomationPage() {
 
   const t = useT();
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     if (!q) return items;
     return items.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.notes.toLowerCase().includes(q),
+      (p) => fold(p.name).includes(q) || fold(p.notes).includes(q),
     );
   }, [items, search]);
 

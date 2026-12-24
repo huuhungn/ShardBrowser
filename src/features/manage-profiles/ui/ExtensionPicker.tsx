@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Checkbox, Input, cn } from "@proxyshard/shardx-ui-kit";
+import { Checkbox, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { ChevronDownIcon, CloseIcon } from "../../../shared/icons";
 import { useExtensions, type ExtensionEntry } from "../../../entities/extension";
 import { useNav } from "../../../shared/model/navigation";
@@ -45,10 +45,10 @@ export function ExtensionPicker({
     [value, items],
   );
   const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = fold(q.trim());
     if (!needle) return items;
     return items.filter(
-      (e) => e.name.toLowerCase().includes(needle) || e.description.toLowerCase().includes(needle),
+      (e) => fold(e.name).includes(needle) || fold(e.description).includes(needle),
     );
   }, [items, q]);
 

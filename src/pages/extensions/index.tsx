@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, DialogModal } from "@proxyshard/shardx-ui-kit";
+import { Button, DialogModal, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
@@ -101,10 +101,10 @@ export function ExtensionsPage() {
   useStoreChanged(reload);
 
   const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search.trim());
     if (!q) return items;
     return items.filter(
-      (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q),
+      (e) => fold(e.name).includes(q) || fold(e.description).includes(q),
     );
   }, [items, search]);
 

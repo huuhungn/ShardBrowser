@@ -1,6 +1,7 @@
 import { SegmentControl, useTheme } from "@proxyshard/shardx-ui-kit";
 import { SunIcon, MoonIcon } from "../../shared/icons";
 import { t } from "../../shared/i18n";
+import { revealTheme } from "../../shared/lib/themeReveal";
 
 /// Light/dark switch — UI-kit SegmentControl bound to the kit ThemeProvider.
 export function ThemeSwitch() {
@@ -14,7 +15,7 @@ export function ThemeSwitch() {
         { value: "light", label: t("theme.light"), icon: <SunIcon className="size-4" /> },
         { value: "dark", label: t("theme.dark"), icon: <MoonIcon className="size-4" /> },
       ]}
-      onChange={(v) => setTheme(v as "light" | "dark")}
+      onChange={(v) => revealTheme(() => setTheme(v as "light" | "dark"))}
     />
   );
 }
