@@ -1117,7 +1117,7 @@ fn auto_language_fields(locale: &str) -> (String, String, Vec<serde_json::Value>
 }
 
 /// An edit that changes navigator.language takes `icu_locale`, the language list and
-/// Accept-Language along, except those the edit changed itself; the profile editor does the
+/// Accept-Language along, except those the edit set itself; the profile editor does the
 /// same. The engine reads `icu_locale` first, so a stale one kept Intl and the browser's own
 /// menus in the old language. Idea from ProxyShard/ShardBrowser v2.1.8 (MIT).
 pub(crate) fn language_edit_carries_locale(
@@ -1125,12 +1125,11 @@ pub(crate) fn language_edit_carries_locale(
     new: &mut serde_json::Map<String, serde_json::Value>,
 ) {
     use serde_json::Value;
-    let null = Value::Null;
     let nav = |c: &serde_json::Map<String, Value>, key: &str| {
         c.get("navigator")
             .and_then(|n| n.get(key))
             .cloned()
-            .unwrap_or(Value::Null)
+            .unwrap_or_default()
     };
     let Some(language) = nav(new, "language").as_str().map(str::to_owned) else {
         return;
@@ -1138,23 +1137,34 @@ pub(crate) fn language_edit_carries_locale(
     if nav(old, "language") == language.as_str() {
         return;
     }
-    // "auto" is resolved at each launch, which writes all three.
-    let (icu, accept, languages) = if language == "auto" {
+    // Left out, null or as stored: the edit did not choose a value.
+    let untouched = |now: &Value, before: &Value| now.is_null() || now == before;
+    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
+    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
+    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
+    let icu_follows = untouched(&icu(new), &icu(old));
+
+    // "auto" is resolved at each launch, which writes all of them.
+    let (first, accept, languages) = if language == "auto" {
         (Value::Null, Value::Null, Value::Null)
     } else {
         let (first, accept, languages) = auto_language_fields(&language);
         (first.into(), accept.into(), Value::Array(languages))
     };
-    if new.get("icu_locale").unwrap_or(&null) == old.get("icu_locale").unwrap_or(&null) {
-        new.insert("icu_locale".into(), icu);
+    if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
+        if list_follows {
+            // Chrome reports the first listed language: "de" is stored as "de-DE".
+            if first.is_string() {
+                target.insert("language".into(), first.clone());
+            }
+            target.insert("languages".into(), languages);
+        }
+        if accept_follows {
+            target.insert("accept_language".into(), accept);
+        }
     }
-    for (key, value) in [("accept_language", accept), ("languages", languages)] {
-        if nav(new, key) != nav(old, key) {
-            continue;
-        }
-        if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
-            target.insert(key.into(), value);
-        }
+    if icu_follows {
+        new.insert("icu_locale".into(), first);
     }
 }
 

@@ -2006,6 +2006,15 @@ mod automation_endpoint_tests {
         assert_eq!(french["icu_locale"], "fr-CA");
         assert_eq!(french["navigator"]["languages"], json!(["fr-FR"]));
 
+        // A short tag becomes the one Chrome reports, first in its own list; what the edit
+        // leaves out is derived too.
+        let short = edit(json!({ "name": "Language", "navigator": { "language": "de" } })).await;
+        assert_eq!(short["navigator"]["language"], "de-DE");
+        assert_eq!(short["navigator"]["languages"][0], "de-DE");
+        assert!(short["navigator"]["accept_language"].is_string());
+        assert_eq!(short["icu_locale"], "de-DE");
+        edit(french.clone()).await;
+
         // An edit of something else leaves a fixed language as it is.
         let mut config = french.clone();
         config["notes"] = json!("other");
