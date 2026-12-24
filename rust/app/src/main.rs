@@ -7,6 +7,7 @@ mod cdp;
 mod checkpoint;
 mod http;
 mod js;
+mod launcher_cli;
 mod lifecycle;
 mod limit;
 mod procs;
@@ -71,6 +72,13 @@ fn js_number(text: &str) -> Option<f64> {
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if let Some(("launcher", rest)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
+        std::process::exit(launcher_cli::run(rest).await);
+    }
     let known: Vec<&str> = FROZEN_TOOLS
         .iter()
         .filter_map(|(_, t)| t["name"].as_str())

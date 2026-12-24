@@ -174,6 +174,23 @@ env = { SHARDX_API = "http://127.0.0.1:40325", SHARDX_MCP_TOOLSETS = "profiles,c
 enabled_tools = ["health_check", "ensure_profile_started", "browser_navigate", "browser_aria_snapshot", "browser_click", "browser_fill"]
 ```
 
+## Launcher commands without an MCP client
+
+The same binary drives a running Launcher from a terminal or a script. It needs
+no Node and no token: it reads the port and secret from the Launcher's
+`settings.json`, and talks to this computer only.
+
+```
+shardx-mcp launcher health        # name and version
+shardx-mcp launcher profiles      # "<id>\t<name>" per line
+shardx-mcp launcher running       # "<id>\tpid=<pid>" per line
+shardx-mcp launcher start <id>    # add --allow-real-ip to pass the real-IP check
+shardx-mcp launcher stop <id>
+```
+
+`--json` prints the raw answer. Exit code: 0 done, 1 failed or refused, 2 wrong
+usage. `SHARDX_API` and `SHARDX_TOKEN` override the settings.
+
 ## Tools
 
 **API**

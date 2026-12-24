@@ -13,8 +13,17 @@ replay compares. A server whose `SHARDX_MCP_TOOLSETS`/`SHARDX_MCP_TOOLS` offer n
 Environment: `SHARDX_MCP_TOOLSETS` (comma list of toolsets, default all) and `SHARDX_MCP_TOOLS` (tools to add,
 `-name` to drop) choose the tools of `tools/list` and `tools/call`. The toolsets are the table in
 `src/toolsets.rs`, which holds every tool in exactly one set: a new tool in `tools.json` needs a line there
-(`every_tool_is_in_a_toolset` fails without it). The binary has no flags, so there is no command-line mirror.
+(`every_tool_is_in_a_toolset` fails without it). Only `launcher` (below) is a command-line argument, so there is no command-line mirror.
 Codex: `enabled_tools` in its config does the same from the client side (see `mcp/README.md`).
+
+`shardx-mcp launcher <health|profiles|running|start <id>|stop <id>>` is not MCP: it runs one launcher
+command and exits (`src/launcher_cli.rs`), as `shardx launcher` of the Node SDK does. A change to either must
+keep both equal, which CI checks:
+
+```
+npm ci --prefix sdks/node && npm run build --prefix sdks/node
+node rust/mcp-record/launcher-cli-parity.mjs rust/app/target/release/shardx-mcp sdks/node/dist/cli.js
+```
 
 After changing `tools.json`, re-record the `tools/list` goldens from the built binary (the Node server
 that recorded them is gone):

@@ -114,7 +114,7 @@ fn spawn_code(e: &std::io::Error) -> &'static str {
 /// Where the launcher keeps `user-data/`, as the launcher resolves it (see `data_root()` in the
 /// launcher's store.rs).
 fn launcher_user_data_root() -> String {
-    let config = data_dir_from(|k| std::env::var(k).ok());
+    let config = launcher_config_dir();
     let settings = std::fs::read_to_string(format!("{config}/shardx-launcher/settings.json")).ok();
     user_data_root_from(&config, settings.as_deref())
 }
@@ -139,11 +139,20 @@ fn user_data_root_from(config: &str, settings: Option<&str>) -> String {
         )
 }
 
+/// The folder holding the launcher's own `shardx-launcher/`.
+pub(crate) fn launcher_config_dir() -> String {
+    data_dir_from(|k| std::env::var(k).ok())
+}
+
 /// The launcher's `dirs::config_dir()`: on Linux `$XDG_CONFIG_HOME` when absolute, else
 /// `~/.config` (not `~/.local/share`, where the Node server looked and never found a profile).
 fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> String {
     let var = |k| env(k).filter(|v| !v.is_empty());
-    let home = || var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    let home = || {
+        var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .or_else(|| Some(std::env::home_dir()?.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    };
     if cfg!(windows) {
         var("APPDATA").unwrap_or_else(|| format!("{}\\AppData\\Roaming", home()))
     } else if cfg!(target_os = "macos") {
