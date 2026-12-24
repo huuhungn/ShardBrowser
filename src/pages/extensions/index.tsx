@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, DialogModal } from "@proxyshard/shardx-ui-kit";
+import { Button, DialogModal, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { AddIcon, DeleteIcon, FolderIcon, GlobeIcon, NavExtensionsIcon } from "../../shared/icons";
 import { Field } from "../../shared/ui/Field";
 import { useExtensions, type ExtensionEntry } from "../../entities/extension";
-import { fmtBytes, fold } from "../../shared/lib/utils";
+import { fmtBytes } from "../../shared/lib/utils";
 import { useT } from "../../shared/i18n";
 
 function Card({ e }: { e: ExtensionEntry }) {

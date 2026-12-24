@@ -65,10 +65,7 @@ export function FolderModal({
           placeholder={t("profile.eGShopsSocialsQa")}
           error={dup ? t("profile.folderExists", { name: trimmed }) : undefined}
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") create();
-            if (e.key === "Escape") onClose();
-          }}
+          onKeyDown={(e) => { if (e.key === "Enter") create(); }}
         />
       </div>
     </DialogModal>

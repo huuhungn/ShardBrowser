@@ -17,12 +17,14 @@ export function useContextMenu() {
     let armed = false;
     const arm = requestAnimationFrame(() => { armed = true; });
     const dismiss = () => { if (armed) close(); };
+    // The menu itself scrolls in a low window.
+    const onScroll = (e: Event) => { if (!ref.current?.contains(e.target as Node)) dismiss(); };
     window.addEventListener("click", dismiss);
-    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       cancelAnimationFrame(arm);
       window.removeEventListener("click", dismiss);
-      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [menu]);
   const open = (e: React.MouseEvent, items: ContextItem[]) => {
@@ -92,7 +94,7 @@ export function useContextMenu() {
             aria-disabled={!!it.disabledReason}
             aria-description={it.disabledReason}
             title={it.disabledReason}
-            className={`w-full rounded-8 border-0 bg-transparent px-2.5 py-2 text-left text-label-xs outline-none transition-colors focus-visible:bg-bg-weak-50 ${
+            className={`w-full rounded-8 border-0 bg-transparent px-2.5 py-2 text-left text-label-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-base ${
               it.disabledReason
                 ? "cursor-not-allowed text-text-disabled-300"
                 : it.danger

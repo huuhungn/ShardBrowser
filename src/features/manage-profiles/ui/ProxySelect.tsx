@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button, Input, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { AddIcon, ChevronDownIcon } from "../../../shared/icons";
 import { toast } from "../../../shared/model/toast";
 import { proxyBulkParse, proxySave, type ProxyEntry } from "../../../entities/proxy";
 import { useProfile } from "../../../entities/profile";
 import { storeBus } from "../../../shared/lib/storeBus";
 import { useT } from "../../../shared/i18n";
-import { fold, safeUiError } from "../../../shared/lib/utils";
+import { safeUiError } from "../../../shared/lib/utils";
 
 const label = (p: ProxyEntry) =>
   p.name && p.name !== `${p.host}:${p.port}`

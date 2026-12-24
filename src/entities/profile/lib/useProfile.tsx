@@ -1,3 +1,4 @@
+import { fold } from "@proxyshard/shardx-ui-kit";
 import { create } from "zustand";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -5,7 +6,7 @@ import { toast } from "../../../shared/lib/toast";
 import { confirmModal } from "../../../shared/lib/confirm";
 import { passphraseModal } from "../../../shared/model/passphrase";
 import { clip } from "../../../shared/lib/clipboard";
-import { readTextFile, fmtBytes, fold, safeUiError } from "../../../shared/lib/utils";
+import { readTextFile, fmtBytes, safeUiError } from "../../../shared/lib/utils";
 import { storeBus } from "../../../shared/lib/storeBus";
 import { proxyList, type ProxyEntry } from "../../proxy";
 import { fingerprintList, type FingerprintEntry } from "../../fingerprint";
@@ -345,7 +346,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   // Ordered as the table paints it. The clicked row decides the direction: a
   // ticked one clears the run, an unticked one selects it.
   selectRangeTo: (id) => {
-    const order = visibleIds(get());
+    const order = visibleProfiles(get()).map((p) => p.id);
     const to = order.indexOf(id);
     if (to < 0) return;
     const anchor = get().anchorId;
@@ -784,17 +785,23 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   },
 }));
 
-/// The ids in the order the table paints them — a range covers what is visible.
-function visibleIds(s: ProfileStore): string[] {
-  return sortProfiles(
-    applyProfileFilters(s.profiles, s.proxies, s.search, s.folder, s.filters, s.running),
-    s.sort, s.proxies, s.running,
-  ).map((p) => p.id);
+let painted: { from: unknown[]; rows: ProfileMeta[] } | null = null;
+
+/// The rows the table paints, in its order. Remembered until something they come
+/// from changes, so a range covers exactly the rows on screen: the "Time" order
+/// depends on the clock and would come out different at the click.
+export function visibleProfiles(s: ProfileStore): ProfileMeta[] {
+  const from = [s.profiles, s.proxies, s.search, s.folder, s.filters, s.running, s.sort];
+  if (!painted || from.some((x, i) => x !== painted!.from[i])) {
+    const rows = applyProfileFilters(s.profiles, s.proxies, s.search, s.folder, s.filters, s.running);
+    painted = { from, rows: sortProfiles(rows, s.sort, s.proxies, s.running) };
+  }
+  return painted.rows;
 }
 
 /// Pinned profiles stay on top whatever the column, and a profile with nothing
 /// in the column goes last in both directions.
-export function sortProfiles(
+function sortProfiles(
   profiles: ProfileMeta[],
   sort: ProfileSort | null,
   proxies: ProxyEntry[],
@@ -825,9 +832,7 @@ export function sortProfiles(
     .map((x) => x.p);
 }
 
-/// Shared with `useVisibleProfiles` so the rows on screen and the rows a range
-/// covers cannot drift apart.
-export function applyProfileFilters(
+function applyProfileFilters(
   profiles: ProfileMeta[],
   proxies: ProxyEntry[],
   search: string,

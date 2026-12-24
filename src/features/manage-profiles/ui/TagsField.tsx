@@ -1,6 +1,5 @@
-import { Input } from "@proxyshard/shardx-ui-kit";
+import { Input, fold } from "@proxyshard/shardx-ui-kit";
 import { TagChip, cleanTag, sameTag, useTags } from "../../../entities/tag";
-import { fold } from "../../../shared/lib/utils";
 import { useT } from "../../../shared/i18n";
 
 /// Adds `query` to `tags` the way Enter would; callers saving the field use it

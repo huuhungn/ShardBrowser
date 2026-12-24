@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox, DialogModal, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, Checkbox, DialogModal, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
@@ -9,7 +9,6 @@ import { AddIcon, DeleteIcon, NavBookmarksIcon } from "../../shared/icons";
 import { useBookmarks, emptyBookmark, type Bookmark } from "../../entities/bookmark";
 import { useFolders, useProfile } from "../../entities/profile";
 import { useT } from "../../shared/i18n";
-import { fold } from "../../shared/lib/utils";
 import { Rich } from "../../shared/i18n/Rich";
 
 function Editor({ initial, folders, onClose }: {

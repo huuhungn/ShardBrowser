@@ -30,7 +30,21 @@ test("a running profile is listed first and offers Stop, not Start", async ({ pa
   await page.keyboard.press("Control+p");
   await expect(options(page).first()).toContainText("Beta Research");
   await expect(options(page).first()).toContainText("Stop");
+  // A bare Enter must not end a browser: the choice starts on the first idle one.
+  await expect(options(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(options(page).nth(1)).toContainText("Start");
   expect(await launches(page)).toBeNull();
+});
+
+test("Ctrl+P again closes the palette and gives the focus back", async ({ page }) => {
+  await open(page);
+  const trigger = page.getByRole("button", { name: "Command palette" });
+  await trigger.focus();
+  await page.keyboard.press("Control+p");
+  await expect(palette(page)).toBeFocused();
+  await page.keyboard.press("Control+p");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
 test("Ctrl+Enter opens the editor even when the list hides the profile", async ({ page }) => {
@@ -60,6 +74,8 @@ test("arrows wrap, Escape closes and gives the focus back", async ({ page }) => 
   const trigger = page.getByRole("button", { name: "Command palette" });
   await trigger.focus();
   await page.keyboard.press("Enter");
+  await expect(options(page).first()).toBeVisible();
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await expect(options(page).last()).toHaveAttribute("aria-selected", "true");
   await expect(options(page).last()).toBeInViewport();
@@ -145,4 +161,19 @@ test("column titles sort the profiles: up, down, then the default order", async 
   expect((await names()).at(-1)).toBe("Beta Research");
   await page.getByRole("button", { name: /^Last run, sorted ascending/ }).click();
   expect((await names()).at(-1)).toBe("Beta Research");
+});
+
+test("Escape in a searchable list closes the list, not the dialog around it", async ({ page }) => {
+  await open(page, "/?e2e=proxy-ux");
+  await page.locator(".row-wrapper, .t-cols").filter({ hasText: "Gamma" }).getByText("SOCKS5").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("combobox").click();
+  const list = page.getByRole("listbox");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });

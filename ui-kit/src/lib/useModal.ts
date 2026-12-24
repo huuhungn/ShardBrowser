@@ -62,7 +62,7 @@ export function useModal(open: boolean, onClose: () => void) {
       const first = items[0]
       const last = items[items.length - 1]
       const at = document.activeElement
-      const outside = at === document.body || at === dialog
+      const outside = at === dialog || !dialog.contains(at)
       if (!first) e.preventDefault()
       else if (e.shiftKey && (at === first || outside)) {
         e.preventDefault()

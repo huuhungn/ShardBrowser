@@ -27,10 +27,6 @@ export function fmtTs(stamp: string): string {
   });
 }
 
-/// Text as a search compares it: no case, no accents, so "cai dat" finds "Cài đặt".
-export const fold = (s: string): string =>
-  s.normalize("NFD").replace(/\p{Mn}/gu, "").replace(/[đĐ]/g, "d").toLowerCase();
-
 /// Format ms uptime as "1h 23m" / "12m 30s" / "45s".
 export function fmtUptime(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn'
+import { fold } from '@/lib/fold'
 import { CheckIcon, ChevronDownIcon, SearchIcon } from '@/lib/icons'
 
 export type SelectOption = {
@@ -69,8 +70,8 @@ export default function Select({
 
   const filteredOptions = useMemo(() => {
     if (!isSearchable || !query.trim()) return options
-    const q = query.trim().toLowerCase()
-    return options.filter((o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q))
+    const q = fold(query.trim())
+    return options.filter((o) => fold(o.label).includes(q) || fold(o.value).includes(q))
   }, [isSearchable, query, options])
 
   useEffect(() => setMounted(true), [])
@@ -117,7 +118,13 @@ export default function Select({
       if (triggerRef.current?.contains(t) || dropdownRef.current?.contains(t)) return
       close()
     }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Only the list closes, not the dialog it belongs to.
+      e.preventDefault()
+      close()
+      triggerRef.current?.focus()
+    }
 
     window.addEventListener('scroll', reposition, true)
     window.addEventListener('resize', reposition)

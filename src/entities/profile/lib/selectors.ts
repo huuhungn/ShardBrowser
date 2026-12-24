@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { ProxyEntry } from "../../proxy";
-import { applyProfileFilters, sortProfiles, useProfile, type ProfileFilters } from "./useProfile";
+import { useProfile, visibleProfiles, type ProfileFilters } from "./useProfile";
 
 /// How many of the filter bar's filters are set.
 export const activeFilterCount = (f: ProfileFilters) =>
@@ -19,21 +19,7 @@ export function useFolders() {
 }
 
 /// Profiles filtered by the folder tab, the search query and the filter bar.
-export function useVisibleProfiles() {
-  const profiles = useProfile((s) => s.profiles);
-  const proxies = useProfile((s) => s.proxies);
-  const search = useProfile((s) => s.search);
-  const folder = useProfile((s) => s.folder);
-  const filters = useProfile((s) => s.filters);
-  const running = useProfile((s) => s.running);
-  const sort = useProfile((s) => s.sort);
-  return useMemo(
-    () => sortProfiles(
-      applyProfileFilters(profiles, proxies, search, folder, filters, running), sort, proxies, running,
-    ),
-    [profiles, proxies, search, folder, filters, running, sort],
-  );
-}
+export const useVisibleProfiles = () => useProfile(visibleProfiles);
 
 /// Country codes present among bound proxies, for the country filter.
 export function useProfileCountries() {

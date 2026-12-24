@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { Button, cn } from "@proxyshard/shardx-ui-kit";
+import { Button, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
@@ -22,7 +22,7 @@ import {
 } from "../../entities/automation";
 import { useProfile } from "../../entities/profile";
 import { useT } from "../../shared/i18n";
-import { fold, safeUiError } from "../../shared/lib/utils";
+import { safeUiError } from "../../shared/lib/utils";
 
 type ParamSpec = {
   key: string;

@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Checkbox, Input, cn } from "@proxyshard/shardx-ui-kit";
+import { Checkbox, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { ChevronDownIcon, CloseIcon } from "../../../shared/icons";
 import { useExtensions, type ExtensionEntry } from "../../../entities/extension";
 import { useNav } from "../../../shared/model/navigation";
 import { useT } from "../../../shared/i18n";
-import { fold } from "../../../shared/lib/utils";
 
 function Icon({ e, className }: { e: ExtensionEntry; className?: string }) {
   return e.icon ? (

@@ -6,7 +6,8 @@ import { toast } from '../../../shared/lib/toast';
 import { clip } from '../../../shared/lib/clipboard';
 import { confirmModal } from '../../../shared/lib/confirm';
 import { storeBus } from '../../../shared/lib/storeBus';
-import { fold, safeUiError } from '../../../shared/lib/utils';
+import { fold } from '@proxyshard/shardx-ui-kit';
+import { safeUiError } from '../../../shared/lib/utils';
 import { ProfileMeta } from '../../profile/model/types';
 import { t } from "../../../shared/i18n";
 

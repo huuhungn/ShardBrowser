@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, cn, Pagination } from "@proxyshard/shardx-ui-kit";
 import { ChevronDownIcon, ShardLogo } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
@@ -27,18 +27,28 @@ function SortHeading({ column, label }: { column: ProfileSortKey; label: string 
   const t = useT();
   const sort = useProfile((s) => (s.sort?.key === column ? s.sort : null));
   const cycleSort = useProfile((s) => s.cycleSort);
+  const button = useRef<HTMLButtonElement>(null);
+  const sorted = !!sort;
+  // A narrower window hides some columns: an order nobody can see or change ends.
+  useEffect(() => {
+    if (!sorted) return;
+    const check = () => { if (!button.current?.getClientRects().length) useProfile.setState({ sort: null }); };
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [sorted]);
   const title = t(
     !sort ? "profileTable.sortBy" : sort.desc ? "profileTable.sortedDown" : "profileTable.sortedUp",
     { column: label },
   );
   return (
     <button
+      ref={button}
       type="button"
       title={title}
       aria-label={title}
       onClick={() => cycleSort(column)}
       className={cn(
-        "group flex max-w-full cursor-pointer items-center gap-0.5 rounded-4 border-0 bg-transparent p-0 transition-colors",
+        "group flex max-w-full cursor-pointer items-center gap-0.5 rounded-4 border-0 bg-transparent px-0 py-1.5 -my-1.5 transition-colors",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-base",
         sort ? "text-text-strong-950" : "text-inherit hover:text-text-strong-950",
       )}
@@ -85,12 +95,13 @@ export function ProfileTable() {
     [visible, page],
   );
 
-  // An editor opened from elsewhere (the command palette) may sit on another
-  // page. Runs after the reset above, which the same command can trigger.
+  // The page follows an open editor: one opened from elsewhere (the command
+  // palette) may sit on another page, and a sort can move its row there.
+  // Runs after the reset above, which the same command can trigger.
+  const expandedAt = expanded ? visible.findIndex((p) => p.id === expanded) : -1;
   useEffect(() => {
-    const i = expanded ? visible.findIndex((p) => p.id === expanded) : -1;
-    if (i >= 0) setPage(Math.floor(i / PAGE_SIZE) + 1);
-  }, [expanded]); // eslint-disable-line react-hooks/exhaustive-deps -- only when a row opens
+    if (expandedAt >= 0) setPage(Math.floor(expandedAt / PAGE_SIZE) + 1);
+  }, [expanded, expandedAt, sort]);
 
   // Scroll the expanded editor into view after the expand animation.
   useEffect(() => {
