@@ -5,7 +5,7 @@ import { createSocket } from "node:dgram";
 import { probeUdp } from "../dist/proxy.js";
 
 /** A SOCKS5 server on loopback whose UDP relay handles request number n with `answer(n)`: "ok", "bad" or null. */
-async function socks5(t, answer, chatty = false) {
+async function socks5(t, answer, { chatty = false, port } = {}) {
   const relay = createSocket("udp4");
   await new Promise((r) => relay.bind(0, "127.0.0.1", r));
   const seen = [];
@@ -29,7 +29,7 @@ async function socks5(t, answer, chatty = false) {
       c.write(Buffer.from([5, 0]));
       c.once("data", () => {
         const reply = Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
-        reply.writeUInt16BE(relay.address().port, 8);
+        reply.writeUInt16BE(port ?? relay.address().port, 8);
         c.write(reply);
         if (chatty) setTimeout(() => c.write("more"), 50);
       });
@@ -53,9 +53,14 @@ test("a relay that never answers still reads as no UDP", async (t) => {
 });
 
 test("TCP data after the associate reply does not start a second round of requests", async (t) => {
-  const { proxy, seen } = await socks5(t, () => null, true);
+  const { proxy, seen } = await socks5(t, () => null, { chatty: true });
   assert.equal(await probeUdp(proxy, 800), null);
   assert.equal(seen.length, 3);
+});
+
+test("a relay on port 0 reads as no UDP", async (t) => {
+  const { proxy } = await socks5(t, () => "ok", { port: 0 });
+  assert.equal(await probeUdp(proxy, 800), null);
 });
 
 test("a wrong answer does not end the wait for requests still on their way", async (t) => {

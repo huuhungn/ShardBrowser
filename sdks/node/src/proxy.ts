@@ -130,6 +130,7 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
             .reduce((acc, h, i) => acc + (i > 0 && i % 2 === 0 ? ":" : "") + h, "");
           relayPort = buf.readUInt16BE(20);
         } else { return done(null); }
+        if (relayPort === 0) return done(null); // sending to port 0 throws
         state = "relay"; // more TCP data must not open a second socket
         if (relayHost === "0.0.0.0" || relayHost === "::") relayHost = p.host;
 
