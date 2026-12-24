@@ -145,6 +145,51 @@ fn fill_window_from_screen(raw: &mut serde_json::Map<String, serde_json::Value>)
     );
 }
 
+/// Shrink a window that is larger than the claimed screen's work area: a page can compare the
+/// two, and no real browser reports a window its own screen cannot hold. Each side that does
+/// not fit takes the size `fill_window_from_screen` derives and keeps the space the browser's
+/// own bars take. Phones have no window to fit. Per launch, never written back.
+/// Idea from ProxyShard/ShardBrowser v2.1.8 (MIT).
+fn fit_window_to_screen(raw: &mut serde_json::Map<String, serde_json::Value>) {
+    if crate::runtime::claims_mobile(raw) {
+        return;
+    }
+    let screen = |key: &str| {
+        raw.get("screen")
+            .and_then(|s| s.get(key))
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v > 0)
+    };
+    let (Some(w), Some(h)) = (screen("width"), screen("height")) else {
+        return;
+    };
+    let avail_w = screen("avail_width").unwrap_or(w).min(w);
+    let avail_h = screen("avail_height").unwrap_or(h).min(h);
+    let Some(win) = raw.get_mut("window").and_then(|v| v.as_object_mut()) else {
+        return;
+    };
+    for (outer_key, inner_key, avail, derived, usual_bars) in [
+        ("outer_width", "inner_width", avail_w, avail_w, 0),
+        ("outer_height", "inner_height", avail_h, avail_h - 1, 87),
+    ] {
+        let size = |key: &str| win.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
+        let (outer, inner) = (size(outer_key), size(inner_key));
+        if outer <= avail {
+            continue;
+        }
+        let fitted = derived.max(1);
+        win.insert(outer_key.into(), fitted.into());
+        if inner > 0 {
+            // Docked DevTools count as bars too: more than half the window is not the browser's.
+            let bars = Some(outer - inner)
+                .filter(|bars| (0..fitted / 2).contains(bars))
+                .unwrap_or(usual_bars);
+            win.insert(inner_key.into(), (fitted - bars).max(1).into());
+        }
+        eprintln!("[launcher] display: {outer_key} {outer} is larger than the claimed screen, using {fitted}");
+    }
+}
+
 /// Engines, as (Chromium version, engine build), that crash when a profile
 /// claiming Linux starts behind a proxy (ProxyShard/ShardBrowser#234: chrome.exe
 /// exits 0x80000003). A rebuild of the same Chromium has its own build, so a
@@ -341,6 +386,7 @@ pub async fn launch_profile_synced(
         .map(|s| wants_real_screen(s.screen_resolution_mode.as_deref(), &raw))
         .unwrap_or(false);
     if !real_screen {
+        fit_window_to_screen(&mut raw);
         if let Some(w) = crate::main_window() {
             crate::clamp_screen_to_real_display(&w, &mut raw);
         }
@@ -1516,6 +1562,51 @@ mod window_from_screen_tests {
         assert_eq!(raw["window"]["maximized"], true);
         assert_eq!(raw["window"]["outer_width"], 1600);
         assert_eq!(raw["window"]["outer_height"], 859);
+    }
+
+    #[test]
+    fn a_window_larger_than_its_screen_is_shrunk_to_fit() {
+        let screen = json!({ "width": 1366, "height": 768,
+                             "avail_width": 1366, "avail_height": 728 });
+        let fit = |window: serde_json::Value| {
+            let mut raw = obj(json!({ "screen": screen, "window": window }));
+            super::fit_window_to_screen(&mut raw);
+            raw["window"].clone()
+        };
+        // Both sides too large: the browser's bars (16 and 87 px) are kept.
+        assert_eq!(
+            fit(json!({ "outer_width": 1920, "outer_height": 1040,
+                        "inner_width": 1904, "inner_height": 953, "x": 3 })),
+            json!({ "outer_width": 1366, "outer_height": 727,
+                    "inner_width": 1350, "inner_height": 640, "x": 3 })
+        );
+        // Taken with DevTools docked: the page area must not shrink to nothing.
+        assert_eq!(
+            fit(json!({ "outer_width": 1366, "outer_height": 1040,
+                        "inner_width": 1366, "inner_height": 300 }))["inner_height"],
+            640
+        );
+        // Only the side that does not fit changes; a window that fits is left alone.
+        let tall = json!({ "outer_width": 1280, "outer_height": 900 });
+        assert_eq!(
+            fit(tall),
+            json!({ "outer_width": 1280, "outer_height": 727 })
+        );
+        let fits = json!({ "outer_width": 1366, "outer_height": 728,
+                           "inner_width": 1366, "inner_height": 641 });
+        assert_eq!(fit(fits.clone()), fits);
+
+        // A phone reports its own numbers, and a profile without a screen has nothing to fit.
+        for mut raw in [
+            obj(json!({ "client_hints": { "mobile": true },
+                        "screen": { "width": 412, "height": 915 },
+                        "window": { "outer_width": 500, "outer_height": 1000 } })),
+            obj(json!({ "window": { "outer_width": 5000, "outer_height": 5000 } })),
+        ] {
+            let before = raw.clone();
+            super::fit_window_to_screen(&mut raw);
+            assert_eq!(raw, before);
+        }
     }
 
     #[test]
