@@ -30,8 +30,9 @@ launch switches, and the launcher commands work without Node.
   choice to restore the last session is kept, and so are extensions chosen from this launcher's
   own library. (#398)
 - SDKs (Python, Node, Rust): updating the engine no longer deletes the engine in use, and two
-  installers can no longer mix files in the same cache. Each update goes into its own folder and
-  becomes active only when it is complete. (#398)
+  installers can no longer mix files in the same cache: the second one waits for the first, up to
+  10 minutes. Each update goes into its own folder and becomes active only when it is complete.
+  On Windows, a virus scan of the new files no longer makes the update fail. (#398, #411)
 - SDKs (Python, Node, Rust): deleting a profile now refuses an id that is empty, only dots and
   spaces, or contains `/`, `\` or `:`. Before, an empty id deleted every saved profile, and `..`
   deleted the folder above them too. (#408)
