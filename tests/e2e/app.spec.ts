@@ -59,10 +59,10 @@ test("browsers search and responsive actions are keyboard reachable", async ({ p
   await expect(page.locator(`.cell-name[title="${profileName}"]`)).toBeVisible();
 
   await page.getByRole("button", { name: "More actions for profile Beta Research" }).click();
-  await expect(page.getByRole("button", { name: "Clone" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy CDP HTTP URL" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy DevTools inspect URL" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Clone" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Copy CDP HTTP URL" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Copy DevTools inspect URL" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -325,10 +325,10 @@ test("the profile row menu opens in Vietnamese", async ({ page }) => {
 
   await page.getByRole("button", { name: /Thêm thao tác cho hồ sơ/ }).first().click();
 
-  const menu = page.getByRole("button", { name: "Chuyển vào thư mục…", exact: true });
+  const menu = page.getByRole("menuitem", { name: "Chuyển vào thư mục…", exact: true });
   await expect(menu).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sao lưu (đã mã hoá)…", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Khôi phục từ bản sao lưu…", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Sao lưu (đã mã hoá)…", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Khôi phục từ bản sao lưu…", exact: true })).toBeVisible();
 
   // And nothing beside them is still English.
   await expect(page.getByText("Move to folder…")).toHaveCount(0);
@@ -942,7 +942,7 @@ test("a running profile can raise its verification tab, and says so when it cann
   // profile-beta is the fixture's running profile; the action is meaningless
   // for a stopped one, so the menu must gate it rather than fail at click time.
   await page.getByRole("button", { name: "More actions for profile Beta Research" }).click();
-  const raise = page.getByRole("button", { name: "Bring verification tab to front" });
+  const raise = page.getByRole("menuitem", { name: "Bring verification tab to front" });
   await expect(raise).toBeEnabled();
   await raise.click();
   await expect(page.getByText("Verification tab brought to front")).toBeVisible();
@@ -952,7 +952,7 @@ test("a failed verification raise reports the reason instead of going quiet", as
   await gotoMocked(page, "/?e2e=verification-activate-fails");
 
   await page.getByRole("button", { name: "More actions for profile Beta Research" }).click();
-  await page.getByRole("button", { name: "Bring verification tab to front" }).click();
+  await page.getByRole("menuitem", { name: "Bring verification tab to front" }).click();
 
   // Silence here would leave the operator staring at an unchanged window.
   await expect(page.getByText(/Could not bring verification tab to front/)).toBeVisible();
@@ -1048,7 +1048,7 @@ test("tags reach the rows, the search and the filter, and survive rename, delete
 
   // A name typed but not yet entered is saved with the rest.
   await page.getByRole("button", { name: `More actions for profile ${alpha}` }).click();
-  await page.getByRole("button", { name: "Edit tags" }).click();
+  await page.getByRole("menuitem", { name: "Edit tags" }).click();
   await page.getByRole("textbox", { name: "Add a tag" }).fill("Typed");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(alphaRow.getByTestId("row-tags")).toHaveText("Client BTyped");

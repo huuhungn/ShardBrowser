@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useId } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn'
+import { useModal } from '@/lib/useModal'
 import Button from '@/components/Button'
 import Checkbox from '@/components/Checkbox'
 import type { ButtonVariant } from '@/components/Button'
@@ -88,36 +89,11 @@ export default function AlertModal({
   dontShowAgainLabel = "Don't show it again",
   className,
 }: AlertModalProps) {
-  const [mounted, setMounted] = useState(false)
-  const [render, setRender] = useState(false)
-  const [visible, setVisible] = useState(false)
+  // A dialog needs an accessible name; derive it from the title we already render.
+  const titleId = useId()
+  const { ref, rendered, visible, onLeft } = useModal(open, onClose)
 
-  useEffect(() => setMounted(true), [])
-
-  useEffect(() => {
-    if (open) {
-      setRender(true)
-      requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)))
-    } else {
-      setVisible(false)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  useEffect(() => {
-    document.body.style.overflow = open ? 'hidden' : ''
-    return () => {
-      document.body.style.overflow = ''
-    }
-  }, [open])
-
-  if (!mounted || !render) return null
+  if (!rendered) return null
 
   const p = badge[status]
   const resolvedConfirmVariant: ButtonVariant =
@@ -129,16 +105,17 @@ export default function AlertModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 transition-colors duration-200"
       style={{ backgroundColor: visible ? 'var(--backdrop)' : 'transparent' }}
       onClick={onClose}
-      onTransitionEnd={() => {
-        if (!open) setRender(false)
-      }}
+      onTransitionEnd={onLeft}
     >
       <div
+        ref={ref}
         role="alertdialog"
         aria-modal="true"
+        tabIndex={-1}
+        aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[20px] border border-stroke-soft-200 bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
+          'outline-none flex w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[20px] border border-stroke-soft-200 bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
           className,
         )}
         style={{
@@ -154,7 +131,7 @@ export default function AlertModal({
             </span>
           </div>
           <div className="flex flex-col items-center gap-1 text-center">
-            <h2 className="text-label-md text-text-strong-950">{title}</h2>
+            <h2 id={titleId} className="text-label-md text-text-strong-950">{title}</h2>
             {description && (
               <p className="text-paragraph-sm text-text-sub-600">{description}</p>
             )}

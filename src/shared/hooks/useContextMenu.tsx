@@ -5,6 +5,10 @@ import type { ContextItem } from "../types";
 export function useContextMenu() {
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextItem[] } | null>(null);
   const close = () => setMenu(null);
+  // What had the focus before the menu took it, and gets it back.
+  const opener = useRef<HTMLElement | null>(null);
+  // Opened by Enter or Space: start on the first item, not on the menu itself.
+  const byKeyboard = useRef(false);
   useEffect(() => {
     if (!menu) return;
     // Registered on the next frame: the click that opened the menu is still
@@ -23,7 +27,11 @@ export function useContextMenu() {
   }, [menu]);
   const open = (e: React.MouseEvent, items: ContextItem[]) => {
     e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, items });
+    opener.current = document.activeElement as HTMLElement | null;
+    byKeyboard.current = e.type === "click" && e.detail === 0;
+    // A click made with a key has no pointer position worth using.
+    const box = byKeyboard.current ? opener.current?.getBoundingClientRect() : null;
+    setMenu({ x: box?.left ?? e.clientX, y: box?.bottom ?? e.clientY, items });
   };
   // Clamp menu into viewport post-layout.
   const ref = useRef<HTMLDivElement>(null);
@@ -42,24 +50,49 @@ export function useContextMenu() {
     }
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
+    (byKeyboard.current ? el.querySelector<HTMLElement>('[role="menuitem"]') ?? el : el).focus({ preventScroll: true });
   }, [menu]);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      close();
+      opener.current?.focus({ preventScroll: true });
+      return;
+    }
+    const step = { ArrowDown: 1, ArrowUp: -1, Home: 0, End: 0 }[e.key];
+    if (step === undefined) return;
+    e.preventDefault();
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === "Home" ? 0
+      : e.key === "End" || (at < 0 && step < 0) ? items.length - 1
+      : (at + step + items.length) % items.length;
+    items[to]?.focus();
+  };
   const node = menu ? (
     <div
       ref={ref}
-      className="fixed z-9000 min-w-[160px] rounded-12 bg-bg-white-0 p-1 shadow-[var(--shadow-md)] ring-1 ring-inset ring-stroke-soft-200"
+      role="menu"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="fixed z-9000 max-h-[calc(100vh-16px)] min-w-[160px] overflow-y-auto outline-none rounded-12 bg-bg-white-0 p-1 shadow-[var(--shadow-md)] ring-1 ring-inset ring-stroke-soft-200"
       style={{ left: menu.x, top: menu.y }}
       onClick={(e) => e.stopPropagation()}
     >
       {menu.items.map((it, i) =>
         it.sep ? (
-          <div key={i} className="my-1 border-t border-stroke-soft-200" />
+          <div key={i} role="separator" className="my-1 border-t border-stroke-soft-200" />
         ) : (
           <button
             key={i}
             type="button"
-            disabled={!!it.disabledReason}
+            role="menuitem"
+            tabIndex={-1}
+            // Not `disabled`: arrow keys must still reach it to read out the reason.
+            aria-disabled={!!it.disabledReason}
+            aria-description={it.disabledReason}
             title={it.disabledReason}
-            className={`w-full rounded-8 border-0 bg-transparent px-2.5 py-2 text-left text-label-xs transition-colors ${
+            className={`w-full rounded-8 border-0 bg-transparent px-2.5 py-2 text-left text-label-xs outline-none transition-colors focus-visible:bg-bg-weak-50 ${
               it.disabledReason
                 ? "cursor-not-allowed text-text-disabled-300"
                 : it.danger
@@ -68,8 +101,10 @@ export function useContextMenu() {
             }`}
             onClick={() => {
               if (it.disabledReason) return;
-              it.onClick();
               close();
+              // Given back first, so a dialog the item opens returns here too.
+              opener.current?.focus({ preventScroll: true });
+              it.onClick();
             }}
           >
             {it.label}

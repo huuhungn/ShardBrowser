@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useId } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/cn'
+import { useModal } from '@/lib/useModal'
 import { CloseIcon } from '@/lib/icons'
 
 export type ModalProps = {
@@ -15,8 +16,6 @@ export type ModalProps = {
   showClose?: boolean
 }
 
-let modalSeq = 0
-
 export default function Modal({
   open,
   onClose,
@@ -27,43 +26,11 @@ export default function Modal({
   maxWidthClassName = 'max-w-lg',
   showClose = true,
 }: ModalProps) {
-  const [mounted, setMounted] = useState(false)
-  const [render, setRender] = useState(false)
-  const [visible, setVisible] = useState(false)
   // A dialog needs an accessible name; derive it from the title we already render.
-  const [titleId] = useState(() => `shardx-modal-title-${++modalSeq}`)
+  const titleId = useId()
+  const { ref, rendered, visible, onLeft } = useModal(open, onClose)
 
-  useEffect(() => setMounted(true), [])
-
-  useEffect(() => {
-    if (open) {
-      setRender(true)
-      requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)))
-    } else {
-      setVisible(false)
-      // transitionend is not guaranteed (reduced motion, an already-transparent
-      // backdrop, a background tab). Without this fallback the closed dialog
-      // stays mounted and keeps its role/name in the accessibility tree.
-      const t = setTimeout(() => setRender(false), 250)
-      return () => clearTimeout(t)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  useEffect(() => {
-    document.body.style.overflow = open ? 'hidden' : ''
-    return () => {
-      document.body.style.overflow = ''
-    }
-  }, [open])
-
-  if (!mounted || !render) return null
+  if (!rendered) return null
 
   const target = document.getElementById('portal-root') ?? document.body
 
@@ -72,17 +39,17 @@ export default function Modal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 transition-colors duration-200"
       style={{ backgroundColor: visible ? 'var(--backdrop)' : 'transparent' }}
       onClick={onClose}
-      onTransitionEnd={() => {
-        if (!open) setRender(false)
-      }}
+      onTransitionEnd={onLeft}
     >
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby={title ? titleId : undefined}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'relative flex w-full flex-col rounded-2xl bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
+          'outline-none relative flex w-full flex-col rounded-2xl bg-bg-white-0 shadow-[var(--shadow-md)] transition-all duration-200',
           maxWidthClassName,
         )}
         style={{
