@@ -36,6 +36,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -57,8 +59,12 @@ pub struct HostGlCaps {
     /// not say. Either way it is no evidence, and nothing is judged on it.
     #[serde(default)]
     pub subgroup_sizes: Option<[u32; 2]>,
-    /// Engine build the probe ran against; a mismatch re-probes.
+    /// Engine version the probe ran against; a mismatch re-probes.
     pub engine_version: String,
+    /// Build stamp of that engine: a rebuild of the same Chromium can move
+    /// ANGLE too. Empty in a cache from before this field.
+    #[serde(default)]
+    pub engine_build: String,
 }
 
 /// What a fingerprint would ask of this machine that the machine cannot give.
@@ -113,10 +119,18 @@ pub fn cached() -> Option<HostGlCaps> {
     }
     // A bump can move ANGLE under us; a stale list would start rejecting
     // profiles that became fine, or accepting ones that stopped being.
-    if caps.engine_version != runtime::engine_version().unwrap_or_default() {
+    if (caps.engine_version.clone(), caps.engine_build.clone()) != installed_engine() {
         return None;
     }
     Some(caps)
+}
+
+/// Version and build stamp of the engine on disk.
+fn installed_engine() -> (String, String) {
+    (
+        runtime::engine_version().unwrap_or_default(),
+        runtime::engine_build().unwrap_or_default(),
+    )
 }
 
 /// The JS the probe runs. Kept here rather than in a file so there is nothing
@@ -208,8 +222,13 @@ async fn evaluate_in_core(port: u16) -> Result<String> {
         .await?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while tokio::time::Instant::now() < deadline {
-        let next = tokio::time::timeout_at(deadline, socket.next()).await;
-        let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text)))) = next else {
+        let next = match tokio::time::timeout_at(deadline, socket.next()).await {
+            Ok(Some(message)) => message?,
+            // The engine is gone; asking a closed socket again answers at once, forever.
+            Ok(None) => anyhow::bail!(crate::errcode::code("gpu.probeReturnedNothing")),
+            Err(_) => break,
+        };
+        let tokio_tungstenite::tungstenite::Message::Text(text) = next else {
             continue;
         };
         let v: Value = serde_json::from_str(&text)?;
@@ -223,14 +242,67 @@ async fn evaluate_in_core(port: u16) -> Result<String> {
     Err(anyhow!(crate::errcode::code("gpu.probeTimedOut")))
 }
 
-/// Ask the engine what this machine supports. Caches; pass force to re-ask.
-pub async fn probe(force: bool) -> Result<HostGlCaps> {
-    if !force {
-        if let Some(hit) = cached() {
-            return Ok(hit);
+/// Version and build stamp of an engine, and what it answered.
+type Asked = ((String, String), Result<HostGlCaps, String>);
+
+/// The answer of this run, for the engine it was asked of. The lock is held
+/// through a probe, so a second caller waits for the first one's answer
+/// instead of starting another engine.
+#[derive(Default)]
+struct Answer(tokio::sync::Mutex<Option<Asked>>);
+
+impl Answer {
+    async fn get<F: Future<Output = Result<HostGlCaps>>>(
+        &self,
+        force: bool,
+        engine: (String, String),
+        disk: impl Fn() -> Option<HostGlCaps>,
+        ask: impl FnOnce() -> F,
+    ) -> Result<HostGlCaps> {
+        let mut memo = self.0.lock().await;
+        let known = memo.as_ref().filter(|(of, _)| *of == engine);
+        if !force {
+            if let Some((_, answer)) = known {
+                return answer.clone().map_err(|why| anyhow!(why));
+            }
+            if let Some(hit) = disk() {
+                *memo = Some((engine, Ok(hit.clone())));
+                return Ok(hit);
+            }
         }
+        let had_good = known.is_some_and(|(_, answer)| answer.is_ok());
+        let got = ask().await;
+        // A failed re-check keeps the good answer it was meant to refresh.
+        if got.is_ok() || !had_good {
+            let answer = match &got {
+                Ok(caps) => Ok(caps.clone()),
+                Err(e) => disk().ok_or_else(|| e.to_string()),
+            };
+            *memo = Some((engine, answer));
+        }
+        got
     }
-    let binary = runtime::binary_path().context(crate::errcode::code("gpu.engineNotInstalled"))?;
+}
+
+/// Ask the engine what this machine supports. Caches, a failure for this run
+/// only; pass force to re-ask.
+pub async fn probe(force: bool) -> Result<HostGlCaps> {
+    static ANSWER: OnceLock<Answer> = OnceLock::new();
+    let binary = runtime::binary_path()?;
+    if !binary.exists() {
+        // Not remembered: the engine may be installed later in this run.
+        return cached()
+            .filter(|_| !force)
+            .ok_or_else(|| anyhow!(crate::errcode::code("gpu.engineNotInstalled")));
+    }
+    ANSWER
+        .get_or_init(Answer::default)
+        .get(force, installed_engine(), cached, || ask_engine(binary))
+        .await
+}
+
+async fn ask_engine(binary: std::path::PathBuf) -> Result<HostGlCaps> {
+    let (engine_version, engine_build) = installed_engine();
     // A free port from the OS rather than a fixed one: the user may well have
     // profiles running, and a collision here would read their browser instead
     // of ours.
@@ -238,8 +310,6 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         let l = std::net::TcpListener::bind("127.0.0.1:0")?;
         l.local_addr()?.port()
     };
-    // Per port too: the UI asks for caps and compat at once, and two probes
-    // sharing one dir would delete each other's user data dir.
     let scratch = std::env::temp_dir().join(format!("shardx-glcaps-{}-{port}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch)?;
@@ -274,7 +344,10 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         .spawn()
         .context(crate::errcode::code("gpu.cannotStartEngineProbe"))?;
 
-    let raw = evaluate_in_core(port).await;
+    // The caller holds a lock through this, so nothing in it may wait forever.
+    let raw = tokio::time::timeout(Duration::from_secs(60), evaluate_in_core(port))
+        .await
+        .unwrap_or_else(|_| Err(anyhow!(crate::errcode::code("gpu.probeTimedOut"))));
     let _ = child.kill().await;
     let _ = std::fs::remove_dir_all(&scratch);
     let raw = raw?;
@@ -297,7 +370,8 @@ pub async fn probe(force: bool) -> Result<HostGlCaps> {
         webgl2: list("webgl2"),
         webgpu: Some(list("webgpu")),
         subgroup_sizes: Some([0, 1].map(|i| parsed["subgroups"][i].as_u64().unwrap_or(0) as u32)),
-        engine_version: runtime::engine_version().unwrap_or_default(),
+        engine_version,
+        engine_build,
     };
     if caps.webgl1.is_empty() {
         anyhow::bail!(crate::errcode::code("gpu.engineReportedNoWebgl"));
@@ -394,6 +468,7 @@ pub fn compat(payload: &Value, caps: &HostGlCaps) -> Compat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     fn caps() -> HostGlCaps {
         HostGlCaps {
@@ -408,7 +483,52 @@ mod tests {
             ]),
             subgroup_sizes: Some([32, 32]),
             engine_version: String::new(),
+            engine_build: String::new(),
         }
+    }
+
+    fn engine(build: &str) -> (String, String) {
+        ("159".into(), build.into())
+    }
+
+    /// The UI asks for the caps and the verdicts at the same moment.
+    #[tokio::test]
+    async fn callers_at_the_same_moment_share_one_probe() {
+        let (answer, asked) = (Answer::default(), AtomicU32::new(0));
+        let ask = || async {
+            asked.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            Ok(caps())
+        };
+        let (a, b) = tokio::join!(
+            answer.get(false, engine("a"), || None, ask),
+            answer.get(false, engine("a"), || None, ask)
+        );
+        assert!(a.is_ok() && b.is_ok());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // A rebuilt engine and a forced re-check are asked again.
+        answer.get(false, engine("b"), || None, ask).await.unwrap();
+        answer.get(true, engine("b"), || None, ask).await.unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_failed_probe_is_kept_for_the_run_but_never_replaces_a_good_answer() {
+        let answer = Answer::default();
+        let fail = || async { Err(anyhow!("no port")) };
+        let never = || async { panic!("asked again") };
+        assert!(answer.get(false, engine("a"), || None, fail).await.is_err());
+        let again = answer.get(false, engine("a"), || None, never).await;
+        assert_eq!(again.unwrap_err().to_string(), "no port");
+        // Asked on demand, it can recover; a later failure keeps that answer.
+        let good = || async { Ok(caps()) };
+        assert!(answer.get(true, engine("a"), || None, good).await.is_ok());
+        assert!(answer.get(true, engine("a"), || None, fail).await.is_err());
+        assert!(answer.get(false, engine("a"), || None, never).await.is_ok());
+        // So does one saved by an earlier run.
+        let saved = || Some(caps());
+        assert!(answer.get(true, engine("b"), saved, fail).await.is_err());
+        assert!(answer.get(false, engine("b"), || None, never).await.is_ok());
     }
 
     /// Only the direction that matters is reported: a profile claiming FEWER
