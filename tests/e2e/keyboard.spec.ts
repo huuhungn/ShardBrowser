@@ -1,0 +1,148 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const ALPHA = "VN Automation 001 - No Proxy";
+
+async function open(page: Page, path = "/", lang = "en") {
+  await page.addInitScript((l) => localStorage.setItem("shardx.lang", l), lang);
+  await page.goto(path, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Beta Research")).toBeVisible();
+}
+const palette = (page: Page) => page.getByRole("combobox", { name: /Command palette|Bảng lệnh/ });
+const options = (page: Page) => page.getByRole("listbox", { name: /Command palette|Bảng lệnh/ }).getByRole("option");
+const launches = (page: Page) => page.locator("html").getAttribute("data-e2e-launches");
+
+test("Ctrl+P starts a profile from any page", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.keyboard.press("Control+p");
+  await expect(palette(page)).toBeFocused();
+  await palette(page).fill("vn auto");
+  await expect(options(page)).toHaveCount(1);
+  await expect(options(page).first()).toContainText("Start");
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Browsers" })).toBeVisible();
+  expect(await launches(page)).toBe("1");
+});
+
+test("a running profile is listed first and offers Stop, not Start", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+p");
+  await expect(options(page).first()).toContainText("Beta Research");
+  await expect(options(page).first()).toContainText("Stop");
+  expect(await launches(page)).toBeNull();
+});
+
+test("Ctrl+Enter opens the editor even when the list hides the profile", async ({ page }) => {
+  await open(page);
+  await page.getByRole("searchbox").fill("Beta");
+  await expect(page.getByText(ALPHA)).toBeHidden();
+  await page.keyboard.press("Control+p");
+  await palette(page).fill("vn");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".inline-editor")).toBeVisible();
+  await expect(page.locator(".row-expanded")).toContainText(ALPHA);
+});
+
+test("commands are found without accents and in either language", async ({ page }) => {
+  await open(page, "/", "vi");
+  await page.keyboard.press("Control+p");
+  await palette(page).fill("thung rac");
+  await expect(options(page).first()).toContainText("Thùng rác");
+  await palette(page).fill("trash");
+  await expect(options(page).first()).toContainText("Thùng rác");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Thùng rác" })).toHaveAttribute("aria-current", "page");
+});
+
+test("arrows wrap, Escape closes and gives the focus back", async ({ page }) => {
+  await open(page);
+  const trigger = page.getByRole("button", { name: "Command palette" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await expect(options(page).last()).toHaveAttribute("aria-selected", "true");
+  await expect(options(page).last()).toBeInViewport();
+  await page.keyboard.press("ArrowDown");
+  await expect(options(page).first()).toHaveAttribute("aria-selected", "true");
+  await palette(page).fill("zzzz");
+  await expect(page.getByText(/zzzz/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(palette(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("the palette switches the theme and waits behind an open dialog", async ({ page }) => {
+  await open(page);
+  const before = await page.locator("html").getAttribute("data-theme");
+  await page.keyboard.press("Control+p");
+  await palette(page).fill("theme");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", before!);
+
+  await page.getByRole("button", { name: "From template" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Control+p");
+  await expect(palette(page)).toHaveCount(0);
+});
+
+test("the row menu works from the keyboard and explains what it refuses", async ({ page }) => {
+  await open(page);
+  const more = page.getByRole("button", { name: "More actions for profile Beta Research" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const item = (name: string) => page.getByRole("menuitem", { name });
+  await expect(item("Stop")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(item("Edit").first()).toBeFocused();
+  await page.keyboard.press("End");
+  // Beta runs, so it cannot be deleted: reachable, but inert.
+  await expect(item("Delete")).toBeFocused();
+  await expect(item("Delete")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(more).toBeFocused();
+});
+
+test("a dialog takes the focus, keeps it and gives it back", async ({ page }) => {
+  await open(page);
+  const more = page.getByRole("button", { name: `More actions for profile ${ALPHA}` });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeFocused();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement) && d !== document.activeElement)).toBe(true);
+  }
+  await page.keyboard.press("Shift+Tab");
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(more).toBeFocused();
+});
+
+test("column titles sort the profiles: up, down, then the default order", async ({ page }) => {
+  // "Last run" is only shown on a wide window.
+  await page.setViewportSize({ width: 1500, height: 839 });
+  await open(page, "/?e2e=proxy-ux");
+  const names = () => page.locator(".name-main").allTextContents();
+  const first = await names();
+  expect(first).toEqual([ALPHA, "Beta Research", "Gamma Fixed Locale"]);
+  await page.getByRole("button", { name: "Sort by Name" }).click();
+  expect(await names()).toEqual(first);
+  await page.getByRole("button", { name: /^Name, sorted ascending/ }).click();
+  // The pinned profile keeps its place.
+  expect(await names()).toEqual([ALPHA, "Gamma Fixed Locale", "Beta Research"]);
+  await page.getByRole("button", { name: /^Name, sorted descending/ }).click();
+  expect(await names()).toEqual(first);
+  // Beta never ran, so it is last whichever way "Last run" points.
+  await page.getByRole("button", { name: "Sort by Last run" }).click();
+  expect((await names()).at(-1)).toBe("Beta Research");
+  await page.getByRole("button", { name: /^Last run, sorted ascending/ }).click();
+  expect((await names()).at(-1)).toBe("Beta Research");
+});

@@ -606,7 +606,7 @@ test("no data table still holds its English in a label", () => {
 
 // DOM and platform vocabulary: these strings are compared against, not read.
 const NOT_TEXT = new Set([
-  "Enter", "Escape", "Tab", "Backspace", "Delete", "Home", "End",
+  "Ctrl", "Enter", "Escape", "Tab", "Backspace", "Delete", "Home", "End",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
   "Authorization", "Signature: ", "ShardX", "ProxyShard", "ShardX Launcher",
   "Windows", "Linux", "MacOS", "macOS", "IOS", "Android",

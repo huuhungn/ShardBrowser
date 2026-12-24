@@ -57,6 +57,22 @@
   }
 }
 
+/* ===== Theme switch ===== */
+
+/* themeReveal.ts grows the new theme over the old one; the default cross-fade
+   would show through it. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ===== Command palette ===== */
+
+.command-palette::backdrop {
+  background: var(--backdrop);
+}
+
 /* ===== Scroll hint ===== */
 
 /* A row that scrolls sideways without a scrollbar fades at its end while more is

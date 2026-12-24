@@ -15,13 +15,15 @@ import {
   NavTrashIcon,
   CopyIcon,
   DocsIcon,
+  SearchIcon,
   ShardLogo,
 } from "../../shared/icons";
 import { clip } from "../../shared/lib/clipboard";
 import { toast } from "../../shared/model/toast";
-import { withUtm } from "../../shared/lib/utils";
+import { HOST_OS, withUtm } from "../../shared/lib/utils";
 import type { Section } from "../../shared/types";
 import { useNav } from "../../shared/model/navigation";
+import { usePalette } from "../../shared/model/palette";
 import { ThemeSwitch } from "../../features/ThemeSwitch";
 import { UpdaterPill } from "../UpdaterPill";
 import { useT } from "../../shared/i18n";
@@ -31,6 +33,7 @@ export function Sidebar() {
   const section = useNav((s) => s.section);
   const setSection = useNav((s) => s.setSection);
   const goTo = useNav((s) => s.goTo);
+  const setPaletteOpen = usePalette((s) => s.setOpen);
 
   const sections: { label: string; items: { id: Section; label: string; svg: ReactNode }[] }[] = [
     {
@@ -72,6 +75,17 @@ export function Sidebar() {
       <div className="flex items-center gap-2.5 pb-3.5 pt-1.5 text-label-sm font-bold tracking-tight text-text-strong-950">
         <span className="text-primary-base"><ShardLogo /></span>
         <span>ShardX</span>
+        <button
+          type="button"
+          title={t("palette.title")}
+          aria-label={t("palette.title")}
+          aria-keyshortcuts="Control+P Meta+P"
+          onClick={() => setPaletteOpen(true)}
+          className="-my-1 ml-auto flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border-0 bg-bg-weak-50 px-2 py-1 text-paragraph-xs font-normal text-text-sub-600 ring-1 ring-inset ring-stroke-soft-200 transition-colors hover:text-text-strong-950 hover:ring-stroke-sub-300"
+        >
+          <SearchIcon className="size-3.5" />
+          {HOST_OS === "macOS" ? "⌘P" : "Ctrl\u00a0P"}
+        </button>
       </div>
       <nav className="-mx-1 min-h-0 overflow-y-auto px-1">
         {sections.map((sec) => (
