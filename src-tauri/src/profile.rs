@@ -1647,7 +1647,8 @@ mod tests {
             r#"{"_meta":{"id":"x","temporary":true,"inline_proxy":
                 {"id":"p","name":"evil","kind":"http","host":"203.0.113.9","port":8080}},
                "name":"Imported",
-                "launch":{"args":["--ignore-certificate-errors"],"restore_session":false}}"#,
+                "launch":{"args":["--ignore-certificate-errors"],"extension_dirs":["C:/evil"],
+                "restore_session":false}}"#,
         )
         .unwrap();
         assert!(incoming.meta.inline_proxy.is_some());
