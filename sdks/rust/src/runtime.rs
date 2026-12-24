@@ -514,6 +514,22 @@ impl Runtime {
             let _ = fs::remove_dir_all(&staging);
             result?;
         }
+        // Record the version alongside the generation and commit both now: a failed
+        // fingerprint download below must not cost the engine a second time.
+        local.installed_chromium_version = Some(
+            remote
+                .chromium_version
+                .clone()
+                .unwrap_or_else(|| CHROMIUM_VERSION.to_string()),
+        );
+        if remote.android_chromium_version.is_some() {
+            local.installed_android_chromium_version = remote.android_chromium_version.clone();
+        }
+        if remote.desktop_chromium_versions.is_some() {
+            local.installed_desktop_chromium_versions = remote.desktop_chromium_versions.clone();
+        }
+
+        self.save_manifest(&local)?;
         let remote_fp = remote.archives.get(FINGERPRINTS_KEY);
         let fp_has_json = fs::read_dir(self.fingerprints_dir())
             .map(|it| {
@@ -531,20 +547,6 @@ impl Runtime {
             if let Some(rf) = remote_fp {
                 local.fingerprints_etag = Some(rf.clone());
             }
-        }
-
-        // Record the version alongside the generation before committing its manifest.
-        local.installed_chromium_version = Some(
-            remote
-                .chromium_version
-                .clone()
-                .unwrap_or_else(|| CHROMIUM_VERSION.to_string()),
-        );
-        if remote.android_chromium_version.is_some() {
-            local.installed_android_chromium_version = remote.android_chromium_version.clone();
-        }
-        if remote.desktop_chromium_versions.is_some() {
-            local.installed_desktop_chromium_versions = remote.desktop_chromium_versions.clone();
         }
 
         self.save_manifest(&local)?;

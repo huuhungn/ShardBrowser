@@ -299,3 +299,28 @@ test("failed extraction and publication preserve the old engine and pinned reade
   await assert.rejects(old.install({ force: true }), /partial extraction/);
   assert.equal(old.binaryPath, path);
 });
+
+test("a failed fingerprint download does not cost the engine again", async (t) => {
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const spec = hostSpec();
+  const zip = buildZip(engineEntries());
+  const keys = [spec.browser.key, spec.widevine?.key, FINGERPRINTS_ARCHIVE.key].filter(Boolean);
+  const hash = createHash("sha256").update(zip).digest("hex");
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => url === MANIFEST_URL
+    ? new Response(JSON.stringify({ archives: Object.fromEntries(keys.map((k) => [k, "etag"])), sha256: Object.fromEntries(keys.map((k) => [k, hash])) }))
+    : new Response(zip, { headers: { etag: '"etag"' } });
+  const first = new Runtime({ cacheDir: root });
+  first.installFingerprints = async () => { throw new Error("no network"); };
+  await assert.rejects(first.install(), /no network/);
+  const second = new Runtime({ cacheDir: root });
+  let asked = 0;
+  second.downloadAndExtract = async () => { throw new Error("engine again"); };
+  second.installFingerprints = async () => { asked++; };
+  await second.install();
+  assert.equal(asked, 1);
+  assert.equal(existsSync(second.binaryPath), true);
+  assert.equal(readdirSync(join(root, "engines")).length, 1);
+});

@@ -386,16 +386,18 @@ export class Runtime {
         rmSync(staging, { recursive: true, force: true });
       }
     }
+    // Record the version alongside the generation and commit both now: a failed
+    // fingerprint download below must not cost the engine a second time.
+    local.installed_chromium_version = remote.chromiumVersion ?? CHROMIUM_VERSION;
+    if (remote.androidChromiumVersion) local.installed_android_chromium_version = remote.androidChromiumVersion;
+    if (remote.desktopChromiumVersions) local.installed_desktop_chromium_versions = remote.desktopChromiumVersions;
+    this.saveManifest(local);
     const remoteFp = remote.archives[FINGERPRINTS_ARCHIVE.key];
     const fpDirHasJson = readdirSync(this.fingerprintsDir).some((f) => f.endsWith(".json"));
     if (force || !fpDirHasJson || (remoteFp !== undefined && local.fingerprints_etag !== remoteFp)) {
       await this.installFingerprints(remote.sha256);
       if (remoteFp !== undefined) local.fingerprints_etag = remoteFp;
     }
-    // Record the version alongside the generation before committing its manifest.
-    local.installed_chromium_version = remote.chromiumVersion ?? CHROMIUM_VERSION;
-    if (remote.androidChromiumVersion) local.installed_android_chromium_version = remote.androidChromiumVersion;
-    if (remote.desktopChromiumVersions) local.installed_desktop_chromium_versions = remote.desktopChromiumVersions;
     this.saveManifest(local);
     // Remember the engine version + grease so launch can normalise profiles.
     this._chromiumVersion = remote.chromiumVersion ?? CHROMIUM_VERSION;

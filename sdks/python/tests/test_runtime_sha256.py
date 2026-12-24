@@ -198,6 +198,25 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
                     runtime.install(force=True)
             self.assertEqual(runtime.binary_path, old_path)
 
+    def test_a_failed_fingerprint_download_does_not_cost_the_engine_again(self):
+        from unittest.mock import patch
+        root = self.root()
+        body = zip_bytes()
+        spec = rt.host_spec()
+        keys = [a.key for a in (spec.browser, spec.widevine, rt.FINGERPRINTS_ARCHIVE) if a]
+        fake = FakeHttpx(body, keys, hashlib.sha256(body).hexdigest())
+        with patch.object(rt, "httpx", fake):
+            with patch.object(rt.Runtime, "_install_fingerprints", side_effect=RuntimeError("no network")):
+                with self.assertRaisesRegex(RuntimeError, "no network"):
+                    rt.Runtime(cache_dir=root).install()
+            with patch.object(rt.Runtime, "_download_and_extract", side_effect=AssertionError("engine again")), \
+                    patch.object(rt.Runtime, "_install_fingerprints") as fingerprints:
+                runtime = rt.Runtime(cache_dir=root)
+                runtime.install()
+        fingerprints.assert_called_once()
+        self.assertTrue(runtime.binary_path.is_file())
+        self.assertEqual(len(list(root.glob("engines/*"))), 1)
+
     def test_every_download_writes_its_own_temporary_file(self):
         root = self.root()
         body = zip_bytes()
