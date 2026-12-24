@@ -869,8 +869,9 @@ async fn edit_profile(Path(id): Path<String>, Json(body): Json<EditReq>) -> ApiR
         crate::profile::load_raw(&id).map_err(|e| err(StatusCode::NOT_FOUND, e.to_string()))?;
 
     if let Some(fp) = body.fingerprint {
-        let cfg =
+        let mut cfg =
             validated_api_fingerprint(&fp, &None).map_err(|e| err(StatusCode::BAD_REQUEST, e))?;
+        crate::launch::language_edit_carries_locale(&stored.config, &mut cfg);
         stored.config = cfg;
     }
     if let Some(n) = body.name.as_ref() {
@@ -1955,6 +1956,67 @@ mod automation_endpoint_tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .expect("build the request")
+    }
+
+    /// A language changed over the API used to keep the old icu_locale, so Intl and the
+    /// browser's menus answered in another language than navigator (ProxyShard/ShardBrowser#214).
+    #[tokio::test]
+    async fn a_language_edit_carries_the_locale_and_the_language_list() {
+        let (_dir, token, _locks) = scratch_store();
+        let mut stored: crate::profile::StoredProfile = serde_json::from_value(json!({
+            "_meta": { "id": "lang" },
+            "name": "Language",
+            "icu_locale": "ru-RU",
+            "navigator": {
+                "language": "ru-RU",
+                "languages": ["ru-RU", "ru"],
+                "accept_language": "ru-RU,ru;q=0.9"
+            }
+        }))
+        .expect("a stored profile");
+        crate::profile::save_raw(&mut stored).expect("save the profile");
+        let edit = |config: Value| {
+            let request = authed(
+                "PATCH",
+                "/profiles/lang",
+                &token,
+                json!({ "fingerprint": config }),
+            );
+            async {
+                let (status, body) = send(request).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body
+            }
+        };
+
+        let mut config = Value::Object(stored.config.clone());
+        config["navigator"]["language"] = json!("de-DE");
+        let german = edit(config).await;
+        assert_eq!(german["icu_locale"], "de-DE");
+        assert_eq!(german["navigator"]["languages"][0], "de-DE");
+        let accept = german["navigator"]["accept_language"].as_str().unwrap();
+        assert!(accept.starts_with("de-DE,de;q=0.9"), "{accept}");
+
+        // What the edit sets itself is kept.
+        let mut config = german.clone();
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("fr-CA");
+        config["navigator"]["languages"] = json!(["fr-FR"]);
+        let french = edit(config).await;
+        assert_eq!(french["icu_locale"], "fr-CA");
+        assert_eq!(french["navigator"]["languages"], json!(["fr-FR"]));
+
+        // An edit of something else leaves a fixed language as it is.
+        let mut config = french.clone();
+        config["notes"] = json!("other");
+        assert_eq!(edit(config).await["icu_locale"], "fr-CA");
+
+        // Auto is resolved at launch: nothing of the old language stays.
+        let mut config = french;
+        config["navigator"]["language"] = json!("auto");
+        let auto = edit(config).await;
+        assert!(auto["icu_locale"].is_null());
+        assert!(auto["navigator"]["languages"].is_null());
     }
 
     /// A large project saves and runs over the API instead of failing with

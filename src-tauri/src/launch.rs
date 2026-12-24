@@ -1098,6 +1098,48 @@ fn auto_language_fields(locale: &str) -> (String, String, Vec<serde_json::Value>
     (language, accept, languages)
 }
 
+/// An edit that changes navigator.language takes `icu_locale`, the language list and
+/// Accept-Language along, except those the edit changed itself; the profile editor does the
+/// same. The engine reads `icu_locale` first, so a stale one kept Intl and the browser's own
+/// menus in the old language. Idea from ProxyShard/ShardBrowser v2.1.8 (MIT).
+pub(crate) fn language_edit_carries_locale(
+    old: &serde_json::Map<String, serde_json::Value>,
+    new: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    use serde_json::Value;
+    let null = Value::Null;
+    let nav = |c: &serde_json::Map<String, Value>, key: &str| {
+        c.get("navigator")
+            .and_then(|n| n.get(key))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let Some(language) = nav(new, "language").as_str().map(str::to_owned) else {
+        return;
+    };
+    if nav(old, "language") == language.as_str() {
+        return;
+    }
+    // "auto" is resolved at each launch, which writes all three.
+    let (icu, accept, languages) = if language == "auto" {
+        (Value::Null, Value::Null, Value::Null)
+    } else {
+        let (first, accept, languages) = auto_language_fields(&language);
+        (first.into(), accept.into(), Value::Array(languages))
+    };
+    if new.get("icu_locale").unwrap_or(&null) == old.get("icu_locale").unwrap_or(&null) {
+        new.insert("icu_locale".into(), icu);
+    }
+    for (key, value) in [("accept_language", accept), ("languages", languages)] {
+        if nav(new, key) != nav(old, key) {
+            continue;
+        }
+        if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
+            target.insert(key.into(), value);
+        }
+    }
+}
+
 /// Copy cached Widevine CDM into `<udd>/WidevineCdm/<version>/` (versioned layout
 /// required by Chromium's DefaultComponentInstaller). No-op if cache absent.
 fn install_widevine(udd: &Path) -> Result<()> {

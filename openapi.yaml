@@ -392,7 +392,10 @@ paths:
       summary: Edit a profile
       description: |
         Updates only the provided fields. When `fingerprint` is given it
-        REPLACES the stored fingerprint verbatim (no re-randomization).
+        REPLACES the stored fingerprint verbatim (no re-randomization). One
+        exception: when it changes `navigator.language`, an `icu_locale`,
+        `navigator.languages` or `navigator.accept_language` it leaves as
+        stored follows the new language.
         `folder: ""` unfiles the profile; `proxy_id: ""` unbinds the proxy;
         a `proxy` string is stored (deduped) + full-tested, then bound.
         Returns the updated stored profile.
