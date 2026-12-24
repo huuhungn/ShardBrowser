@@ -114,7 +114,7 @@ fn spawn_code(e: &std::io::Error) -> &'static str {
 /// Where the launcher keeps `user-data/`, as the launcher resolves it (see `data_root()` in the
 /// launcher's store.rs).
 fn launcher_user_data_root() -> String {
-    let config = data_dir_from(|k| std::env::var(k).ok());
+    let config = launcher_config_dir();
     let settings = std::fs::read_to_string(format!("{config}/shardx-launcher/settings.json")).ok();
     user_data_root_from(&config, settings.as_deref())
 }
@@ -137,6 +137,11 @@ fn user_data_root_from(config: &str, settings: Option<&str>) -> String {
             || format!("{config}/shardx-launcher/user-data"),
             |root| format!("{root}/user-data"),
         )
+}
+
+/// The folder holding the launcher's own `shardx-launcher/`.
+pub(crate) fn launcher_config_dir() -> String {
+    data_dir_from(|k| std::env::var(k).ok())
 }
 
 /// The launcher's `dirs::config_dir()`: on Linux `$XDG_CONFIG_HOME` when absolute, else

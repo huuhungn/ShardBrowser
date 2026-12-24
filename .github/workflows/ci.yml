@@ -479,6 +479,13 @@ jobs:
         if: matrix.shard == 1
         run: node rust/mcp-record/e2e-reconnect.mjs rust/app/target/release/shardx-mcp
 
+      - name: Launcher commands of the Rust binary match the Node SDK
+        if: matrix.shard == 1
+        run: |
+          npm ci --prefix sdks/node
+          npm run build --prefix sdks/node
+          node rust/mcp-record/launcher-cli-parity.mjs rust/app/target/release/shardx-mcp sdks/node/dist/cli.js
+
       - name: Dogfood checklist self-check
         if: matrix.shard == 1
         run: node rust/mcp-record/dogfood.mjs --dry-run
