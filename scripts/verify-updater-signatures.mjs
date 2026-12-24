@@ -44,6 +44,28 @@ function decodeMinisign(text, label) {
   };
 }
 
+/**
+ * The global signature covers the file signature and the trusted comment. The launcher rejects a
+ * mismatch, and a `version:` field there that differs from the version latest.json announces.
+ * Signatures from older CLIs carry no version and stay valid.
+ */
+function checkTrustedComment(text, fileSignature, announced) {
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((line) => line.startsWith("trusted comment: "));
+  if (at < 0) {
+    throw new Error("signature has no trusted comment");
+  }
+  const comment = lines[at].slice("trusted comment: ".length);
+  const signed = Buffer.concat([fileSignature, Buffer.from(comment)]);
+  if (!verifySignature(null, signed, publicKey, Buffer.from(lines[at + 1] ?? "", "base64"))) {
+    throw new Error("trusted comment does not match its global signature");
+  }
+  const version = comment.split("\t").find((field) => field.startsWith("version:"))?.slice("version:".length);
+  if (version !== undefined && version.replace(/^v+/, "") !== String(announced).replace(/^v+/, "")) {
+    throw new Error(`signed as version ${version}, but latest.json announces ${announced}`);
+  }
+}
+
 /** Ed25519 verification needs the raw key wrapped in the SPKI prefix Node expects. */
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 function toEd25519Key(raw) {
@@ -71,7 +93,8 @@ const failures = [];
 for (const [platform, entry] of platforms) {
   const asset = decodeURIComponent(entry.url.split("/").pop());
   try {
-    const sig = decodeMinisign(Buffer.from(entry.signature, "base64").toString("utf8"), `${platform} signature`);
+    const text = Buffer.from(entry.signature, "base64").toString("utf8");
+    const sig = decodeMinisign(text, `${platform} signature`);
 
     if (sig.keyId !== pub.keyId) {
       throw new Error(`signed by key ${sig.keyId}, but the app ships ${pub.keyId}`);
@@ -91,6 +114,7 @@ for (const [platform, entry] of platforms) {
     if (!verifySignature(null, message, publicKey, sig.payload)) {
       throw new Error("signature does not match the asset");
     }
+    checkTrustedComment(text, sig.payload, manifest.version);
     console.log(`ok   ${platform}: ${asset}`);
   } catch (error) {
     failures.push(`${platform} (${asset}): ${error.message}`);
