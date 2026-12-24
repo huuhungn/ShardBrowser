@@ -9,7 +9,7 @@ enable QUIC and which WebRTC policy to apply:
     endpoint and send a wrapped STUN Binding Request (RFC 5389)
     to a public STUN server through the relay — this is the same
     UDP path WebRTC actually uses.
-  • If a STUN Binding Success Response with our txn-id comes back,
+  • If a STUN Binding Success Response with one of our txn-ids comes back,
     return RTT in ms.
 
 Anything short of a full round-trip → return None → caller falls
@@ -81,6 +81,21 @@ def parse_proxy(url: str) -> ParsedProxy:
     )
 
 
+def _answered_txn(reply: bytes) -> Optional[bytes]:
+    """Transaction id of a STUN success response in a SOCKS5 UDP wrapper, else None."""
+    # SOCKS5 UDP wrapper: RSV(2)=0 FRAG(1)=0 ATYP + addr + port.
+    if len(reply) < 10 or reply[:3] != b"\x00\x00\x00":
+        return None
+    offset = {0x01: 10, 0x04: 22}.get(reply[3])
+    if offset is None or len(reply) < offset + 20:
+        return None
+    stun_resp = reply[offset:]
+    # STUN Binding Success Response (0x0101) + magic.
+    if stun_resp[0:2] != b"\x01\x01" or stun_resp[4:8] != _STUN_MAGIC:
+        return None
+    return stun_resp[8:20]
+
+
 def probe_udp(proxy: ParsedProxy, timeout: float = 6.0) -> Optional[float]:
     """Return UDP RTT (ms) through the SOCKS5 relay, or None if unavailable."""
     if not proxy.is_socks5:
@@ -129,10 +144,15 @@ def probe_udp(proxy: ParsedProxy, timeout: float = 6.0) -> Optional[float]:
         # Send a wrapped STUN Binding Request (RFC 5389) through the
         # relay to a public STUN server.  Same UDP shape WebRTC uses.
         udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp.settimeout(timeout / max(1, len(_STUN_TARGETS)))
+        # One lost datagram is not "no UDP": each server gets a share of the
+        # timeout, and a late answer to an earlier request still counts.
+        share = timeout / len(_STUN_TARGETS)
+        first_sent = time.monotonic()
+        txns = set()
         try:
-            for stun_ip, stun_port in _STUN_TARGETS:
+            for i, (stun_ip, stun_port) in enumerate(_STUN_TARGETS, start=1):
                 txn = secrets.token_bytes(12)
+                txns.add(txn)
                 stun_req = b"\x00\x01\x00\x00" + _STUN_MAGIC + txn   # 20-byte header, no attrs
                 wrap = (
                     b"\x00\x00\x00\x01"                              # RSV(2) FRAG(1) ATYP=IPv4
@@ -140,24 +160,15 @@ def probe_udp(proxy: ParsedProxy, timeout: float = 6.0) -> Optional[float]:
                     + struct.pack("!H", stun_port)
                     + stun_req
                 )
-                try:
-                    udp.sendto(wrap, (relay_ip, relay_port))
-                    reply, _ = udp.recvfrom(2048)
-                except socket.timeout:
-                    continue
-                # SOCKS5 UDP wrapper: RSV(2)=0 FRAG(1)=0 ATYP + addr + port.
-                if len(reply) < 10 or reply[:3] != b"\x00\x00\x00":
-                    continue
-                atyp2 = reply[3]
-                offset = 10 if atyp2 == 0x01 else 22 if atyp2 == 0x04 else 0
-                if offset == 0 or len(reply) < offset + 20:
-                    continue
-                stun_resp = reply[offset:]
-                # STUN Binding Success Response (0x0101) + matching magic + txn.
-                if (stun_resp[0:2] == b"\x01\x01"
-                        and stun_resp[4:8] == _STUN_MAGIC
-                        and stun_resp[8:20] == txn):
-                    return (time.monotonic() - started) * 1000.0
+                udp.sendto(wrap, (relay_ip, relay_port))
+                while (left := first_sent + i * share - time.monotonic()) > 0:
+                    udp.settimeout(left)
+                    try:
+                        reply, _ = udp.recvfrom(2048)
+                    except socket.timeout:
+                        break
+                    if _answered_txn(reply) in txns:
+                        return (time.monotonic() - started) * 1000.0
             return None
         finally:
             udp.close()
