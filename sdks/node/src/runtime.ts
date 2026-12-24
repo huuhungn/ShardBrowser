@@ -379,7 +379,7 @@ export class Runtime {
         if (osPlatform() !== "win32") fixUnixExecBits(staging);
         const published = join(this.root, "engines", generation);
         mkdirSync(dirname(published), { recursive: true });
-        renameSync(staging, published);
+        await publishEngine(staging, published);
         local.engine_generation = generation;
         if (remote.engineBuild) local.installed_engine_build = remote.engineBuild;
       } finally {
@@ -561,9 +561,25 @@ export class Runtime {
 /** Only the bytes the manifest names are extracted. An archive the manifest
  *  has no hash for (or no manifest at all) is refused too: the bucket is not
  *  this fork's, and the engine runs with every profile's cookies. */
+/** Rename a complete engine folder into place. On Windows that fails with EPERM, EACCES or EBUSY while a
+ *  virus scanner has a file in it open, so it is tried for ten seconds before the download is lost. */
+export async function publishEngine(staging: string, published: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return renameSync(staging, published);
+    } catch (error) {
+      const held = ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
+      if (osPlatform() !== "win32" || !held || Date.now() >= deadline) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 /** Persistent cache-scoped OS lock. Whole-file flock on Unix, LockFileEx on
- *  Windows, matching Python and Rust. Never unlink the file on release. */
-export async function acquireInstallLock(root: string, timeoutMs = 30_000): Promise<() => Promise<void>> {
+ *  Windows, matching Python and Rust. Never unlink the file on release.
+ *  The holder may be downloading the engine, so the wait is long; the OS frees the lock if it dies. */
+export async function acquireInstallLock(root: string, timeoutMs = 600_000): Promise<() => Promise<void>> {
   mkdirSync(root, { recursive: true });
   const lock = join(realpathSync(root), ".install.lock");
   const deadline = Date.now() + timeoutMs;

@@ -503,7 +503,7 @@ impl Runtime {
                 fix_unix_exec_bits(&staging);
                 let published = self.root.join("engines").join(&generation);
                 fs::create_dir_all(published.parent().unwrap())?;
-                fs::rename(&staging, published)?;
+                publish_engine(&staging, &published).await?;
                 local.engine_generation = Some(generation);
                 if remote.engine_build.is_some() {
                     local.installed_engine_build = remote.engine_build.clone();
@@ -758,6 +758,22 @@ fn replace_manifest(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Rename a complete engine folder into place. On Windows that fails with error 5 or 32 while a
+/// virus scanner has a file in it open, so it is tried for ten seconds before the download is lost.
+async fn publish_engine(staging: &Path, published: &Path) -> std::io::Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match fs::rename(staging, published) {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32))
+                    && std::time::Instant::now() < deadline => {}
+            result => return result,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// Persistent cache-scoped OS lock; flock on Unix, LockFileEx on Windows.
 /// Never unlink the file: waiters must keep locking the same inode.
 struct InstallLock {
@@ -766,7 +782,8 @@ struct InstallLock {
 
 impl InstallLock {
     async fn acquire(root: &Path) -> Result<Self> {
-        Self::acquire_with(root, std::time::Duration::from_secs(30)).await
+        // The holder may be downloading the engine. The OS frees the lock if the holder dies.
+        Self::acquire_with(root, std::time::Duration::from_secs(600)).await
     }
 
     async fn acquire_with(root: &Path, timeout: std::time::Duration) -> Result<Self> {
@@ -784,7 +801,10 @@ impl InstallLock {
         loop {
             match fs2::FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { _file: file }),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                // Windows reports a held lock as error 33, which has no ErrorKind of its own.
+                Err(error)
+                    if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+                {
                     if std::time::Instant::now() >= deadline {
                         anyhow::bail!(
                             "another process is installing the engine ({})",
@@ -999,6 +1019,36 @@ mod tests {
         let _next = InstallLock::acquire_with(&root, std::time::Duration::from_secs(2))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_second_installer_waits_for_the_first() {
+        let root = std::env::temp_dir().join(format!("shardx-wait-{:x}", rand::random::<u64>()));
+        let first = InstallLock::acquire(&root).await.unwrap();
+        let (second, ()) = tokio::join!(InstallLock::acquire(&root), async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            drop(first);
+        });
+        drop(second.expect("the second installer waits instead of failing"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_engine_folder_a_scanner_holds_open_is_published_later() {
+        let root = std::env::temp_dir().join(format!("shardx-publish-{:x}", rand::random::<u64>()));
+        let staging = root.join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("chrome.exe"), "engine").unwrap();
+        let scanner = fs::File::open(staging.join("chrome.exe")).unwrap();
+        let engine = root.join("engine");
+        let (published, ()) = tokio::join!(publish_engine(&staging, &engine), async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            drop(scanner);
+        });
+        published.unwrap();
+        assert!(engine.join("chrome.exe").is_file() && !staging.exists());
+        assert!(publish_engine(&staging, &root.join("none")).await.is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
