@@ -21,6 +21,13 @@ test("no page breaks the content security policy of the app", async ({ page }) =
     await nav.nth(i).click();
     await expect(page.locator("main h1, main h2").first()).toBeVisible();
   }
+  // Extension icons arrive as data: addresses; the mock has no extension to show one.
+  await page.evaluate(() => new Promise((ok, fail) => {
+    const icon = new Image();
+    icon.onload = ok;
+    icon.onerror = fail;
+    icon.src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+  }));
   expect(await page.evaluate(() => (window as any).cspViolations)).toEqual([]);
   // The small windows run on the same bundle.
   for (const panel of ["syncPanel=group", "helperPanel=profile"]) {
