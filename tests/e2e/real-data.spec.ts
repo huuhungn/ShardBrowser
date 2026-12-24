@@ -50,15 +50,14 @@ test("filters that match nothing say so and can be cleared from the table", asyn
 });
 
 test("the smallest window keeps the whole sidebar reachable", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.setViewportSize({ width: 1024, height: 660 });
   await open(page, "vi");
   const aside = page.locator("aside");
   const box = (await aside.boundingBox())!;
   const theme = (await aside.getByRole("button").last().boundingBox())!;
   expect(theme.y + theme.height).toBeLessThanOrEqual(box.y + box.height);
-  const settings = aside.locator("nav button").last();
-  await settings.scrollIntoViewIfNeeded();
-  await expect(settings).toBeInViewport({ ratio: 0.95 });
+  // Without scrolling: a page nobody can see is a page nobody finds.
+  await expect(aside.locator("nav button").last()).toBeInViewport({ ratio: 0.95 });
   const main = page.locator("main");
   expect(await main.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 });

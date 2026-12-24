@@ -75,7 +75,7 @@ export function Sidebar() {
       </div>
       <nav className="min-h-0 overflow-y-auto">
         {sections.map((sec) => (
-          <div key={sec.label} className="mt-3.5 flex flex-col gap-1.5 first:mt-1">
+          <div key={sec.label} className="mt-3.5 flex flex-col gap-1.5 first:mt-1 short:mt-1.5 short:gap-0.5">
             <div className="px-2 pb-1.5 text-subheading-2xs text-text-soft-400">{sec.label}</div>
             {sec.items.map((it) => (
               <button
@@ -138,7 +138,7 @@ export function Sidebar() {
             variant="neutral"
             mode="ghost"
             size="xsmall"
-            className="w-full"
+            className="w-full short:hidden"
             leftIcon={<DocsIcon className="size-4" />}
             onClick={() => {
               openUrl(withUtm("https://docs.proxyshard.com/eng/shardx-launcher-api/binding-and-lifecycle?fallback=true")).catch(() => {});
