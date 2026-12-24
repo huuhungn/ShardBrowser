@@ -913,9 +913,11 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
     src.meta.pinned = false;
     src.config
         .insert("name".into(), serde_json::Value::String(clone_name.clone()));
-    // Re-randomize CPU/RAM/platform_version so the copy doesn't collide on those axes.
+    // Re-randomize CPU/RAM/platform_version and the device claims so the copy doesn't collide on
+    // those axes.
     crate::platform_version::reroll_platform_version(&mut src.config);
     crate::randomize_hardware(&mut src.config);
+    crate::randomize_device_claims(&mut src.config);
     // Same reasoning for the fingerprint noise: drop the source's seeds so
     // save_raw re-derives fresh ones from new_id, giving the copy its own
     // canvas/audio/WebGL fingerprint instead of a clone of the original's.
