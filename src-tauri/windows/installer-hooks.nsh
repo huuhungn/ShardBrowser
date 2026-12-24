@@ -14,7 +14,7 @@
 !macro NSIS_HOOK_PREINSTALL
   ; Keep Tauri's normal prompt and current-user process filtering. The stock
   ; check later in installer.nsi becomes a harmless second guard.
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   !define SHARDX_PREINSTALL_ID ${__LINE__}
   StrCpy $R8 0

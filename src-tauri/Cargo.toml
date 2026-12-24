@@ -4,7 +4,7 @@ version = "2.16.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -101,7 +101,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = { version = "2.10.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 
 [dev-dependencies]
-minisign-verify = "0.2.5"
+minisign-verify = "0.3"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 tungstenite = "0.24"

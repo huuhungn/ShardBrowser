@@ -71,11 +71,15 @@ RequestExecutionLevel user
 !addplugindir "$(& $escaped $pluginDir)"
 
 ; Minimal copy of the stock Tauri silent process stop used by this fixture.
-!macro CheckIfAppIsRunning executableName productName
-  nsis_tauri_utils::FindProcessCurrentUser "`$`{executableName}"
+!macro CheckIfAppIsRunning executablePath productName
+  ; The stock macro registers this file with Restart Manager, which wants a full path.
+  !if "`$`{executablePath}" != "`$INSTDIR\`$`{MAINBINARYNAME}.exe"
+    !error "CheckIfAppIsRunning needs the full path of the installed executable."
+  !endif
+  nsis_tauri_utils::FindProcessCurrentUser "`$`{MAINBINARYNAME}.exe"
   Pop `$R0
   `$`{If} `$R0 = 0
-    nsis_tauri_utils::KillProcessCurrentUser "`$`{executableName}"
+    nsis_tauri_utils::KillProcessCurrentUser "`$`{MAINBINARYNAME}.exe"
     Pop `$R0
     `$`{If} `$R0 != 0
     `$`{AndIf} `$R0 != 2
@@ -94,7 +98,7 @@ InstallDir "$(& $escaped $installDir)"
 Section
   SetOutPath `$INSTDIR
   !insertmacro NSIS_HOOK_PREINSTALL
-  !insertmacro CheckIfAppIsRunning "`$`{MAINBINARYNAME}.exe" "`$`{PRODUCTNAME}"
+  !insertmacro CheckIfAppIsRunning "`$INSTDIR\`$`{MAINBINARYNAME}.exe" "`$`{PRODUCTNAME}"
   File "/oname=`$`{MAINBINARYNAME}.exe" "$(& $escaped $payloadExe)"
   !insertmacro NSIS_HOOK_POSTINSTALL
 SectionEnd
