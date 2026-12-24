@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { ProxyEntry } from "../../proxy";
-import { applyProfileFilters, useProfile, type ProfileFilters } from "./useProfile";
+import { applyProfileFilters, sortProfiles, useProfile, type ProfileFilters } from "./useProfile";
 
 /// How many of the filter bar's filters are set.
 export const activeFilterCount = (f: ProfileFilters) =>
@@ -26,9 +26,12 @@ export function useVisibleProfiles() {
   const folder = useProfile((s) => s.folder);
   const filters = useProfile((s) => s.filters);
   const running = useProfile((s) => s.running);
+  const sort = useProfile((s) => s.sort);
   return useMemo(
-    () => applyProfileFilters(profiles, proxies, search, folder, filters, running),
-    [profiles, proxies, search, folder, filters, running],
+    () => sortProfiles(
+      applyProfileFilters(profiles, proxies, search, folder, filters, running), sort, proxies, running,
+    ),
+    [profiles, proxies, search, folder, filters, running, sort],
   );
 }
 

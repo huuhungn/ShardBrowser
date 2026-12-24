@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Checkbox, cn } from "@proxyshard/shardx-ui-kit";
 import Badge from "../../shared/ui/Badge";
 import { PinIconApp } from "../../shared/icons";
@@ -10,6 +10,24 @@ import { TagChip } from "../../entities/tag";
 import type { ProxyEntry } from "../../entities/proxy";
 import { ProfileInlineEditor, ProfileRowActions } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
+
+/// Total run time, ticking while the profile runs. Ticks by itself, so a
+/// running browser does not redraw the whole table every second.
+function RunTime({ total, since }: { total: number; since?: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!since) return;
+    // Nobody reads the label while hidden; the first tick back catches it up.
+    return pollWhileVisible(() => tick((n) => n + 1), 1000, null);
+  }, [since]);
+  const ms = total + (since ? Date.now() - since : 0);
+  return (
+    <span className={cn("text-paragraph-xs", since ? "text-text-strong-950" : "text-text-soft-400")}>
+      {ms > 0 ? fmtUptime(ms) : "—"}
+    </span>
+  );
+}
 
 export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
   profile: ProfileMeta;
@@ -165,7 +183,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
         <div className="flex items-center justify-center pl-1">
           <span
             className={cn(
-              "inline-block h-[7px] w-[7px] rotate-45 transition-[background,box-shadow] duration-150",
+              "inline-block h-[7px] w-[7px] shrink-0 rotate-45 transition-[background,box-shadow] duration-150",
               isRunning ? "shard-on" : "shard-off bg-bg-sub-300",
             )}
           />
@@ -266,13 +284,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
           {p.notes || <span className="text-text-soft-400">—</span>}
         </div>
         <div className="cell-time">
-          <span className={cn("text-paragraph-xs", isRunning ? "text-text-strong-950" : "text-text-soft-400")}>
-            {(() => {
-              const live = isRunning && runningSince ? Date.now() - runningSince : 0;
-              const total = p.total_runtime_ms + live;
-              return total > 0 ? fmtUptime(total) : "—";
-            })()}
-          </span>
+          <RunTime total={p.total_runtime_ms} since={runningSince} />
         </div>
         <div className="cell-lastrun"><span className="text-paragraph-xs text-text-soft-400">{p.last_launched_at ? fmtTs(p.last_launched_at) : t("profileTable.never")}</span></div>
         <ProfileRowActions
