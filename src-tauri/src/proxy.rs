@@ -110,7 +110,21 @@ pub struct ProxyStore {
     pub proxies: Vec<ProxyEntry>,
 }
 
+/// Held around every read and every read-change-write of `proxies.json` and
+/// `proxies-history.json`: a bulk test finishes several proxies at once, and
+/// without it one result overwrites another. Not reentrant.
+fn lock_stores() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn load() -> Result<ProxyStore> {
+    let _stores = lock_stores();
+    read()
+}
+
+/// `load` for a caller that already holds `lock_stores`.
+fn read() -> Result<ProxyStore> {
     store::read_json_or_default(&store::proxies_path()?)
 }
 
@@ -128,7 +142,8 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     if entry.id.is_empty() {
         entry.id = uuid::Uuid::new_v4().to_string();
     }
-    let mut s = load()?;
+    let _stores = lock_stores();
+    let mut s = read()?;
     if let Some(slot) = s.proxies.iter_mut().find(|p| p.id == entry.id) {
         *slot = entry.clone();
     } else {
@@ -140,7 +155,8 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
 
 /// Upsert that reuses an entry with the same connection tuple.
 pub fn upsert_dedup(mut entry: ProxyEntry) -> Result<ProxyEntry> {
-    let mut s = load()?;
+    let _stores = lock_stores();
+    let mut s = read()?;
     if let Some(existing) = s.proxies.iter().find(|p| p.same_connection(&entry)) {
         return Ok(existing.clone());
     }
@@ -186,7 +202,8 @@ fn place_for_binding(
 /// `upsert_dedup` for a profile that may already be bound to a proxy; a new
 /// password for the bound endpoint and login updates that proxy in place.
 pub fn upsert_for_binding(entry: ProxyEntry, bound_id: Option<&str>) -> Result<ProxyEntry> {
-    let mut s = load()?;
+    let _stores = lock_stores();
+    let mut s = read()?;
     let (placed, changed) = place_for_binding(&mut s.proxies, entry, bound_id);
     if changed {
         save(&s)?;
@@ -195,13 +212,18 @@ pub fn upsert_for_binding(entry: ProxyEntry, bound_id: Option<&str>) -> Result<P
 }
 
 pub fn delete(id: &str) -> Result<()> {
-    let mut s = load()?;
+    let _stores = lock_stores();
+    let mut s = read()?;
     s.proxies.retain(|p| p.id != id);
     save(&s)?;
-    // Also wipe persisted test history.
-    let mut hs = load_history()?;
-    if hs.by_proxy.remove(id).is_some() {
-        save_history(&hs)?;
+    // Also wipe persisted test history. The proxy is gone by now, so a history
+    // that cannot be changed is no reason to report a failed delete.
+    let wiped = read_history().and_then(|mut hs| match hs.by_proxy.remove(id) {
+        Some(_) => save_history(&hs),
+        None => Ok(()),
+    });
+    if let Err(e) = wiped {
+        eprintln!("[proxy] test history of {id} kept: {e:#}");
     }
     Ok(())
 }
@@ -480,7 +502,8 @@ fn append_new(existing: &mut Vec<ProxyEntry>, incoming: Vec<ProxyEntry>) -> usiz
 /// Save many entries; returns count actually persisted. Same duplicate rule as
 /// `upsert_dedup`, so a bulk import and an API add agree about what is a copy.
 pub fn bulk_save(entries: Vec<ProxyEntry>) -> Result<usize> {
-    let mut store_data = load()?;
+    let _stores = lock_stores();
+    let mut store_data = read()?;
     let added = append_new(&mut store_data.proxies, entries);
     save(&store_data)?;
     Ok(added)
@@ -1131,6 +1154,12 @@ fn history_path() -> Result<PathBuf> {
 }
 
 fn load_history() -> Result<HistoryStore> {
+    let _stores = lock_stores();
+    read_history()
+}
+
+/// `load_history` for a caller that already holds `lock_stores`.
+fn read_history() -> Result<HistoryStore> {
     store::read_json_or_default(&history_path()?)
 }
 
@@ -1138,6 +1167,19 @@ fn save_history(s: &HistoryStore) -> Result<()> {
     let body = serde_json::to_string_pretty(s)?;
     crate::profile::atomic_write(&history_path()?, body.as_bytes())?;
     Ok(())
+}
+
+/// `record_test`, but a history that cannot be written does not turn a
+/// finished test into a failed one.
+fn keep_test(proxy_id: &str, mut snap: TestSnapshot) -> TestSnapshot {
+    match record_test(proxy_id, snap.clone()) {
+        Ok(recorded) => recorded,
+        Err(e) => {
+            eprintln!("[proxy] test result of {proxy_id} not saved: {e:#}");
+            snap.first_seen = snap.last_seen.clone();
+            snap
+        }
+    }
 }
 
 /// Persist a test result; same-IP entries collapse, capped at 50 per proxy.
@@ -1148,7 +1190,8 @@ fn record_test(proxy_id: &str, mut snap: TestSnapshot) -> Result<TestSnapshot> {
         }
         return Ok(snap);
     }
-    let mut hs = load_history()?;
+    let _stores = lock_stores();
+    let mut hs = read_history()?;
     let entries = hs.by_proxy.entry(proxy_id.into()).or_default();
     if let Some(last) = entries.last_mut() {
         if !snap.ip.is_empty() && last.ip == snap.ip {
@@ -1298,11 +1341,12 @@ pub async fn full_test(entry: &ProxyEntry) -> Result<TestSnapshot> {
         attempts: tcp.attempts,
     };
 
-    let recorded = record_test(&entry.id, snap)?;
+    let recorded = keep_test(&entry.id, snap);
 
     // Backfill empty country tag on the stored entry.
     if !recorded.country_code.is_empty() {
-        let mut store_data = load()?;
+        let _stores = lock_stores();
+        let mut store_data = read()?;
         if let Some(p) = store_data.proxies.iter_mut().find(|p| p.id == entry.id) {
             if p.country.is_empty() || p.country == "—" {
                 p.country = recorded.country_code.clone();
@@ -1564,6 +1608,77 @@ mod tests {
             br#"{"proxies":[{"id":"a""#,
             "the damaged bytes must survive"
         );
+    }
+
+    fn snap(ip: &str) -> TestSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "ip": ip, "country_code": "VN", "country": "", "region": "", "city": "",
+            "isp": "", "timezone": "", "latitude": 0.0, "longitude": 0.0, "tcp_ms": 1,
+            "udp_ms": null, "udp_error": null, "provider": "",
+            "first_seen": "", "last_seen": "@1"
+        }))
+        .unwrap()
+    }
+
+    /// A bulk proxy test runs five at once: each reads and rewrites both files.
+    #[test]
+    fn proxies_tested_side_by_side_all_keep_their_result() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let errors: Vec<String> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..5)
+                .map(|t| {
+                    s.spawn(move || {
+                        let mut errors = vec![];
+                        for i in 0..15 {
+                            let mut e = entry(&format!("u{t}-{i}"), "secret");
+                            e.id = format!("{t}-{i}");
+                            errors.extend(upsert(e).err().map(|e| format!("{e:#}")));
+                            errors.extend(list().err().map(|e| format!("{e:#}")));
+                            let id = format!("{t}-{i}");
+                            errors.extend(
+                                record_test(&id, snap("1.1.1.1"))
+                                    .err()
+                                    .map(|e| format!("{e:#}")),
+                            );
+                        }
+                        errors
+                    })
+                })
+                .collect();
+            runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        let (stored, tested) = (list().unwrap().len(), latest_exits().len());
+        store::set_config_root(None);
+        assert_eq!(errors, Vec::<String>::new());
+        assert_eq!((stored, tested), (75, 75));
+    }
+
+    #[test]
+    fn a_damaged_test_history_blocks_neither_a_test_nor_a_delete() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let kept = upsert(entry("user", "secret")).unwrap();
+        std::fs::write(history_path().unwrap(), b"{broken").unwrap();
+        let tested = keep_test(&kept.id, snap("1.1.1.1"));
+        let deleted = delete(&kept.id);
+        let left = list().unwrap().len();
+        let bytes = std::fs::read(history_path().unwrap()).unwrap();
+        store::set_config_root(None);
+
+        assert_eq!(
+            (tested.ip.as_str(), tested.first_seen.as_str()),
+            ("1.1.1.1", "@1")
+        );
+        deleted.unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(bytes, b"{broken", "the damaged bytes must survive");
     }
 
     #[test]
