@@ -5,7 +5,7 @@ import { createSocket } from "node:dgram";
 import { probeUdp } from "../dist/proxy.js";
 
 /** A SOCKS5 server on loopback whose UDP relay handles request number n with `answer(n)`: "ok", "bad" or null. */
-async function socks5(t, answer) {
+async function socks5(t, answer, chatty = false) {
   const relay = createSocket("udp4");
   await new Promise((r) => relay.bind(0, "127.0.0.1", r));
   const seen = [];
@@ -31,6 +31,7 @@ async function socks5(t, answer) {
         const reply = Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]);
         reply.writeUInt16BE(relay.address().port, 8);
         c.write(reply);
+        if (chatty) setTimeout(() => c.write("more"), 50);
       });
     });
   });
@@ -47,6 +48,12 @@ test("one lost datagram does not read as a proxy without UDP", async (t) => {
 
 test("a relay that never answers still reads as no UDP", async (t) => {
   const { proxy, seen } = await socks5(t, () => null);
+  assert.equal(await probeUdp(proxy, 800), null);
+  assert.equal(seen.length, 3);
+});
+
+test("TCP data after the associate reply does not start a second round of requests", async (t) => {
+  const { proxy, seen } = await socks5(t, () => null, true);
   assert.equal(await probeUdp(proxy, 800), null);
   assert.equal(seen.length, 3);
 });

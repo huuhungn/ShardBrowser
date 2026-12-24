@@ -84,10 +84,11 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
     tcp.on("timeout",  () => done(null));
     tcp.on("error",    () => done(null));
 
-    let state: "greet" | "auth" | "assoc" = "greet";
+    let state: "greet" | "auth" | "assoc" | "relay" = "greet";
     let buf = Buffer.alloc(0);
 
     tcp.on("data", async (chunk) => {
+      if (finished || state === "relay") return;
       buf = Buffer.concat([buf, chunk]);
 
       if (state === "greet" && buf.length >= 2) {
@@ -129,6 +130,7 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
             .reduce((acc, h, i) => acc + (i > 0 && i % 2 === 0 ? ":" : "") + h, "");
           relayPort = buf.readUInt16BE(20);
         } else { return done(null); }
+        state = "relay"; // more TCP data must not open a second socket
         if (relayHost === "0.0.0.0" || relayHost === "::") relayHost = p.host;
 
         // Send a wrapped STUN Binding Request (RFC 5389) through the relay
