@@ -3,10 +3,6 @@ import ReactDOM from "react-dom/client";
 import { ThemeProvider } from "@proxyshard/shardx-ui-kit";
 import "./styles/index.css";
 import "./styles/app.css";
-import "flag-icons/css/flag-icons.min.css";
-import { App } from "./App";
-import { SyncPanel } from "../widgets/SyncPanel";
-import { HelperPanel } from "../widgets/HelperPanel";
 
 // The always-on-top panels are second Tauri windows on this same bundle,
 // addressed by hash — a 60px strip needs no vite entry of its own.
@@ -27,13 +23,16 @@ async function bootstrap() {
     await import("../e2e-mock");
   }
 
+  // Each window loads only its own screen: a 60px panel does not need the app.
+  const screen = panelGroup
+    ? await import("../widgets/SyncPanel").then(({ SyncPanel }) => <SyncPanel group={panelGroup} />)
+    : helperProfile
+      ? await import("../widgets/HelperPanel").then(({ HelperPanel }) => <HelperPanel profile={helperProfile} />)
+      : await import("./App").then(({ App }) => <App />);
+
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <ThemeProvider>
-        {panelGroup ? <SyncPanel group={panelGroup} />
-         : helperProfile ? <HelperPanel profile={helperProfile} />
-         : <App />}
-      </ThemeProvider>
+      <ThemeProvider>{screen}</ThemeProvider>
     </React.StrictMode>,
   );
 }
