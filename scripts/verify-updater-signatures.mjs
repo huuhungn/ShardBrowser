@@ -47,7 +47,7 @@ function decodeMinisign(text, label) {
 /**
  * The global signature covers the file signature and the trusted comment. The launcher rejects a
  * mismatch, and a `version:` field there that differs from the version latest.json announces.
- * Signatures from older CLIs carry no version and stay valid.
+ * It accepts a signature without one, but the CLI that signs new releases always writes it.
  */
 function checkTrustedComment(text, fileSignature, announced) {
   const lines = text.split(/\r?\n/);
@@ -61,7 +61,10 @@ function checkTrustedComment(text, fileSignature, announced) {
     throw new Error("trusted comment does not match its global signature");
   }
   const version = comment.split("\t").find((field) => field.startsWith("version:"))?.slice("version:".length);
-  if (version !== undefined && version.replace(/^v+/, "") !== String(announced).replace(/^v+/, "")) {
+  if (version === undefined) {
+    throw new Error("trusted comment carries no version: field");
+  }
+  if (version.replace(/^v+/, "") !== String(announced).replace(/^v+/, "")) {
     throw new Error(`signed as version ${version}, but latest.json announces ${announced}`);
   }
 }

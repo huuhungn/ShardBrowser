@@ -34,7 +34,7 @@ function shippedPubkeyField(key) {
 function signatureField(
   key,
   bytes,
-  { algorithm = PREHASHED, keyId = key.keyId, comment = "timestamp:1\tfile:setup.exe", sentComment = comment } = {},
+  { algorithm = PREHASHED, keyId = key.keyId, comment = "timestamp:1\tfile:setup.exe\tversion:9.9.9", sentComment = comment } = {},
 ) {
   const message = algorithm.equals(PREHASHED)
     ? createHash("blake2b512").update(bytes).digest()
@@ -99,12 +99,13 @@ test("a signature made by the shipping key verifies", async () => {
   });
 });
 
-test("a signed version equal to the manifest version verifies", async () => {
+test("a signature without a signed version fails", async () => {
   await withRelease(async ({ key, bytes, writeManifest, verify }) => {
-    await writeManifest(signatureField(key, bytes, { comment: "timestamp:1\tfile:setup.exe\tversion:9.9.9" }));
+    await writeManifest(signatureField(key, bytes, { comment: "timestamp:1\tfile:setup.exe" }));
 
     const result = verify();
-    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /carries no version/);
   });
 });
 
