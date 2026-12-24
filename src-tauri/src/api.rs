@@ -2028,6 +2028,38 @@ mod automation_endpoint_tests {
         let mut config = first.clone();
         config["navigator"]["language"] = json!("de");
         assert_eq!(edit(config).await, first);
+        // And a whole configuration read before the first of two edits.
+        for language in ["fr", "fr-FR"] {
+            let mut config = first.clone();
+            config["navigator"]["language"] = json!(language);
+            config["icu_locale"] = json!("de-DE");
+            edit(config.clone()).await;
+            let again = edit(config).await;
+            assert_eq!(again["navigator"]["language"], "fr-FR");
+            assert_eq!(again["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(again["icu_locale"], "fr-FR");
+            edit(first.clone()).await;
+        }
+        // A locale chosen in such an edit is kept, the first time and the second.
+        let mut config = first.clone();
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("en-GB");
+        for _ in 0..2 {
+            let chosen = edit(config.clone()).await;
+            assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(chosen["icu_locale"], "en-GB");
+        }
+        // A header left out follows the list the edit chose.
+        let own_list = edit(json!({
+            "name": "Language",
+            "navigator": { "language": "de-DE", "languages": ["de-DE", "fr"] }
+        }))
+        .await;
+        assert_eq!(own_list["navigator"]["languages"], json!(["de-DE", "fr"]));
+        let mut config = own_list.clone();
+        config["navigator"] = json!({ "language": "de", "languages": ["de-DE", "fr"] });
+        let accept = edit(config).await["navigator"]["accept_language"].clone();
+        assert_eq!(accept, "de-DE,de;q=0.9,fr;q=0.8");
         edit(french.clone()).await;
 
         // An edit of something else leaves a fixed language as it is.

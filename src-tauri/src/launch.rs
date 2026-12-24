@@ -1180,7 +1180,17 @@ pub(crate) fn language_edit_carries_locale(
     let Some(language) = nav(new, "language").as_str().map(str::to_owned) else {
         return;
     };
-    if nav(old, "language") == language.as_str() {
+    // Chrome's list starts with the page language. One that starts with another was read back
+    // before an earlier edit, so it and the values that name its language are no choice.
+    let base = |v: &Value| {
+        let first = v.as_str().or_else(|| v[0].as_str()).unwrap_or_default();
+        let end = first.find(['-', ',', ';']).unwrap_or(first.len());
+        first[..end].to_lowercase()
+    };
+    let list_base = base(&nav(new, "languages"));
+    let stale =
+        language != "auto" && !list_base.is_empty() && list_base != base(&nav(new, "language"));
+    if nav(old, "language") == language.as_str() && !stale {
         return;
     }
     // "auto" is resolved at each launch, which writes all of them.
@@ -1193,13 +1203,24 @@ pub(crate) fn language_edit_carries_locale(
     // Left out, null or as stored: the edit did not choose a value. The short form of the
     // stored tag ("de" for "de-DE") is no new language, so what is stored for it stays.
     let same_language = first == nav(old, "language");
-    let untouched =
-        |now: &Value, before: &Value| now.is_null() || (!same_language && now == before);
+    let untouched = |now: &Value, before: &Value| {
+        now.is_null() || (stale && base(now) == list_base) || (!same_language && now == before)
+    };
     let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
     let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
     let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
     let icu_follows = untouched(&icu(new), &icu(old));
-    let keeps_list = same_language && nav(new, "languages") == nav(old, "languages");
+    let keeps_list = !list_follows && nav(new, "languages") == nav(old, "languages");
+    let accept = match nav(new, "languages").as_array() {
+        Some(kept) if !list_follows => {
+            let kept: Vec<String> = kept
+                .iter()
+                .filter_map(|l| l.as_str().map(str::to_owned))
+                .collect();
+            crate::chrome_languages::accept_language_header(&kept).into()
+        }
+        _ => accept,
+    };
 
     if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
         // Chrome reports the first listed language: "de" is stored as "de-DE".
