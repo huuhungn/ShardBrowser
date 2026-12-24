@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 
 use crate::geo::{geo_check_via, GeoInfo};
+use crate::languages::{accept_language_header, chrome_languages};
 use crate::proxy::ParsedProxy;
 
 fn country_to_locale(cc: &str) -> &'static str {
@@ -229,29 +230,20 @@ pub async fn resolve_auto_fields(cfg: &mut Value, proxy: Option<&ParsedProxy>) -
     }
 
     if want_lang {
-        let base = resolved_locale
-            .split('-')
-            .next()
-            .unwrap_or("en")
-            .to_string();
-        let accept = if resolved_locale == "en-US" {
-            "en-US,en;q=0.9".to_string()
-        } else {
-            format!("{resolved_locale},{base};q=0.9,en-US;q=0.8,en;q=0.7")
-        };
-        let languages: Vec<String> = if resolved_locale == "en-US" {
-            vec!["en-US".into(), "en".into()]
-        } else {
-            vec![resolved_locale.clone(), base, "en-US".into(), "en".into()]
-        };
+        let languages = chrome_languages(&resolved_locale);
+        // Chrome reports the first listed language as navigator.language.
+        let language = languages[0].clone();
         if !cfg.get("navigator").map(|n| n.is_object()).unwrap_or(false) {
             cfg["navigator"] = json!({});
         }
         let nav = cfg["navigator"].as_object_mut().unwrap();
-        nav.insert("language".into(), json!(resolved_locale));
-        nav.insert("accept_language".into(), json!(accept));
+        nav.insert("language".into(), json!(language));
+        nav.insert(
+            "accept_language".into(),
+            json!(accept_language_header(&languages)),
+        );
         nav.insert("languages".into(), json!(languages));
-        cfg["icu_locale"] = json!(resolved_locale);
+        cfg["icu_locale"] = json!(language);
     }
 
     if want_geo {

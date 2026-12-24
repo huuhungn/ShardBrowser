@@ -14,6 +14,7 @@ import random
 from typing import Optional
 
 from .host import host_logical_cores, host_ram_bucket_gb
+from .profile import config_claims_mobile
 
 MACOS_PLATFORM_VERSIONS = [
     "14.6.1", "14.7", "14.7.1", "14.7.2",
@@ -125,3 +126,32 @@ def randomize_hardware(config: dict, profile_id: Optional[str] = None) -> None:
     nav = config.setdefault("navigator", {})
     nav["hardware_concurrency"] = cores
     nav["device_memory"] = mem
+
+
+def _pick_weighted(table: dict):
+    return random.choices(list(table), weights=list(table.values()))[0]
+
+
+def randomize_device_claims(config: dict) -> None:
+    """In-place: audio rate, platform authenticator and network rtt of a new desktop
+    profile, by the system it claims; a phone keeps its template's values. Same tables
+    as `randomize_device_claims` in `src-tauri/src/lib.rs`, from
+    ProxyShard/ShardBrowser v2.1.8 (MIT)."""
+    if config_claims_mobile(config):
+        return
+    platform = (config.get("navigator") or {}).get("platform")
+    renderer = str((config.get("webgl") or {}).get("renderer") or "")
+    if platform == "Windows":
+        rates, authenticator = {48000: 76, 44100: 24}, {True: 90, False: 10}
+    elif platform == "macOS":
+        rates = {48000: 60, 44100: 40} if "Apple" in renderer else {44100: 75, 48000: 25}
+        authenticator = {True: 98, False: 2}
+    elif platform == "Linux":
+        rates, authenticator = {48000: 80, 44100: 20}, {False: 100}
+    else:
+        return
+    config.setdefault("audio", {})["sample_rate"] = _pick_weighted(rates)
+    config.setdefault("webauthn", {})["uvpa"] = _pick_weighted(authenticator)
+    # Chrome rounds rtt to 50 ms. Not every template claims a connection.
+    if config.get("connection"):
+        config["connection"]["rtt_msec"] = _pick_weighted({50: 45, 100: 40, 150: 15})

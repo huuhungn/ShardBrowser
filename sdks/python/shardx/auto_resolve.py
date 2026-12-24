@@ -12,6 +12,7 @@ import time
 from typing import Optional, Tuple
 
 from .geo import GeoInfo, geo_check_via
+from .languages import accept_language_header, chrome_languages
 from .proxy import ParsedProxy
 
 
@@ -163,19 +164,14 @@ def resolve_auto_fields(cfg: dict, proxy: Optional[ParsedProxy]) -> Optional[Geo
         cfg["timezone"] = resolved_tz
 
     if want_lang:
-        base = resolved_locale.split("-", 1)[0]
-        if resolved_locale == "en-US":
-            accept = "en-US,en;q=0.9"
-            languages = ["en-US", "en"]
-        else:
-            accept = f"{resolved_locale},{base};q=0.9,en-US;q=0.8,en;q=0.7"
-            languages = [resolved_locale, base, "en-US", "en"]
+        languages = chrome_languages(resolved_locale)
         nav = cfg.setdefault("navigator", {})
-        nav["language"] = resolved_locale
-        nav["accept_language"] = accept
+        # Chrome reports the first listed language as navigator.language.
+        nav["language"] = languages[0]
+        nav["accept_language"] = accept_language_header(languages)
         nav["languages"] = languages
         # Always overwrite — matches launch.rs (even hardcoded values are replaced).
-        cfg["icu_locale"] = resolved_locale
+        cfg["icu_locale"] = languages[0]
 
     if want_geo:
         if lat is not None and lng is not None:

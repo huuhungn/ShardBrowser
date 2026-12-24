@@ -7,6 +7,7 @@
 // counts filtered to [host_cores-4, host_cores+2], device_memory floored
 // by core count and ceilinged by hostRamBucketGb().
 import { hostLogicalCores, hostRamBucketGb } from "./host.js";
+import { configClaimsMobile } from "./profile.js";
 
 export const MACOS_PLATFORM_VERSIONS: readonly string[] = [
   "14.6.1", "14.7", "14.7.1", "14.7.2",
@@ -129,4 +130,40 @@ export function randomizeHardware(cfg: Record<string, unknown>, profileId?: stri
   const nav = (cfg["navigator"] ??= {}) as Record<string, unknown>;
   nav["hardware_concurrency"] = cores;
   nav["device_memory"] = mem;
+}
+
+/** Weighted pick; the weights of `table` sum to 100. */
+function pickWeighted<T>(table: Array<[T, number]>): T {
+  let roll = Math.random() * 100;
+  return (table.find(([, weight]) => (roll -= weight) < 0) ?? table[0])[0];
+}
+
+/**
+ * Audio rate, platform authenticator and network rtt of a new desktop profile, by the system it
+ * claims; a phone keeps its template's values. Same tables as `randomize_device_claims` in
+ * src-tauri/src/lib.rs, from ProxyShard/ShardBrowser v2.1.8 (MIT).
+ */
+export function randomizeDeviceClaims(cfg: Record<string, unknown>): void {
+  if (configClaimsMobile(cfg)) return;
+  const platform = platformOf(cfg);
+  const renderer = String((cfg["webgl"] as Record<string, unknown> | undefined)?.["renderer"] ?? "");
+  let rates: Array<[number, number]>;
+  let authenticator: Array<[boolean, number]>;
+  if (platform === "Windows") {
+    rates = [[48000, 76], [44100, 24]];
+    authenticator = [[true, 90], [false, 10]];
+  } else if (platform === "macOS") {
+    rates = renderer.includes("Apple") ? [[48000, 60], [44100, 40]] : [[44100, 75], [48000, 25]];
+    authenticator = [[true, 98], [false, 2]];
+  } else if (platform === "Linux") {
+    rates = [[48000, 80], [44100, 20]];
+    authenticator = [[false, 100]];
+  } else {
+    return;
+  }
+  const block = (key: string) => (cfg[key] ??= {}) as Record<string, unknown>;
+  block("audio")["sample_rate"] = pickWeighted(rates);
+  block("webauthn")["uvpa"] = pickWeighted(authenticator);
+  // Chrome rounds rtt to 50 ms. Not every template claims a connection.
+  if (cfg["connection"]) block("connection")["rtt_msec"] = pickWeighted([[50, 45], [100, 40], [150, 15]]);
 }

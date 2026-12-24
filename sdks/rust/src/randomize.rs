@@ -128,3 +128,76 @@ pub fn randomize_hardware(cfg: &mut Value, profile_id: Option<&str>) {
     nav.insert("hardware_concurrency".into(), json!(cores));
     nav.insert("device_memory".into(), json!(mem));
 }
+
+/// Values with their weights.
+type Weighted<T> = [(T, u32)];
+
+/// Audio rate, platform authenticator and network rtt of a new desktop profile, by the system it
+/// claims; a phone keeps its template's values. Same tables as `randomize_device_claims` in
+/// `src-tauri/src/lib.rs`, from ProxyShard/ShardBrowser v2.1.8 (MIT).
+pub fn randomize_device_claims(cfg: &mut Value) {
+    fn pick<T: Copy>(table: &Weighted<T>) -> T {
+        let choice = table.choose_weighted(&mut rand::rng(), |(_, weight)| *weight);
+        choice.unwrap_or(&table[0]).0
+    }
+    if crate::profile::config_claims_mobile(cfg) {
+        return;
+    }
+    let renderer = cfg["webgl"]["renderer"].as_str().unwrap_or_default();
+    let (rates, authenticator): (&Weighted<u32>, &Weighted<bool>) = match platform_of(cfg).as_str()
+    {
+        "Windows" => (&[(48000, 76), (44100, 24)], &[(true, 90), (false, 10)]),
+        "macOS" if renderer.contains("Apple") => {
+            (&[(48000, 60), (44100, 40)], &[(true, 98), (false, 2)])
+        }
+        "macOS" => (&[(44100, 75), (48000, 25)], &[(true, 98), (false, 2)]),
+        "Linux" => (&[(48000, 80), (44100, 20)], &[(false, 100)]),
+        _ => return,
+    };
+    ensure_obj(cfg, "audio").insert("sample_rate".into(), json!(pick(rates)));
+    ensure_obj(cfg, "webauthn").insert("uvpa".into(), json!(pick(authenticator)));
+    // Chrome rounds rtt to 50 ms. Not every template claims a connection.
+    if cfg["connection"].is_object() {
+        let rtt = pick(&[(50, 45), (100, 40), (150, 15)]);
+        ensure_obj(cfg, "connection").insert("rtt_msec".into(), json!(rtt));
+    }
+}
+
+#[cfg(test)]
+mod device_claims_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_desktop_profile_draws_what_its_system_can_report() {
+        let mut windows = [false; 2];
+        for _ in 0..200 {
+            let mut cfg = json!({
+                "navigator": { "platform": "Windows" },
+                "audio": { "base_latency": 0.01 },
+                "connection": { "rtt_msec": 1 }
+            });
+            randomize_device_claims(&mut cfg);
+            assert_eq!(cfg["audio"]["base_latency"], 0.01);
+            assert!([50, 100, 150].contains(&cfg["connection"]["rtt_msec"].as_u64().unwrap()));
+            windows[usize::from(cfg["audio"]["sample_rate"] == 48000)] = true;
+
+            let mut cfg = json!({ "navigator": { "platform": "Linux" } });
+            randomize_device_claims(&mut cfg);
+            assert_eq!(cfg["webauthn"]["uvpa"], false);
+            assert!(cfg.get("connection").is_none());
+        }
+        assert_eq!(windows, [true; 2]);
+    }
+
+    #[test]
+    fn a_phone_keeps_its_values() {
+        let phone = json!({
+            "navigator": { "platform": "Linux" },
+            "client_hints": { "mobile": true },
+            "webauthn": { "uvpa": true }
+        });
+        let mut cfg = phone.clone();
+        randomize_device_claims(&mut cfg);
+        assert_eq!(cfg, phone);
+    }
+}
