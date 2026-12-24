@@ -320,6 +320,12 @@ jobs:
           npm ci --prefix sdks/node
           npm test --prefix sdks/node
 
+      - name: Python SDK tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py-sdk"
+          "$RUNNER_TEMP/py-sdk/bin/pip" install --quiet ./sdks/python
+          "$RUNNER_TEMP/py-sdk/bin/python" -m unittest discover -s sdks/python/tests
+
       # The contract tests (120 tools) run against the binary inside the extracted
       # package, which holds no Node module; their own dependencies stay in the checkout.
       - name: MCP release package smoke
