@@ -68,14 +68,14 @@ export function Sidebar() {
   }, []);
 
   return (
-    <aside className="flex flex-col border-r border-stroke-soft-200 bg-bg-white-0 py-2.5 pl-5 pr-2.5">
+    <aside className="flex min-h-0 flex-col border-r border-stroke-soft-200 bg-bg-white-0 py-2.5 pl-5 pr-2.5">
       <div className="flex items-center gap-2.5 pb-3.5 pt-1.5 text-label-sm font-bold tracking-tight text-text-strong-950">
         <span className="text-primary-base"><ShardLogo /></span>
         <span>ShardX</span>
       </div>
-      <nav>
+      <nav className="-mx-1 min-h-0 overflow-y-auto px-1">
         {sections.map((sec) => (
-          <div key={sec.label} className="mt-3.5 flex flex-col gap-1.5 first:mt-1">
+          <div key={sec.label} className="mt-3.5 flex flex-col gap-1.5 first:mt-1 short:mt-1.5 short:gap-0.5">
             <div className="px-2 pb-1.5 text-subheading-2xs text-text-soft-400">{sec.label}</div>
             {sec.items.map((it) => (
               <button
@@ -103,7 +103,7 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
-      <div className="mt-auto border-t border-stroke-soft-200 pt-2">
+      <div className="mt-auto shrink-0 border-t border-stroke-soft-200 pt-2">
         <div className="mb-2.5 flex flex-col gap-[7px] rounded-xl bg-bg-weak-50 p-2.5 ring-1 ring-inset ring-stroke-soft-200">
           <div className="flex items-center justify-between">
             <span className="text-subheading-2xs text-text-soft-400">{t("sidebar.automationApi")}</span>
@@ -138,7 +138,7 @@ export function Sidebar() {
             variant="neutral"
             mode="ghost"
             size="xsmall"
-            className="w-full"
+            className="w-full short:hidden"
             leftIcon={<DocsIcon className="size-4" />}
             onClick={() => {
               openUrl(withUtm("https://docs.proxyshard.com/eng/shardx-launcher-api/binding-and-lifecycle?fallback=true")).catch(() => {});

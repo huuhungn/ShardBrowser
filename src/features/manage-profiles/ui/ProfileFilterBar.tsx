@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, cn } from "@proxyshard/shardx-ui-kit";
 import { FilterIcon } from "../../../shared/icons";
 import { CSSelect } from "../../../shared/ui/CSSelect";
 import { CountryFlag } from "../../../shared/ui/CountryFlag";
-import { useProfile, useProfileCountries } from "../../../entities/profile";
+import { activeFilterCount, useProfile, useProfileCountries } from "../../../entities/profile";
 import { sameTag, useTags } from "../../../entities/tag";
 import { useT } from "../../../shared/i18n";
 
@@ -16,16 +16,33 @@ export function ProfileFilterBar() {
   const countries = useProfileCountries();
   const tags = useTags((s) => s.tags);
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
-  const active =
-    (filters.status !== "all" ? 1 : 0) +
-    (filters.country ? 1 : 0) +
-    (filters.proxy !== "all" ? 1 : 0) +
-    (filters.tag ? 1 : 0);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // On the window: picking an option leaves the focus on the page body.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // An open select takes the first Escape for itself.
+      if (panelRef.current?.querySelector('[aria-expanded="true"]')) return;
+      // A field elsewhere (the search box) uses Escape for itself too.
+      const at = e.target as HTMLElement;
+      if (at.matches?.("input, textarea") && !panelRef.current?.contains(at)) return;
+      setOpen(false);
+      toggleRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
+  const active = activeFilterCount(filters);
 
   return (
     <div className="relative">
       <Button
+        ref={toggleRef}
+        aria-expanded={open}
         variant={active > 0 ? "primary" : "neutral"}
         mode="stroke"
         size="small"
@@ -38,7 +55,7 @@ export function ProfileFilterBar() {
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-20 mt-1.5 flex w-[260px] flex-col gap-3 rounded-xl bg-bg-white-0 p-3 shadow-[var(--shadow-md)] ring-1 ring-stroke-soft-200">
+          <div ref={panelRef} className="absolute right-0 z-20 mt-1.5 flex w-[260px] flex-col gap-3 rounded-xl bg-bg-white-0 p-3 shadow-[var(--shadow-md)] ring-1 ring-stroke-soft-200">
             <CSSelect
               title={t("profile.status")}
               value={filters.status}
@@ -81,7 +98,7 @@ export function ProfileFilterBar() {
                 value={filters.country}
                 onChange={(v) => setFilters({ country: v })}
                 isSearchable={countries.length > 8}
-                searchPlaceholder="Search countries…"
+                searchPlaceholder={t("profile.searchCountries")}
                 options={[
                   { value: "", label: t("profile.anyCountry") },
                   ...countries.map((c) => ({ value: c, label: c })),

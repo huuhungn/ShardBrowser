@@ -1054,9 +1054,9 @@ test("tags reach the rows, the search and the filter, and survive rename, delete
   await expect(alphaRow.getByTestId("row-tags")).toHaveText("Client BTyped");
 });
 
-// tauri.conf.json sets minWidth 1280. Each case once pushed buttons off screen
+// tauri.conf.json sets minWidth 1024. Each case once pushed buttons off screen
 // or squeezed the folder tabs under them.
-for (const [width, pick] of [[1280, "one"], [1280, "all"], [1296, "one"], [1440, "all"]] as const) {
+for (const [width, pick] of [[1024, "one"], [1024, "all"], [1280, "one"], [1280, "all"], [1296, "one"], [1440, "all"]] as const) {
   test(`the selection bar keeps the header usable at ${width}px with ${pick} selected`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await gotoMocked(page);
@@ -1082,8 +1082,8 @@ for (const [width, pick] of [[1280, "one"], [1280, "all"], [1296, "one"], [1440,
 
 // A second quick click landed on the wrong row because the table moved down
 // when the selection bar appeared.
-test("selecting profiles does not move the table at 1280px", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+for (const width of [1024, 1280]) test(`selecting profiles does not move the table at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
   await gotoMocked(page);
   const selectAll = page.getByRole("checkbox", { name: "Select all profiles on this page" });
   const top = async () => (await selectAll.boundingBox())!.y;
@@ -1125,6 +1125,24 @@ for (const width of [2560, 2200, 1720, 1500, 1296, 1024, 900]) {
     for (const row of proxyRows) expect(row).toEqual(proxyHead);
   });
 }
+
+// Just above and below each place where a table gives up a column.
+test("no window width hides the row actions of a table", async ({ page }) => {
+  await gotoMocked(page);
+  for (const [tab, row, grid] of [["Browsers", "Beta Research", ".t-cols"], ["Proxies", "US Sanitize 1", ".p-cols"]]) {
+    await page.locator("aside").getByRole("button", { name: tab }).click();
+    await expect(page.getByText(row).first()).toBeVisible();
+    for (const width of [1024, 1100, 1101, 1160, 1161, 1200, 1201, 1280, 1366, 1367, 1400, 1401]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await page.locator(grid).last().evaluate((e) => {
+        let box = e.parentElement!;
+        while (getComputedStyle(box).overflowX === "visible") box = box.parentElement!;
+        return Math.round(e.lastElementChild!.getBoundingClientRect().right - box.getBoundingClientRect().right);
+      });
+      expect(cut, `${tab} at ${width}px`).toBeLessThanOrEqual(0);
+    }
+  }
+});
 
 test("a start in progress keeps the columns aligned on a 2560px screen", async ({ page }) => {
   // The root font is 16px here, so "Cancel" is the widest label the Start button shows.

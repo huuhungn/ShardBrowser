@@ -217,7 +217,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
         <div
           className="cursor-pointer transition-colors hover:text-primary-base"
           onClick={() => { if (!shiftPress.current) setQuickEdit({ kind: "proxy", profile: p }); }}
-          title={t("profileTable.changeProxy")}
+          title={p.proxy_id && !proxy ? t("profileTable.proxyDeletedHint") : t("profileTable.changeProxy")}
         >
           {proxy ? (
             <div className="flex min-w-0 items-center gap-2 overflow-hidden">
@@ -253,6 +253,9 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
                 )}
               </span>
             </div>
+          ) : p.proxy_id ? (
+            // The launcher refuses to start it, so it must not read as a direct connection.
+            <Badge color="error" variant="lighter" size="small">{t("profileTable.proxyDeleted")}</Badge>
           ) : <span className="text-paragraph-xs text-text-soft-400">{t("profileTable.direct")}</span>}
         </div>
         <div

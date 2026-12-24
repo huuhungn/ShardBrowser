@@ -31,10 +31,10 @@ function Card({ e }: { e: ExtensionEntry }) {
           </div>
         </div>
       </div>
-      <p className="m-0 line-clamp-3 min-h-[2.4em] text-paragraph-xs text-text-sub-600">
+      <p className="m-0 line-clamp-3 min-h-[2.4em] text-paragraph-xs text-text-sub-600" title={e.description}>
         {e.description || <span className="text-text-soft-400">{t("extensions.noDescription")}</span>}
       </p>
-      <div className="flex justify-end">
+      <div className="mt-auto flex justify-end">
         <Button
           variant="error"
           mode="ghost"

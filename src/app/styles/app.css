@@ -57,6 +57,32 @@
   }
 }
 
+/* ===== Scroll hint ===== */
+
+/* A row that scrolls sideways without a scrollbar fades at its end while more is
+   hidden there. Without overflow the timeline is inactive and nothing fades. */
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes fade-end {
+  0%,
+  95% {
+    --fade-end: 2.5rem;
+  }
+  100% {
+    --fade-end: 0px;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  .fade-end-x {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-end)), transparent);
+    animation: fade-end linear;
+    animation-timeline: scroll(self inline);
+  }
+}
+
 /* ===== Pseudo-elements ===== */
 
 /* Diagonal-slash overlay on "no UDP" status pill */
@@ -245,10 +271,10 @@
   }
 }
 
-/* Narrow/portrait: the 1366px layout still needs 858px but a 1080px-wide
-   screen leaves ~784px. Country repeats inside the test-result cell, so it is
+/* Narrow/portrait: the 1366px layout still needs 858px, which the sidebar
+   leaves only from 1150px on. Country repeats inside the test-result cell, so it is
    the column to drop first. */
-@media (max-width: 1100px) {
+@media (max-width: 1160px) {
   .p-cols {
     grid-template-columns:
       28px minmax(110px, 1.3fr) 64px minmax(110px, 1.2fr)

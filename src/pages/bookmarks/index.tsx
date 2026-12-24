@@ -190,14 +190,14 @@ export function BookmarksPage() {
             <div
               className="min-w-0 cursor-pointer truncate text-label-xs text-text-strong-950 transition-colors hover:text-primary-base"
               onClick={() => setEditing(b)}
-              title={t("common.edit")}
+              title={b.title || t("common.edit")}
             >
               {b.title || b.url}
             </div>
             <div className="mono min-w-0 truncate text-paragraph-xs text-text-sub-600" title={b.url}>
               {b.url}
             </div>
-            <div className="truncate text-paragraph-xs text-text-sub-600">
+            <div className="truncate text-paragraph-xs text-text-sub-600" title={b.folder}>
               {b.folder
                 ? `${b.folder} · ${t(
                     countIn(b.folder) === 1 ? "bookmarks.profileCountOne" : "bookmarks.profileCountMany",

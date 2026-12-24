@@ -47,7 +47,7 @@ export function TrashPage() {
 
       <div className="overflow-hidden rounded-12 bg-bg-white-0 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
         {items.length > 0 && (
-          <div className="grid grid-cols-[1fr_120px_150px_120px_180px] items-center gap-3 border-b border-stroke-soft-200 bg-bg-weak-50 px-4 py-2 text-subheading-2xs text-text-soft-400">
+          <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_165px_80px_205px] items-center gap-3 border-b border-stroke-soft-200 bg-bg-weak-50 px-4 py-2 text-subheading-2xs text-text-soft-400">
             <div>{t("trash.col.name")}</div>
             <div>{t("trash.col.folder")}</div>
             <div>{t("trash.col.deleted")}</div>
@@ -60,13 +60,13 @@ export function TrashPage() {
           return (
             <div
               key={e.id}
-              className="grid grid-cols-[1fr_120px_150px_120px_180px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2.5 first:border-t-0 transition-colors hover:bg-bg-weak-50"
+              className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_165px_80px_205px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2.5 first:border-t-0 transition-colors hover:bg-bg-weak-50"
             >
               <div className="min-w-0">
-                <div className="truncate text-label-xs text-text-strong-950">{e.name}</div>
+                <div className="truncate text-label-xs text-text-strong-950" title={e.name}>{e.name}</div>
                 <div className="mono truncate text-[11px] text-text-soft-400">{e.id.slice(0, 8)}</div>
               </div>
-              <div className="truncate text-paragraph-xs text-text-sub-600">
+              <div className="truncate text-paragraph-xs text-text-sub-600" title={e.folder}>
                 {e.folder || <span className="text-text-soft-400">—</span>}
               </div>
               <div className="flex items-center gap-1.5">
