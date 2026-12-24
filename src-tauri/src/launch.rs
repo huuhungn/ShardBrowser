@@ -1181,15 +1181,18 @@ pub(crate) fn language_edit_carries_locale(
         return;
     };
     let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
-    // Chrome's list starts with the page language. One that starts with another was read back
-    // before an earlier edit, so it and the values that start with its first tag are no choice.
+    // Chrome's list starts with the page language. Chrome's own list for another language was read
+    // back before an earlier edit, so it and the values that start with its first tag are no choice.
     let first_tag = |v: &Value| {
         let text = v.as_str().or_else(|| v[0].as_str()).unwrap_or_default();
         text.split([',', ';']).next().unwrap_or("").to_owned()
     };
     let base = |tag: &str| tag.split('-').next().unwrap_or("").to_lowercase();
     let list_tag = first_tag(&nav(new, "languages"));
-    let stale = language != "auto" && !list_tag.is_empty() && base(&list_tag) != base(&language);
+    let stale = language != "auto"
+        && !list_tag.is_empty()
+        && base(&list_tag) != base(&language)
+        && nav(new, "languages") == Value::Array(auto_language_fields(&list_tag).2);
     let same_list = nav(new, "languages") == nav(old, "languages");
     if nav(old, "language") == language.as_str() && (!stale || same_list) {
         return;
