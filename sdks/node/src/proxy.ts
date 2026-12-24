@@ -2,7 +2,7 @@
 // pre-launch UDP check that gates whether to enable QUIC and which
 // WebRTC policy to apply.
 import { createConnection, type Socket } from "node:net";
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { randomBytes } from "node:crypto";
 
 // Cloudflare anycast + Google + Nextcloud — IP literals so the relay
@@ -64,10 +64,13 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
 
   return await new Promise<number | null>((resolve) => {
     let tcp: Socket | null = null;
+    let udp: UdpSocket | null = null;
     let finished = false;
     const done = (val: number | null) => {
       if (finished) return;
       finished = true;
+      clearTimeout(overall);
+      try { udp?.close(); } catch { /* ignore */ }
       try { tcp?.destroy(); } catch { /* ignore */ }
       resolve(val);
     };
@@ -81,10 +84,11 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
     tcp.on("timeout",  () => done(null));
     tcp.on("error",    () => done(null));
 
-    let state: "greet" | "auth" | "assoc" = "greet";
+    let state: "greet" | "auth" | "assoc" | "relay" = "greet";
     let buf = Buffer.alloc(0);
 
     tcp.on("data", async (chunk) => {
+      if (finished || state === "relay") return;
       buf = Buffer.concat([buf, chunk]);
 
       if (state === "greet" && buf.length >= 2) {
@@ -126,28 +130,33 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
             .reduce((acc, h, i) => acc + (i > 0 && i % 2 === 0 ? ":" : "") + h, "");
           relayPort = buf.readUInt16BE(20);
         } else { return done(null); }
+        if (relayPort === 0) return done(null); // sending to port 0 throws
+        state = "relay"; // more TCP data must not open a second socket
         if (relayHost === "0.0.0.0" || relayHost === "::") relayHost = p.host;
 
         // Send a wrapped STUN Binding Request (RFC 5389) through the relay
         // to a public STUN server. Same UDP shape WebRTC actually uses.
-        const udp = createSocket("udp4");
+        udp = createSocket("udp4");
         let stunIdx = 0;
-        let currentTxn: Buffer = Buffer.alloc(0);
-        const udpTimer = setTimeout(() => { try { udp.close(); } catch {} done(null); }, timeoutMs);
+        let failed = 0;
+        const txns: Buffer[] = [];
 
+        // A request that got a wrong answer or could not be sent: ask the next
+        // server, and give up after as many bad answers as servers were asked.
+        const requestFailed = () => {
+          failed++;
+          if (stunIdx < STUN_TARGETS.length) sendNextStun();
+          else if (failed >= stunIdx) done(null);
+        };
         const sendNextStun = () => {
-          if (stunIdx >= STUN_TARGETS.length) {
-            clearTimeout(udpTimer);
-            try { udp.close(); } catch {}
-            done(null);
-            return;
-          }
+          if (finished) return;
           const [stunIp, stunPort] = STUN_TARGETS[stunIdx++];
-          currentTxn = randomBytes(12);
+          const txn = randomBytes(12);
+          txns.push(txn);
           const stunReq = Buffer.concat([
             Buffer.from([0x00, 0x01, 0x00, 0x00]),   // type=Binding Request, length=0
             STUN_MAGIC,
-            currentTxn,
+            txn,
           ]);
           const ipParts = stunIp.split(".").map(Number);
           const portBuf = Buffer.alloc(2); portBuf.writeUInt16BE(stunPort, 0);
@@ -156,30 +165,31 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
             portBuf,
             stunReq,
           ]);
-          udp.send(wrap, relayPort, relayHost, (err) => {
-            if (err) { clearTimeout(udpTimer); try { udp.close(); } catch {} done(null); }
-          });
+          udp!.send(wrap, relayPort, relayHost, (err) => { if (err) requestFailed(); });
         };
 
-        udp.on("error", () => { clearTimeout(udpTimer); try { udp.close(); } catch {} done(null); });
+        // One lost datagram is not "no UDP": ask the next server when nothing answers.
+        const resend = setInterval(() => {
+          if (stunIdx < STUN_TARGETS.length) sendNextStun();
+        }, timeoutMs / (STUN_TARGETS.length + 1));
+        udp.on("close", () => clearInterval(resend));
+        udp.on("error", () => done(null));
         udp.on("message", (msg) => {
           // SOCKS5 UDP wrapper: RSV(2)=0 FRAG(1)=0 ATYP + addr + port + payload.
           if (msg.length < 10 || msg[0] !== 0 || msg[1] !== 0 || msg[2] !== 0) {
-            sendNextStun(); return;
+            requestFailed(); return;
           }
           const atyp2 = msg[3];
           const offset = atyp2 === 0x01 ? 10 : atyp2 === 0x04 ? 22 : -1;
-          if (offset < 0 || msg.length < offset + 20) { sendNextStun(); return; }
+          if (offset < 0 || msg.length < offset + 20) { requestFailed(); return; }
           const stunResp = msg.subarray(offset);
           // Binding Success Response (0x0101) + matching magic + txn.
           if (stunResp[0] === 0x01 && stunResp[1] === 0x01
               && stunResp.subarray(4, 8).equals(STUN_MAGIC)
-              && stunResp.subarray(8, 20).equals(currentTxn)) {
-            clearTimeout(udpTimer); clearTimeout(overall);
-            try { udp.close(); } catch {}
+              && txns.some((t) => stunResp.subarray(8, 20).equals(t))) {
             done(Date.now() - started);
           } else {
-            sendNextStun();
+            requestFailed();
           }
         });
         sendNextStun();

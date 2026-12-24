@@ -101,6 +101,25 @@ async fn resolve_stun_ipv4() -> Result<(std::net::Ipv4Addr, u16)> {
     Err(anyhow!("no STUN server resolved to IPv4"))
 }
 
+/// Sends `pkt`, sends it once more after a quarter of `wait` without an answer
+/// (one lost datagram is not "no UDP"), and returns the length of the answer.
+async fn ask_twice(
+    udp: &tokio::net::UdpSocket,
+    pkt: &[u8],
+    wait: std::time::Duration,
+) -> Result<usize> {
+    use tokio::time::timeout;
+    let mut buf = vec![0u8; 1500];
+    udp.send(pkt).await?;
+    if let Ok(got) = timeout(wait / 4, udp.recv(&mut buf)).await {
+        return Ok(got?);
+    }
+    udp.send(pkt).await?;
+    Ok(timeout(wait - wait / 4, udp.recv(&mut buf))
+        .await
+        .context("UDP reply timeout — proxy doesn't relay UDP")??)
+}
+
 /// UDP RTT (ms) through the SOCKS5 relay. Err when unavailable (caller maps
 /// to `None`). Only valid for SOCKS5.
 pub async fn probe_udp(entry: &ParsedProxy, timeout_ms: u64) -> Result<u128> {
@@ -196,15 +215,45 @@ pub async fn probe_udp(entry: &ParsedProxy, timeout_ms: u64) -> Result<u128> {
     let txid: [u8; 12] = rand::random();
     stun.extend_from_slice(&txid);
     pkt.extend_from_slice(&stun);
-    udp.send(&pkt).await?;
-
-    let mut buf = vec![0u8; 1500];
-    let n = timeout(dur, udp.recv(&mut buf))
-        .await
-        .context("UDP reply timeout — proxy doesn't relay UDP")??;
+    let n = ask_twice(&udp, &pkt, dur).await?;
     if n < 20 {
         return Err(anyhow!("UDP reply too short"));
     }
     drop(tcp);
     Ok(started.elapsed().as_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A relay that drops the first `lost` datagrams and answers the rest.
+    async fn relay(lost: usize) -> tokio::net::UdpSocket {
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client.connect(server.local_addr().unwrap()).await.unwrap();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            let mut seen = 0;
+            loop {
+                let (_, from) = server.recv_from(&mut buf).await.unwrap();
+                seen += 1;
+                if seen > lost {
+                    server.send_to(&[1u8; 30], from).await.unwrap();
+                }
+            }
+        });
+        client
+    }
+
+    #[tokio::test]
+    async fn one_lost_datagram_is_not_no_udp() {
+        let wait = Duration::from_millis(2000);
+        let udp = relay(1).await;
+        assert_eq!(ask_twice(&udp, b"ask", wait).await.unwrap(), 30);
+        let udp = relay(2).await;
+        let e = ask_twice(&udp, b"ask", wait / 4).await.unwrap_err();
+        assert!(e.to_string().contains("UDP reply timeout"), "{e}");
+    }
 }
