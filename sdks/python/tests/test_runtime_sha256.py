@@ -138,6 +138,19 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
             with rt._install_lock(self.root(), timeout=0.1):
                 pass
 
+    def test_an_engine_folder_a_scanner_holds_open_is_published_later(self):
+        import threading
+        root = self.root()
+        staging = root / "staging"
+        staging.mkdir(parents=True)
+        (staging / "chrome.exe").write_text("engine")
+        scanner = (staging / "chrome.exe").open()
+        threading.Timer(0.4, scanner.close).start()
+        rt._publish_engine(staging, root / "engine")
+        self.assertTrue((root / "engine" / "chrome.exe").is_file() and not staging.exists())
+        with self.assertRaises(FileNotFoundError):
+            rt._publish_engine(staging, root / "none")
+
     def test_a_killed_installer_does_not_leave_a_lock(self):
         import subprocess
         root = self.root()

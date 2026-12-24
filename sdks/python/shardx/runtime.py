@@ -487,7 +487,7 @@ class Runtime:
                     _fix_unix_exec_bits(staging)
                 published = self.root / "engines" / generation
                 published.parent.mkdir(exist_ok=True)
-                staging.rename(published)
+                _publish_engine(staging, published)
                 local["engine_generation"] = generation
                 if manifest.get("engine_build"):
                     local["installed_engine_build"] = manifest["engine_build"]
@@ -631,9 +631,24 @@ class Runtime:
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def _publish_engine(staging: Path, published: Path) -> None:
+    """Rename a complete engine folder into place. On Windows that fails with error 5 or 32 while a
+    virus scanner has a file in it open, so it is tried for ten seconds before the download is lost."""
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            staging.rename(published)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.1)
+
+
 @contextlib.contextmanager
-def _install_lock(root: Path, timeout: float = 30.0):
+def _install_lock(root: Path, timeout: float = 600.0):
     """Persistent cache-scoped OS lock: flock on Unix, LockFileEx on Windows.
+    The holder may be downloading the engine, so the wait is long; the OS frees the lock if it dies.
     Never unlink this file: waiters must keep locking the same inode.
     """
     root.mkdir(parents=True, exist_ok=True)

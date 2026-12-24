@@ -7,14 +7,14 @@
 // keeps working with no zip dependency in the tree at all.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { createHash } from "node:crypto";
 
 
-import { CHROMIUM_VERSION, acquireInstallLock, extractZipArchive, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
+import { CHROMIUM_VERSION, acquireInstallLock, extractZipArchive, publishEngine, FINGERPRINTS_ARCHIVE, hostSpec, MANIFEST_URL, Runtime } from "../dist/runtime.js";
 
 /** Minimal STORED-method zip writer: entries are `[name, contents]`. Names are
  *  written verbatim, which is what lets us emit a traversal path. */
@@ -226,6 +226,19 @@ test("the OS install lock excludes a second installer and releases on close", as
   await release();
   assert.equal(existsSync(join(root, ".install.lock")), true, "lock inode stays persistent");
   await (await acquireInstallLock(root, 100))();
+});
+
+test("an engine folder a scanner holds open is published later", async (t) => {
+  const root = scratch();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const staging = join(root, "staging");
+  mkdirSync(staging, { recursive: true });
+  writeFileSync(join(staging, "chrome.exe"), "engine");
+  const scanner = openSync(join(staging, "chrome.exe"), "r");
+  setTimeout(() => closeSync(scanner), 400);
+  await publishEngine(staging, join(root, "engine"));
+  assert.ok(existsSync(join(root, "engine", "chrome.exe")) && !existsSync(staging));
+  await assert.rejects(publishEngine(staging, join(root, "none")), { code: "ENOENT" });
 });
 
 test("two installers started together both finish and leave no temporary file", async (t) => {
