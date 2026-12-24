@@ -2068,6 +2068,14 @@ mod automation_endpoint_tests {
             assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
             assert_eq!(chosen["icu_locale"], "en-GB");
         }
+        // A list no Chrome builds by itself is a choice, whatever it starts with.
+        edit(first.clone()).await;
+        let mut config = first.clone();
+        config["navigator"]["languages"] = json!(["en-US", "de"]);
+        config["navigator"]["accept_language"] = json!("en-US,de;q=0.9");
+        let chosen = edit(config.clone()).await;
+        assert_eq!(chosen["navigator"], config["navigator"]);
+        assert_eq!(chosen["icu_locale"], first["icu_locale"]);
         // A profile with an unusual list of its own is left alone when sent back.
         stored = crate::profile::load_raw("lang").expect("the profile");
         stored.config = serde_json::from_value(json!({
