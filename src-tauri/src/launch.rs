@@ -322,6 +322,7 @@ pub async fn launch_profile_synced(
     // closed-source engine until the coherence gate in the design note passes.
     remove_unavailable_custom_fonts(&mut raw);
     let source = resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
+    fill_locale_from_language(&mut raw);
     let last_launch = crate::last_launch::capture(
         &raw,
         exit_geo.as_ref(),
@@ -894,6 +895,23 @@ async fn read_devtools_endpoint(udd: &Path) -> Option<process::CdpInfo> {
     None
 }
 
+/// A fixed language with no locale of its own: Intl and the browser's menus would otherwise
+/// take this computer's language.
+fn fill_locale_from_language(cfg: &mut serde_json::Map<String, serde_json::Value>) {
+    let named = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .map(str::to_owned)
+    };
+    if named(cfg.get("icu_locale")).is_some() {
+        return;
+    }
+    if let Some(language) = named(cfg.get("navigator").and_then(|n| n.get("language"))) {
+        cfg.insert("icu_locale".into(), language.into());
+    }
+}
+
 /// Resolve "auto" sentinels in profile JSON; with proxy: live → cached → country tag → host warn.
 /// `exit_geo` is the launch's own lookup through the proxy, None when it failed.
 /// Returns where the values came from (empty when nothing was auto).
@@ -1096,6 +1114,58 @@ fn auto_language_fields(locale: &str) -> (String, String, Vec<serde_json::Value>
     let language = list[0].clone();
     let languages = list.into_iter().map(serde_json::Value::String).collect();
     (language, accept, languages)
+}
+
+/// An edit that changes navigator.language takes `icu_locale`, the language list and
+/// Accept-Language along, except those the edit set itself; the profile editor does the
+/// same. The engine reads `icu_locale` first, so a stale one kept Intl and the browser's own
+/// menus in the old language. Idea from ProxyShard/ShardBrowser v2.1.8 (MIT).
+pub(crate) fn language_edit_carries_locale(
+    old: &serde_json::Map<String, serde_json::Value>,
+    new: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    use serde_json::Value;
+    let nav = |c: &serde_json::Map<String, Value>, key: &str| {
+        c.get("navigator")
+            .and_then(|n| n.get(key))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let Some(language) = nav(new, "language").as_str().map(str::to_owned) else {
+        return;
+    };
+    if nav(old, "language") == language.as_str() {
+        return;
+    }
+    // Left out, null or as stored: the edit did not choose a value.
+    let untouched = |now: &Value, before: &Value| now.is_null() || now == before;
+    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
+    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
+    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
+    let icu_follows = untouched(&icu(new), &icu(old));
+
+    // "auto" is resolved at each launch, which writes all of them.
+    let (first, accept, languages) = if language == "auto" {
+        (Value::Null, Value::Null, Value::Null)
+    } else {
+        let (first, accept, languages) = auto_language_fields(&language);
+        (first.into(), accept.into(), Value::Array(languages))
+    };
+    if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
+        if list_follows {
+            // Chrome reports the first listed language: "de" is stored as "de-DE".
+            if first.is_string() {
+                target.insert("language".into(), first.clone());
+            }
+            target.insert("languages".into(), languages);
+        }
+        if accept_follows {
+            target.insert("accept_language".into(), accept);
+        }
+    }
+    if icu_follows {
+        new.insert("icu_locale".into(), first);
+    }
 }
 
 /// Copy cached Widevine CDM into `<udd>/WidevineCdm/<version>/` (versioned layout
@@ -1607,7 +1677,28 @@ mod real_screen_and_widevine_hint_tests {
 
 #[cfg(test)]
 mod auto_language_tests {
-    use super::auto_language_fields;
+    use super::{auto_language_fields, fill_locale_from_language};
+
+    #[test]
+    fn a_fixed_language_names_the_locale_only_when_the_profile_does_not() {
+        let icu = |config: serde_json::Value| {
+            let mut config = config.as_object().unwrap().clone();
+            fill_locale_from_language(&mut config);
+            config.get("icu_locale").cloned().unwrap_or_default()
+        };
+        let nav = serde_json::json!({ "language": "de-DE" });
+        assert_eq!(icu(serde_json::json!({ "navigator": nav })), "de-DE");
+        assert_eq!(
+            icu(serde_json::json!({ "navigator": nav, "icu_locale": null })),
+            "de-DE"
+        );
+        assert_eq!(
+            icu(serde_json::json!({ "navigator": nav, "icu_locale": "de-AT" })),
+            "de-AT"
+        );
+        assert!(icu(serde_json::json!({ "navigator": { "language": "auto" } })).is_null());
+        assert!(icu(serde_json::json!({})).is_null());
+    }
 
     /// Real Chrome reports navigator.language as the first entry of navigator.languages.
     #[test]

@@ -869,8 +869,9 @@ async fn edit_profile(Path(id): Path<String>, Json(body): Json<EditReq>) -> ApiR
         crate::profile::load_raw(&id).map_err(|e| err(StatusCode::NOT_FOUND, e.to_string()))?;
 
     if let Some(fp) = body.fingerprint {
-        let cfg =
+        let mut cfg =
             validated_api_fingerprint(&fp, &None).map_err(|e| err(StatusCode::BAD_REQUEST, e))?;
+        crate::launch::language_edit_carries_locale(&stored.config, &mut cfg);
         stored.config = cfg;
     }
     if let Some(n) = body.name.as_ref() {
@@ -1955,6 +1956,94 @@ mod automation_endpoint_tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .expect("build the request")
+    }
+
+    /// A language changed over the API used to keep the old icu_locale, so Intl and the
+    /// browser's menus answered in another language than navigator (ProxyShard/ShardBrowser#214).
+    #[tokio::test]
+    async fn a_language_edit_carries_the_locale_and_the_language_list() {
+        let (_dir, token, _locks) = scratch_store();
+        let mut stored: crate::profile::StoredProfile = serde_json::from_value(json!({
+            "_meta": { "id": "lang" },
+            "name": "Language",
+            "icu_locale": "ru-RU",
+            "navigator": {
+                "language": "ru-RU",
+                "languages": ["ru-RU", "ru"],
+                "accept_language": "ru-RU,ru;q=0.9"
+            }
+        }))
+        .expect("a stored profile");
+        crate::profile::save_raw(&mut stored).expect("save the profile");
+        let edit = |config: Value| {
+            let request = authed(
+                "PATCH",
+                "/profiles/lang",
+                &token,
+                json!({ "fingerprint": config }),
+            );
+            async {
+                let (status, body) = send(request).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body
+            }
+        };
+
+        let mut config = Value::Object(stored.config.clone());
+        config["navigator"]["language"] = json!("de-DE");
+        let german = edit(config).await;
+        assert_eq!(german["icu_locale"], "de-DE");
+        assert_eq!(german["navigator"]["languages"][0], "de-DE");
+        let accept = german["navigator"]["accept_language"].as_str().unwrap();
+        assert!(accept.starts_with("de-DE,de;q=0.9"), "{accept}");
+
+        // What the edit sets itself is kept.
+        let mut config = german.clone();
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("fr-CA");
+        config["navigator"]["languages"] = json!(["fr-FR"]);
+        let french = edit(config).await;
+        assert_eq!(french["icu_locale"], "fr-CA");
+        assert_eq!(french["navigator"]["languages"], json!(["fr-FR"]));
+
+        // A short tag becomes the one Chrome reports, first in its own list; what the edit
+        // leaves out is derived too.
+        let short = edit(json!({ "name": "Language", "navigator": { "language": "de" } })).await;
+        assert_eq!(short["navigator"]["language"], "de-DE");
+        assert_eq!(short["navigator"]["languages"][0], "de-DE");
+        assert!(short["navigator"]["accept_language"].is_string());
+        assert_eq!(short["icu_locale"], "de-DE");
+        edit(french.clone()).await;
+
+        // An edit of something else leaves a fixed language as it is.
+        let mut config = french.clone();
+        config["notes"] = json!("other");
+        assert_eq!(edit(config).await["icu_locale"], "fr-CA");
+
+        // Auto is resolved at launch: nothing of the old language stays.
+        let mut config = french;
+        config["navigator"]["language"] = json!("auto");
+        let auto = edit(config).await;
+        assert!(auto["icu_locale"].is_null());
+        assert!(auto["navigator"]["languages"].is_null());
+    }
+
+    /// Most library templates name the locale of the machine they were taken from (pl-PL).
+    #[tokio::test]
+    async fn a_new_fingerprint_does_not_carry_the_locale_of_its_template() {
+        let (_dir, token, _locks) = scratch_store();
+        let template = json!({
+            "icu_locale": "pl-PL",
+            "navigator": { "platform": "Windows", "language": "pl-PL", "languages": ["pl-PL"] },
+            "screen": { "width": 1920, "height": 1080 }
+        });
+        crate::fingerprints::import(&template.to_string(), Some("polish".into()))
+            .expect("import a template");
+        let (status, body) =
+            send(authed("GET", "/fingerprint/new/Windows", &token, json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fingerprint"]["navigator"]["language"], "auto");
+        assert!(body["fingerprint"]["icu_locale"].is_null(), "{body}");
     }
 
     /// A large project saves and runs over the API instead of failing with

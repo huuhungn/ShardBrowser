@@ -1157,6 +1157,9 @@ pub fn merge_library_fingerprint(
         nav.remove("accept_language");
         nav.remove("languages");
     }
+    // Follows the language: most templates name the locale of the machine they were taken from,
+    // which would outrank a language the caller sets before saving.
+    merged.insert("icu_locale".into(), Value::Null);
     merged.insert("geolocation".into(), serde_json::json!({ "mode": "auto" }));
     Ok(merged)
 }
