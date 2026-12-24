@@ -400,7 +400,7 @@ async fn hermes_mcp_status() -> Result<Value, String> {
 
 // ---- Profiles ----
 
-#[tauri::command(async)]
+#[tauri::command]
 fn profile_list() -> Result<Vec<profile::ProfileMeta>, String> {
     let mut metas = profile::list_all().map_err(|e| e.to_string())?;
     exit_guard::mark_exits(&mut metas, &proxy::latest_exits());
@@ -1478,9 +1478,7 @@ async fn process_kill(profile_id: String) -> Result<bool, String> {
 
 // ---- Proxies ----
 
-// (async) from here on where the proxy stores are read or written: a store busy
-// in another thread must not hold up the window.
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_list() -> Result<Vec<proxy::ProxyEntry>, String> {
     // Newest-first display order; internal paths still read raw on-disk order.
     let mut list = proxy::list().map_err(|e| e.to_string())?;
@@ -1488,12 +1486,12 @@ fn proxy_list() -> Result<Vec<proxy::ProxyEntry>, String> {
     Ok(list)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_save(entry: proxy::ProxyEntry) -> Result<proxy::ProxyEntry, String> {
     proxy::upsert(entry).map_err(|e| e.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_delete(id: String) -> Result<(), String> {
     proxy::delete(&id).map_err(|e| e.to_string())
 }
@@ -1523,17 +1521,17 @@ async fn proxy_full_test(entry: proxy::ProxyEntry) -> Result<proxy::TestSnapshot
     proxy::full_test(&entry).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_history(id: String) -> Result<Vec<proxy::TestSnapshot>, String> {
     proxy::history(&id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_last_test(id: String) -> Option<proxy::TestSnapshot> {
     proxy::latest_test(&id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_bulk_import(text: String, kind: String) -> Result<usize, String> {
     let default_kind = match kind.as_str() {
         "http" => proxy::ProxyKind::Http,
@@ -1556,7 +1554,7 @@ fn proxy_bulk_parse(text: String, kind: String) -> Vec<proxy::ProxyEntry> {
 }
 
 /// Persist pre-tested proxies (bulk dialog).
-#[tauri::command(async)]
+#[tauri::command]
 fn proxy_bulk_save(entries: Vec<proxy::ProxyEntry>) -> Result<usize, String> {
     proxy::bulk_save(entries).map_err(|e| e.to_string())
 }
