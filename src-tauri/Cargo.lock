@@ -4564,7 +4564,7 @@ dependencies = [
 
 [[package]]
 name = "shardx-launcher"
-version = "2.15.6"
+version = "2.16.0"
 dependencies = [
  "ab_glyph",
  "aes",
