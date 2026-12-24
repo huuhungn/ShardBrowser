@@ -168,9 +168,9 @@ fn fit_window_to_screen(raw: &mut serde_json::Map<String, serde_json::Value>) {
     let Some(win) = raw.get_mut("window").and_then(|v| v.as_object_mut()) else {
         return;
     };
-    for (outer_key, inner_key, avail, derived) in [
-        ("outer_width", "inner_width", avail_w, avail_w),
-        ("outer_height", "inner_height", avail_h, avail_h - 1),
+    for (outer_key, inner_key, avail, derived, usual_bars) in [
+        ("outer_width", "inner_width", avail_w, avail_w, 0),
+        ("outer_height", "inner_height", avail_h, avail_h - 1, 87),
     ] {
         let size = |key: &str| win.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
         let (outer, inner) = (size(outer_key), size(inner_key));
@@ -180,7 +180,10 @@ fn fit_window_to_screen(raw: &mut serde_json::Map<String, serde_json::Value>) {
         let fitted = derived.max(1);
         win.insert(outer_key.into(), fitted.into());
         if inner > 0 {
-            let bars = (outer - inner).max(0);
+            // Docked DevTools count as bars too: more than half the window is not the browser's.
+            let bars = Some(outer - inner)
+                .filter(|bars| (0..fitted / 2).contains(bars))
+                .unwrap_or(usual_bars);
             win.insert(inner_key.into(), (fitted - bars).max(1).into());
         }
         eprintln!("[launcher] display: {outer_key} {outer} is larger than the claimed screen, using {fitted}");
@@ -1506,6 +1509,12 @@ mod window_from_screen_tests {
                         "inner_width": 1904, "inner_height": 953, "x": 3 })),
             json!({ "outer_width": 1366, "outer_height": 727,
                     "inner_width": 1350, "inner_height": 640, "x": 3 })
+        );
+        // Taken with DevTools docked: the page area must not shrink to nothing.
+        assert_eq!(
+            fit(json!({ "outer_width": 1366, "outer_height": 1040,
+                        "inner_width": 1366, "inner_height": 300 }))["inner_height"],
+            640
         );
         // Only the side that does not fit changes; a window that fits is left alone.
         let tall = json!({ "outer_width": 1280, "outer_height": 900 });
