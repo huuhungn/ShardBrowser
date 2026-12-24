@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.16.0
+
+Damaged data files are no longer overwritten, an imported profile can no longer bring its own
+launch switches, and the launcher commands work without Node.
+
+- Added: `shardx-mcp launcher health|profiles|running|start|stop` drives a running launcher from
+  a terminal or script without Node, with the same output as `shardx launcher` from the Node
+  package. (#400)
+- Fixed: a damaged or empty data file (proxies, proxy history, automation, bookmarks, ProxyShard
+  API settings) was read as an empty list, so the next change overwrote what was left. The
+  launcher now leaves the file as it is and shows an error that names it. A file saved with a
+  UTF-8 byte order mark, which was also read as empty, now opens normally. (#398)
+- Fixed: when the proxy file cannot be read, starting a profile that uses a saved proxy now says
+  so. Before, the message said the proxy was missing. The profile did not start in either case.
+  (#398)
+- Fixed: proxies, proxy history, bookmarks and ProxyShard API settings are now written
+  atomically, as automation already was. (#398)
+- Fixed: a profile with a fixed language set through the Automation API or MCP now also gets the
+  matching locale, language list and `Accept-Language`, instead of keeping the old language or
+  the locale of its fingerprint template in dates, numbers and browser menus. A locale the edit
+  sets itself is kept. (#401)
+- Fixed: a desktop profile whose window was larger than its claimed screen now opens at a size
+  that fits that screen, so sites no longer see an impossible window. The saved profile is not
+  changed, and "Real screen" mode is not affected. (#402)
+- Security: importing a profile now drops its custom launch switches (some turn off TLS
+  certificate checks), its extension folders, a hidden inline proxy and the temporary mark. The
+  choice to restore the last session is kept, and so are extensions chosen from this launcher's
+  own library. (#398)
+- SDKs (Python, Node, Rust): updating the engine no longer deletes the engine in use, and two
+  installers can no longer mix files in the same cache. Each update goes into its own folder and
+  becomes active only when it is complete. (#398)
+
 ## v2.15.6
 
 The first Hermes check after the launcher opens no longer times out on a busy machine.
