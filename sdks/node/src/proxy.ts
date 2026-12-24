@@ -132,7 +132,7 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
         // to a public STUN server. Same UDP shape WebRTC actually uses.
         const udp = createSocket("udp4");
         let stunIdx = 0;
-        let currentTxn: Buffer = Buffer.alloc(0);
+        const txns: Buffer[] = [];
         const udpTimer = setTimeout(() => { try { udp.close(); } catch {} done(null); }, timeoutMs);
 
         const sendNextStun = () => {
@@ -143,11 +143,12 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
             return;
           }
           const [stunIp, stunPort] = STUN_TARGETS[stunIdx++];
-          currentTxn = randomBytes(12);
+          const txn = randomBytes(12);
+          txns.push(txn);
           const stunReq = Buffer.concat([
             Buffer.from([0x00, 0x01, 0x00, 0x00]),   // type=Binding Request, length=0
             STUN_MAGIC,
-            currentTxn,
+            txn,
           ]);
           const ipParts = stunIp.split(".").map(Number);
           const portBuf = Buffer.alloc(2); portBuf.writeUInt16BE(stunPort, 0);
@@ -161,6 +162,11 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
           });
         };
 
+        // One lost datagram is not "no UDP": ask the next server when nothing answers.
+        const resend = setInterval(() => {
+          if (stunIdx < STUN_TARGETS.length) sendNextStun();
+        }, timeoutMs / (STUN_TARGETS.length + 1));
+        udp.on("close", () => clearInterval(resend));
         udp.on("error", () => { clearTimeout(udpTimer); try { udp.close(); } catch {} done(null); });
         udp.on("message", (msg) => {
           // SOCKS5 UDP wrapper: RSV(2)=0 FRAG(1)=0 ATYP + addr + port + payload.
@@ -174,7 +180,7 @@ export async function probeUdp(p: ParsedProxy, timeoutMs = 6000): Promise<number
           // Binding Success Response (0x0101) + matching magic + txn.
           if (stunResp[0] === 0x01 && stunResp[1] === 0x01
               && stunResp.subarray(4, 8).equals(STUN_MAGIC)
-              && stunResp.subarray(8, 20).equals(currentTxn)) {
+              && txns.some((t) => stunResp.subarray(8, 20).equals(t))) {
             clearTimeout(udpTimer); clearTimeout(overall);
             try { udp.close(); } catch {}
             done(Date.now() - started);
