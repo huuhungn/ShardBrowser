@@ -17,10 +17,11 @@ launch switches, and the launcher commands work without Node.
   (#398)
 - Fixed: proxies, proxy history, bookmarks and ProxyShard API settings are now written
   atomically, as automation already was. (#398)
-- Fixed: a profile with a fixed language set through the Automation API or MCP now also gets the
-  matching locale, language list and `Accept-Language`, instead of keeping the old language or
-  the locale of its fingerprint template in dates, numbers and browser menus. A locale the edit
-  sets itself is kept. (#401)
+- Fixed: a profile with a fixed language but no locale of its own now uses that language for
+  dates, numbers and browser menus. Before, they could follow this computer or the machine its
+  fingerprint template came from. Changing the language through the Automation API or MCP now
+  also updates the locale, the language list and `Accept-Language`; a value the edit sets itself
+  is kept. (#401)
 - Fixed: a desktop profile whose window was larger than its claimed screen now opens at a size
   that fits that screen, so sites no longer see an impossible window. The saved profile is not
   changed, and "Real screen" mode is not affected. (#402)
