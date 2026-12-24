@@ -1183,13 +1183,6 @@ pub(crate) fn language_edit_carries_locale(
     if nav(old, "language") == language.as_str() {
         return;
     }
-    // Left out, null or as stored: the edit did not choose a value.
-    let untouched = |now: &Value, before: &Value| now.is_null() || now == before;
-    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
-    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
-    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
-    let icu_follows = untouched(&icu(new), &icu(old));
-
     // "auto" is resolved at each launch, which writes all of them.
     let (first, accept, languages) = if language == "auto" {
         (Value::Null, Value::Null, Value::Null)
@@ -1197,12 +1190,23 @@ pub(crate) fn language_edit_carries_locale(
         let (first, accept, languages) = auto_language_fields(&language);
         (first.into(), accept.into(), Value::Array(languages))
     };
+    // Left out, null or as stored: the edit did not choose a value. The short form of the
+    // stored tag ("de" for "de-DE") is no new language, so what is stored for it stays.
+    let same_language = first == nav(old, "language");
+    let untouched =
+        |now: &Value, before: &Value| now.is_null() || (!same_language && now == before);
+    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
+    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
+    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
+    let icu_follows = untouched(&icu(new), &icu(old));
+    let keeps_list = same_language && nav(new, "languages") == nav(old, "languages");
+
     if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
+        // Chrome reports the first listed language: "de" is stored as "de-DE".
+        if first.is_string() && (list_follows || keeps_list) {
+            target.insert("language".into(), first.clone());
+        }
         if list_follows {
-            // Chrome reports the first listed language: "de" is stored as "de-DE".
-            if first.is_string() {
-                target.insert("language".into(), first.clone());
-            }
             target.insert("languages".into(), languages);
         }
         if accept_follows {

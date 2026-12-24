@@ -2013,6 +2013,21 @@ mod automation_endpoint_tests {
         assert_eq!(short["navigator"]["languages"][0], "de-DE");
         assert!(short["navigator"]["accept_language"].is_string());
         assert_eq!(short["icu_locale"], "de-DE");
+
+        // Sent twice, the same edit gives the same profile.
+        edit(french.clone()).await;
+        let own_locale = json!({
+            "name": "Language",
+            "icu_locale": "en-US",
+            "navigator": { "language": "de" }
+        });
+        let first = edit(own_locale.clone()).await;
+        assert_eq!(first["icu_locale"], "en-US");
+        assert_eq!(edit(own_locale).await, first);
+        // So does the short tag over a list the caller read back.
+        let mut config = first.clone();
+        config["navigator"]["language"] = json!("de");
+        assert_eq!(edit(config).await, first);
         edit(french.clone()).await;
 
         // An edit of something else leaves a fixed language as it is.

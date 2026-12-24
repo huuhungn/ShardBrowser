@@ -57,6 +57,8 @@ const cases = {
   "--json keeps key order and number forms": { args: ["--json", "health"], reply: { status: 200, body: '{ "z": 1.0, "a": 1e21, "n": null, "s": "\\u00e9\\/" }' } },
   // Node fails on the first loop over it; only the exit code is a contract.
   "an object instead of the list": { args: ["profiles"], reply: ok({}), codeOnly: true },
+  // Node read a web page as an empty list and exited 0.
+  "a web page instead of the list": { args: ["profiles"], reply: { status: 200, body: "<html></html>" }, rustOnly: "did not answer with a list" },
   running: { args: ["running"], reply: ok([{ profile_id: "a", pid: 42 }, { profile_id: "b", pid: 7 }]) },
   start: { args: ["start", "a b/ü"], reply: ok({ profile_id: "a b/ü", pid: 42 }) },
   "start --allow-real-ip": { args: ["start", "--allow-real-ip", "a"], reply: ok({ pid: 42 }) },
@@ -147,6 +149,12 @@ for (const [name, c] of Object.entries(cases)) {
     }
     if (c.codeOnly) for (const r of results) r.out = r.err = "";
     const [node, rust] = results;
+    if (c.rustOnly) {
+      assert.deepEqual([node.code, rust.code, rust.err.includes(c.rustOnly)], [0, 1, true]);
+      assert.deepEqual(rust.request, node.request);
+      console.log(`ok   ${name} (known difference)`);
+      continue;
+    }
     assert.deepEqual(rust, node);
     // Guards the harness itself: a case that expects a reply must have reached the API and spoken.
     if (c.reply) assert.ok(node.request, "no request was sent");

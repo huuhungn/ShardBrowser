@@ -178,7 +178,7 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
             .map_or_else(|| format!("HTTP {}", status.as_u16()), clean));
     }
     // Another service on this port answers something else: no list is not an empty list.
-    if matches!(command, "profiles" | "running") && !(data.is_array() || data.is_null()) {
+    if matches!(command, "profiles" | "running") && !data.is_array() {
         return Err(format!(
             "{host} did not answer with a list: is it the Launcher?"
         ));
