@@ -11,6 +11,9 @@ test("a profile whose proxy was deleted does not read as a direct connection", a
   const cell = page.getByTitle(/bound to a proxy that no longer exists/);
   await expect(cell).toHaveText("proxy deleted");
   await expect(page.getByText("— direct —").first()).toBeVisible();
+  // Nor in the dialog the cell opens.
+  await cell.click();
+  await expect(page.getByRole("dialog").getByText("proxy deleted")).toBeVisible();
 });
 
 test("folders count upwards and fade where more are hidden", async ({ page }) => {
@@ -45,6 +48,13 @@ test("filters that match nothing say so and can be cleared from the table", asyn
   await expect(active).toHaveAttribute("aria-expanded", "false");
   await expect(active).toBeFocused();
 
+  // Escape in the search box is the search box's own.
+  await active.click();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Escape");
+  await expect(active).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+
   await page.locator("main").getByRole("button", { name: "Clear filters" }).click();
   await expect(page.getByText("Lost Proxy")).toBeVisible();
 });
@@ -53,9 +63,7 @@ test("the smallest window keeps the whole sidebar reachable", async ({ page }) =
   await page.setViewportSize({ width: 1024, height: 660 });
   await open(page, "vi");
   const aside = page.locator("aside");
-  const box = (await aside.boundingBox())!;
-  const theme = (await aside.getByRole("button").last().boundingBox())!;
-  expect(theme.y + theme.height).toBeLessThanOrEqual(box.y + box.height);
+  await expect(aside.getByRole("button").last()).toBeInViewport({ ratio: 1 });
   // Without scrolling: a page nobody can see is a page nobody finds.
   await expect(aside.locator("nav button").last()).toBeInViewport({ ratio: 0.95 });
   const main = page.locator("main");

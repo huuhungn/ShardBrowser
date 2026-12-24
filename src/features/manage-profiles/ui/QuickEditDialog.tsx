@@ -75,6 +75,9 @@ export function QuickEditDialog({
             onChange={(v) => setProxyId(v || null)}
             options={[
               { value: "", label: t("proxy.directConnection") },
+              ...(proxyId && !proxies.some((px) => px.id === proxyId)
+                ? [{ value: proxyId, label: t("profileTable.proxyDeleted") }]
+                : []),
               ...proxies.map((px) => ({
                 value: px.id,
                 label: `${px.name || `${px.host}:${px.port}`} · ${px.country || px.kind}`,

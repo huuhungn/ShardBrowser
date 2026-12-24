@@ -40,7 +40,7 @@ export function BrowsersPage() {
 
       <div data-testid="browsers-header" className="mb-3.5 flex flex-col gap-3.5">
         {/* The selection bar shares the title row, which has room for it at
-            minWidth 1280, so selecting a profile does not push the table down. */}
+            minWidth 1024, so selecting a profile does not push the table down. */}
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h1 className="m-0 text-title-h5 text-text-strong-950">{t("browsers.title")}</h1>
           <BulkActionsBar />

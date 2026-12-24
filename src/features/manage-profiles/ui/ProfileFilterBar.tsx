@@ -26,6 +26,9 @@ export function ProfileFilterBar() {
       if (e.key !== "Escape") return;
       // An open select takes the first Escape for itself.
       if (panelRef.current?.querySelector('[aria-expanded="true"]')) return;
+      // A field elsewhere (the search box) uses Escape for itself too.
+      const at = e.target as HTMLElement;
+      if (at.matches?.("input, textarea") && !panelRef.current?.contains(at)) return;
       setOpen(false);
       toggleRef.current?.focus();
     };
