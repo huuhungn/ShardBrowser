@@ -59,6 +59,7 @@ const cases = {
   "an object instead of the list": { args: ["profiles"], reply: ok({}), codeOnly: true },
   // Node read a web page as an empty list and exited 0.
   "a web page instead of the list": { args: ["profiles"], reply: { status: 200, body: "<html></html>" }, rustOnly: "did not answer with a list" },
+  "a web page instead of a started profile": { args: ["start", "a"], reply: { status: 200, body: "<html></html>" }, rustOnly: "did not answer with a JSON object" },
   running: { args: ["running"], reply: ok([{ profile_id: "a", pid: 42 }, { profile_id: "b", pid: 7 }]) },
   start: { args: ["start", "a b/ü"], reply: ok({ profile_id: "a b/ü", pid: 42 }) },
   "start --allow-real-ip": { args: ["start", "--allow-real-ip", "a"], reply: ok({ pid: 42 }) },

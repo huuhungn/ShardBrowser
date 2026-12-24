@@ -2049,6 +2049,43 @@ mod automation_endpoint_tests {
             assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
             assert_eq!(chosen["icu_locale"], "en-GB");
         }
+        // The same from an English start, where the chosen locale shares the old language.
+        let english = json!({
+            "name": "Language",
+            "icu_locale": "en-US",
+            "navigator": {
+                "language": "en-US",
+                "languages": ["en-US", "en"],
+                "accept_language": "en-US,en;q=0.9"
+            }
+        });
+        edit(english.clone()).await;
+        let mut config = english;
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("en-GB");
+        for _ in 0..2 {
+            let chosen = edit(config.clone()).await;
+            assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(chosen["icu_locale"], "en-GB");
+        }
+        // A profile with an unusual list of its own is left alone when sent back.
+        stored = crate::profile::load_raw("lang").expect("the profile");
+        stored.config = serde_json::from_value(json!({
+            "name": "Language",
+            "icu_locale": "en-GB",
+            "navigator": {
+                "language": "de-DE",
+                "languages": ["en-US", "de"],
+                "accept_language": "en-US,de;q=0.9"
+            }
+        }))
+        .expect("a configuration");
+        crate::profile::save_raw(&mut stored).expect("save the profile");
+        let mut config = Value::Object(stored.config.clone());
+        config["notes"] = json!("other");
+        let same = edit(config.clone()).await;
+        assert_eq!(same["navigator"], config["navigator"]);
+        assert_eq!(same["icu_locale"], "en-GB");
         // A header left out follows the list the edit chose.
         let own_list = edit(json!({
             "name": "Language",
