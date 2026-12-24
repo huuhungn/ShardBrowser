@@ -400,8 +400,7 @@ async fn hermes_mcp_status() -> Result<Value, String> {
 
 // ---- Profiles ----
 
-// Off the main thread: it waits for the proxy store, see `proxy_list`.
-#[tauri::command(async)]
+#[tauri::command]
 fn profile_list() -> Result<Vec<profile::ProfileMeta>, String> {
     let mut metas = profile::list_all().map_err(|e| e.to_string())?;
     exit_guard::mark_exits(&mut metas, &proxy::latest_exits());
@@ -1480,6 +1479,7 @@ async fn process_kill(profile_id: String) -> Result<bool, String> {
 // ---- Proxies ----
 
 // Off the main thread: a write may wait up to half a second for a file another program holds open.
+// `src/entities/proxy/model/api.ts` keeps the calls that change or list proxies in order.
 #[tauri::command(async)]
 fn proxy_list() -> Result<Vec<proxy::ProxyEntry>, String> {
     // Newest-first display order; internal paths still read raw on-disk order.
@@ -1556,7 +1556,7 @@ fn proxy_bulk_parse(text: String, kind: String) -> Vec<proxy::ProxyEntry> {
 }
 
 /// Persist pre-tested proxies (bulk dialog).
-#[tauri::command]
+#[tauri::command(async)]
 fn proxy_bulk_save(entries: Vec<proxy::ProxyEntry>) -> Result<usize, String> {
     proxy::bulk_save(entries).map_err(|e| e.to_string())
 }

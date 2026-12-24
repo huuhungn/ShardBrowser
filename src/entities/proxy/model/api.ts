@@ -1,8 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ProxyEntry, ProxyTestSnapshot } from "./types";
 
-export const proxyList = () => invoke<ProxyEntry[]>("proxy_list");
-export const proxySave = (entry: ProxyEntry) => invoke<ProxyEntry>("proxy_save", { entry });
+// The backend runs these off its main thread, where two calls in flight can
+// finish in any order: an older edit could win, or an older list land last.
+// So the next one starts only when the one before it is done.
+let last: Promise<unknown> = Promise.resolve();
+const inOrder = <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+  const call = () => invoke<T>(cmd, args);
+  const next = last.then(call, call);
+  last = next;
+  return next;
+};
+
+export const proxyList = () => inOrder<ProxyEntry[]>("proxy_list");
+export const proxySave = (entry: ProxyEntry) => inOrder<ProxyEntry>("proxy_save", { entry });
 
 /** A blank entry for the "new proxy" dialog. */
 export const emptyProxy = (): ProxyEntry => ({
@@ -16,10 +27,10 @@ export const emptyProxy = (): ProxyEntry => ({
   country: "",
   notes: "",
 });
-export const proxyDelete = (id: string) => invoke("proxy_delete", { id });
+export const proxyDelete = (id: string) => inOrder<void>("proxy_delete", { id });
 export const proxyFullTest = (entry: ProxyEntry) => invoke<ProxyTestSnapshot>("proxy_full_test", { entry });
 export const proxyLastTest = (id: string) => invoke<ProxyTestSnapshot | null>("proxy_last_test", { id });
 export const proxyHistory = (id: string) => invoke<ProxyTestSnapshot[]>("proxy_history", { id });
 export const proxyBulkParse = (text: string, kind: ProxyEntry["kind"]) => invoke<ProxyEntry[]>("proxy_bulk_parse", { text, kind });
-export const proxyBulkSave = (entries: any[]) => invoke<number>("proxy_bulk_save", { entries });
-export const proxyBulkImport = (text: string, kind: string) => invoke<number>("proxy_bulk_import", { text, kind });
+export const proxyBulkSave = (entries: any[]) => inOrder<number>("proxy_bulk_save", { entries });
+export const proxyBulkImport = (text: string, kind: string) => inOrder<number>("proxy_bulk_import", { text, kind });
