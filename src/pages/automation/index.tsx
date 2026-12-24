@@ -496,16 +496,16 @@ export function AutomationPage() {
               {shown.map((p) => (
                 <div
                   key={p.id}
-                  className="grid grid-cols-[1fr_1fr_120px_100px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2.5 first:border-t-0 transition-colors hover:bg-bg-weak-50"
+                  className="grid grid-cols-[2fr_1fr_120px_100px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2.5 first:border-t-0 transition-colors hover:bg-bg-weak-50"
                 >
                   <div
                     className="min-w-0 cursor-pointer truncate text-label-xs text-text-strong-950 transition-colors hover:text-primary-base"
                     onClick={() => setEditing(p)}
-                    title={t("common.edit")}
+                    title={p.name || t("common.edit")}
                   >
                     {p.name || t("automation.untitled")}
                   </div>
-                  <div className="min-w-0 truncate text-paragraph-xs text-text-sub-600">
+                  <div className="min-w-0 truncate text-paragraph-xs text-text-sub-600" title={p.notes}>
                     {p.notes}
                   </div>
                   <div className="text-paragraph-xs text-text-sub-600">

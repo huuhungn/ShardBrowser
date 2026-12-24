@@ -57,6 +57,32 @@
   }
 }
 
+/* ===== Scroll hint ===== */
+
+/* A row that scrolls sideways without a scrollbar fades at its end while more is
+   hidden there. Without overflow the timeline is inactive and nothing fades. */
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes fade-end {
+  0%,
+  95% {
+    --fade-end: 2.5rem;
+  }
+  100% {
+    --fade-end: 0px;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  .fade-end-x {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-end)), transparent);
+    animation: fade-end linear;
+    animation-timeline: scroll(self inline);
+  }
+}
+
 /* ===== Pseudo-elements ===== */
 
 /* Diagonal-slash overlay on "no UDP" status pill */

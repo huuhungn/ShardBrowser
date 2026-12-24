@@ -4,6 +4,7 @@ import { ShardLogo } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import {
+  activeFilterCount,
   useProfile,
   useVisibleProfiles,
   useProxyMap,
@@ -28,6 +29,9 @@ export function ProfileTable() {
   const folder = useProfile((s) => s.folder);
   const search = useProfile((s) => s.search);
   const setSearch = useProfile((s) => s.setSearch);
+  const filters = useProfile((s) => s.filters);
+  const clearFilters = useProfile((s) => s.clearFilters);
+  const filtered = activeFilterCount(filters) > 0;
   const running = useProfile((s) => s.running);
 
   const visible = useVisibleProfiles();
@@ -106,16 +110,26 @@ export function ProfileTable() {
             onMenu={ctx.open}
           />
         ))}
-        {visible.length === 0 && !expanded && (
-          search ? (
+        {/* An open editor whose profile is filtered out has no row to show either. */}
+        {visible.length === 0 && expanded !== "__new__" && (
+          search || filtered ? (
             <EmptyState
               icon={<ShardLogo />}
               title={t("profileTable.noMatchingProfiles")}
-              body={t("ui.nothingMatchesQuery", { query: search })}
+              body={search ? t("ui.nothingMatchesQuery", { query: search }) : t("profileTable.noneMatchTheFilters")}
               actions={
-                <Button variant="neutral" mode="stroke" size="xsmall" onClick={() => setSearch("")}>
-                  {t("profileTable.clearSearch")}
-                </Button>
+                <>
+                  {search && (
+                    <Button variant="neutral" mode="stroke" size="xsmall" onClick={() => setSearch("")}>
+                      {t("profileTable.clearSearch")}
+                    </Button>
+                  )}
+                  {filtered && (
+                    <Button variant="neutral" mode="stroke" size="xsmall" onClick={clearFilters}>
+                      {t("profile.clearFilters")}
+                    </Button>
+                  )}
+                </>
               }
             />
           ) : (

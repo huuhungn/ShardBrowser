@@ -63,10 +63,10 @@ export function TrashPage() {
               className="grid grid-cols-[1fr_120px_150px_120px_180px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2.5 first:border-t-0 transition-colors hover:bg-bg-weak-50"
             >
               <div className="min-w-0">
-                <div className="truncate text-label-xs text-text-strong-950">{e.name}</div>
+                <div className="truncate text-label-xs text-text-strong-950" title={e.name}>{e.name}</div>
                 <div className="mono truncate text-[11px] text-text-soft-400">{e.id.slice(0, 8)}</div>
               </div>
-              <div className="truncate text-paragraph-xs text-text-sub-600">
+              <div className="truncate text-paragraph-xs text-text-sub-600" title={e.folder}>
                 {e.folder || <span className="text-text-soft-400">—</span>}
               </div>
               <div className="flex items-center gap-1.5">

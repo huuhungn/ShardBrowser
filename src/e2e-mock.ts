@@ -128,7 +128,16 @@ const proxyUxProfiles: Profile[] = [
 const storedLocale: Record<string, { timezone: string; language: string }> = {
   "profile-gamma": { timezone: "Europe/Warsaw", language: "pl-PL" },
 };
+// "real-data": what a library looks like after a year of use: many folders and
+// a profile whose proxy has been deleted.
+const realDataProfiles: Profile[] = [
+  { ...fixtureProfiles[0], id: "real-lost", name: "Lost Proxy", proxy_id: "proxy-deleted", folder: "", pinned: false },
+  ...Array.from({ length: 24 }, (_, i): Profile => ({
+    ...fixtureProfiles[1], id: `real-${i}`, name: `Shop ${i + 1}`, folder: `Client ${i + 1}`,
+  })),
+];
 const profiles = scenario === "profiles-empty" ? []
+  : scenario === "real-data" ? realDataProfiles
   : scenario === "proxy-ux" ? proxyUxProfiles
     : fixtureProfiles;
 

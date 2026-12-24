@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { t } from "../i18n";
+import { t, useLang } from "../i18n";
 import { acceptLanguageHeader, chromeLanguages } from "./chromeLanguages";
 
 // Host OS of the launcher window (never spoofed) — drives default OS tab + titlebar.
@@ -15,13 +15,16 @@ export function detectHostOs(): "macOS" | "Windows" | "Linux" {
 
 export const HOST_OS = detectHostOs();
 
-/// "@1700000000" → "May 26, 14:30" (UTC for cross-timezone consistency).
+/// "@1700000000" → "May 26, 14:30" in the app's language; another year is named.
 export function fmtTs(stamp: string): string {
   if (!stamp.startsWith("@")) return stamp;
   const n = parseInt(stamp.slice(1), 10);
   if (!Number.isFinite(n)) return stamp;
   const d = new Date(n * 1000);
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(useLang.getState().lang, {
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
 }
 
 /// Format ms uptime as "1h 23m" / "12m 30s" / "45s".

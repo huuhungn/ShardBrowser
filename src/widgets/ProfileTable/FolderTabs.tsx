@@ -53,7 +53,7 @@ export function FolderTabs() {
 
   return (
     <div
-      className="flex min-w-0 overflow-x-auto border-b border-stroke-soft-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="fade-end-x flex min-w-0 overflow-x-auto border-b border-stroke-soft-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       ref={folderTabsRef}
     >
       <button

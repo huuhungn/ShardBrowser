@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import type { ProxyEntry } from "../../proxy";
-import { applyProfileFilters, useProfile } from "./useProfile";
+import { applyProfileFilters, useProfile, type ProfileFilters } from "./useProfile";
+
+/// How many of the filter bar's filters are set.
+export const activeFilterCount = (f: ProfileFilters) =>
+  [f.status !== "all", f.country, f.proxy !== "all", f.tag].filter(Boolean).length;
 
 /// Folder tabs derived from profile assignments + the persisted registry of
 /// empty folders. Sorted; "all" is rendered separately as the first tab.
@@ -10,7 +14,7 @@ export function useFolders() {
   return useMemo(() => {
     const set = new Set<string>(folderRegistry);
     for (const p of profiles) if (p.folder) set.add(p.folder);
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [profiles, folderRegistry]);
 }
 

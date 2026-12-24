@@ -50,10 +50,11 @@ export default function Modal({
   }, [open])
 
   useEffect(() => {
+    if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [open, onClose])
 
   useEffect(() => {
     document.body.style.overflow = open ? 'hidden' : ''
