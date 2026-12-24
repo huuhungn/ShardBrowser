@@ -1345,17 +1345,24 @@ pub async fn full_test(entry: &ProxyEntry) -> Result<TestSnapshot> {
 
     // Backfill empty country tag on the stored entry.
     if !recorded.country_code.is_empty() {
-        let _stores = lock_stores();
-        let mut store_data = read()?;
-        if let Some(p) = store_data.proxies.iter_mut().find(|p| p.id == entry.id) {
-            if p.country.is_empty() || p.country == "—" {
-                p.country = recorded.country_code.clone();
-                save(&store_data)?;
-            }
+        if let Err(e) = fill_country(&entry.id, &recorded.country_code) {
+            eprintln!("[proxy] country of {} not saved: {e:#}", entry.id);
         }
     }
 
     Ok(recorded)
+}
+
+fn fill_country(id: &str, country: &str) -> Result<()> {
+    let _stores = lock_stores();
+    let mut s = read()?;
+    if let Some(p) = s.proxies.iter_mut().find(|p| p.id == id) {
+        if p.country.is_empty() || p.country == "—" {
+            p.country = country.into();
+            save(&s)?;
+        }
+    }
+    Ok(())
 }
 
 /// Fallback country → IANA timezone for providers that omit timezone.
