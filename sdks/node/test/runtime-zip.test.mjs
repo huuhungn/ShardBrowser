@@ -309,8 +309,9 @@ test("a failed fingerprint download does not cost the engine again", async (t) =
   const hash = createHash("sha256").update(zip).digest("hex");
   const realFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = realFetch; });
+  let manifest = true;
   globalThis.fetch = async (url) => url === MANIFEST_URL
-    ? new Response(JSON.stringify({ archives: Object.fromEntries(keys.map((k) => [k, "etag"])), sha256: Object.fromEntries(keys.map((k) => [k, hash])) }))
+    ? new Response(manifest ? JSON.stringify({ chromium_version: "999.0.1.2", archives: Object.fromEntries(keys.map((k) => [k, "etag"])), sha256: Object.fromEntries(keys.map((k) => [k, hash])) }) : "{}")
     : new Response(zip, { headers: { etag: '"etag"' } });
   const first = new Runtime({ cacheDir: root });
   first.installFingerprints = async () => { throw new Error("no network"); };
@@ -323,4 +324,11 @@ test("a failed fingerprint download does not cost the engine again", async (t) =
   assert.equal(asked, 1);
   assert.equal(existsSync(second.binaryPath), true);
   assert.equal(readdirSync(join(root, "engines")).length, 1);
+  // Offline, the recorded version stays, or the next online start downloads it all again.
+  manifest = false;
+  writeFileSync(join(second.fingerprintsDir, "a.json"), "{}");
+  const offline = new Runtime({ cacheDir: root });
+  await offline.install();
+  assert.equal(offline.chromiumVersion, "999.0.1.2");
+  assert.equal(JSON.parse(readFileSync(offline.manifestPath, "utf8")).installed_chromium_version, "999.0.1.2");
 });

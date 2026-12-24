@@ -205,6 +205,7 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
         spec = rt.host_spec()
         keys = [a.key for a in (spec.browser, spec.widevine, rt.FINGERPRINTS_ARCHIVE) if a]
         fake = FakeHttpx(body, keys, hashlib.sha256(body).hexdigest())
+        fake.manifest["chromium_version"] = "999.0.1.2"
         with patch.object(rt, "httpx", fake):
             with patch.object(rt.Runtime, "_install_fingerprints", side_effect=RuntimeError("no network")):
                 with self.assertRaisesRegex(RuntimeError, "no network"):
@@ -213,6 +214,13 @@ class InstallIsSafeAcrossProcesses(unittest.TestCase):
                     patch.object(rt.Runtime, "_install_fingerprints") as fingerprints:
                 runtime = rt.Runtime(cache_dir=root)
                 runtime.install()
+            # Offline, the recorded version stays, or the next online start downloads it all again.
+            fake.manifest = {}
+            (runtime.fingerprints_dir / "a.json").write_text("{}")
+            offline = rt.Runtime(cache_dir=root)
+            offline.install()
+            self.assertEqual(offline.chromium_version, "999.0.1.2")
+            self.assertEqual(offline._load_manifest()["installed_chromium_version"], "999.0.1.2")
         fingerprints.assert_called_once()
         self.assertTrue(runtime.binary_path.is_file())
         self.assertEqual(len(list(root.glob("engines/*"))), 1)

@@ -381,6 +381,7 @@ export class Runtime {
         mkdirSync(dirname(published), { recursive: true });
         await publishEngine(staging, published);
         local.engine_generation = generation;
+        delete local.installed_chromium_version; // it named the engine before
         if (remote.engineBuild) local.installed_engine_build = remote.engineBuild;
       } finally {
         rmSync(staging, { recursive: true, force: true });
@@ -388,7 +389,8 @@ export class Runtime {
     }
     // Record the version alongside the generation and commit both now: a failed
     // fingerprint download below must not cost the engine a second time.
-    local.installed_chromium_version = remote.chromiumVersion ?? CHROMIUM_VERSION;
+    // Offline, the engine on disk is still the one recorded.
+    local.installed_chromium_version = remote.chromiumVersion ?? local.installed_chromium_version ?? CHROMIUM_VERSION;
     if (remote.androidChromiumVersion) local.installed_android_chromium_version = remote.androidChromiumVersion;
     if (remote.desktopChromiumVersions) local.installed_desktop_chromium_versions = remote.desktopChromiumVersions;
     this.saveManifest(local);
@@ -400,7 +402,7 @@ export class Runtime {
     }
     this.saveManifest(local);
     // Remember the engine version + grease so launch can normalise profiles.
-    this._chromiumVersion = remote.chromiumVersion ?? CHROMIUM_VERSION;
+    this._chromiumVersion = local.installed_chromium_version;
     this._greaseBrand = remote.greaseBrand;
     this._greaseVersion = remote.greaseVersion;
     this._androidVersion = remote.androidChromiumVersion ?? local.installed_android_chromium_version;

@@ -489,13 +489,16 @@ class Runtime:
                 published.parent.mkdir(exist_ok=True)
                 _publish_engine(staging, published)
                 local["engine_generation"] = generation
+                local.pop("installed_chromium_version", None)  # it named the engine before
                 if manifest.get("engine_build"):
                     local["installed_engine_build"] = manifest["engine_build"]
             finally:
                 shutil.rmtree(staging, ignore_errors=True)
         # Record the version alongside the generation and commit both now: a failed
         # fingerprint download below must not cost the engine a second time.
-        local["installed_chromium_version"] = manifest.get("chromium_version") or CHROMIUM_VERSION
+        # Offline, the engine on disk is still the one recorded.
+        local["installed_chromium_version"] = (manifest.get("chromium_version")
+                                               or local.get("installed_chromium_version") or CHROMIUM_VERSION)
         if manifest.get("android_chromium_version"):
             local["installed_android_chromium_version"] = manifest["android_chromium_version"]
         if isinstance(manifest.get("desktop_chromium_versions"), dict) and manifest["desktop_chromium_versions"]:
@@ -512,7 +515,7 @@ class Runtime:
                 local["fingerprints_etag"] = fp_remote
         self._save_manifest(local)
         # Remember the engine version so launch can normalise profiles to it.
-        self._chromium_version = manifest.get("chromium_version") or CHROMIUM_VERSION
+        self._chromium_version = local["installed_chromium_version"]
         self._grease_brand = manifest.get("grease_brand") or None
         self._grease_version = manifest.get("grease_version") or None
         self._android_version = (manifest.get("android_chromium_version")

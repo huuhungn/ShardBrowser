@@ -505,6 +505,7 @@ impl Runtime {
                 fs::create_dir_all(published.parent().unwrap())?;
                 publish_engine(&staging, &published).await?;
                 local.engine_generation = Some(generation);
+                local.installed_chromium_version = None; // it named the engine before
                 if remote.engine_build.is_some() {
                     local.installed_engine_build = remote.engine_build.clone();
                 }
@@ -516,12 +517,13 @@ impl Runtime {
         }
         // Record the version alongside the generation and commit both now: a failed
         // fingerprint download below must not cost the engine a second time.
-        local.installed_chromium_version = Some(
-            remote
-                .chromium_version
-                .clone()
-                .unwrap_or_else(|| CHROMIUM_VERSION.to_string()),
-        );
+        // Offline, the engine on disk is still the one recorded.
+        let version = remote
+            .chromium_version
+            .clone()
+            .or_else(|| local.installed_chromium_version.clone())
+            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
+        local.installed_chromium_version = Some(version.clone());
         if remote.android_chromium_version.is_some() {
             local.installed_android_chromium_version = remote.android_chromium_version.clone();
         }
@@ -551,10 +553,7 @@ impl Runtime {
 
         self.save_manifest(&local)?;
         // Remember the engine version + grease so launch can normalise profiles.
-        *self.engine_version.lock().unwrap() = remote
-            .chromium_version
-            .clone()
-            .unwrap_or_else(|| CHROMIUM_VERSION.to_string());
+        *self.engine_version.lock().unwrap() = version;
         *self.grease.lock().unwrap() = (remote.grease_brand.clone(), remote.grease_version.clone());
         *self.tls.lock().unwrap() = remote.tls.clone();
         *self.android_version.lock().unwrap() = remote
