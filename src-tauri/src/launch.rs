@@ -1180,16 +1180,20 @@ pub(crate) fn language_edit_carries_locale(
     let Some(language) = nav(new, "language").as_str().map(str::to_owned) else {
         return;
     };
-    if nav(old, "language") == language.as_str() {
+    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
+    // Chrome's list starts with the page language. One that starts with another was read back
+    // before an earlier edit, so it and the values that start with its first tag are no choice.
+    let first_tag = |v: &Value| {
+        let text = v.as_str().or_else(|| v[0].as_str()).unwrap_or_default();
+        text.split([',', ';']).next().unwrap_or("").to_owned()
+    };
+    let base = |tag: &str| tag.split('-').next().unwrap_or("").to_lowercase();
+    let list_tag = first_tag(&nav(new, "languages"));
+    let stale = language != "auto" && !list_tag.is_empty() && base(&list_tag) != base(&language);
+    let same_list = nav(new, "languages") == nav(old, "languages");
+    if nav(old, "language") == language.as_str() && (!stale || same_list) {
         return;
     }
-    // Left out, null or as stored: the edit did not choose a value.
-    let untouched = |now: &Value, before: &Value| now.is_null() || now == before;
-    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
-    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
-    let icu = |c: &serde_json::Map<String, Value>| c.get("icu_locale").cloned().unwrap_or_default();
-    let icu_follows = untouched(&icu(new), &icu(old));
-
     // "auto" is resolved at each launch, which writes all of them.
     let (first, accept, languages) = if language == "auto" {
         (Value::Null, Value::Null, Value::Null)
@@ -1197,12 +1201,33 @@ pub(crate) fn language_edit_carries_locale(
         let (first, accept, languages) = auto_language_fields(&language);
         (first.into(), accept.into(), Value::Array(languages))
     };
+    // Left out, null or as stored: the edit did not choose a value. The short form of the
+    // stored tag ("de" for "de-DE") is no new language, so what is stored for it stays.
+    let same_language = first == nav(old, "language");
+    let untouched = |now: &Value, before: &Value| {
+        now.is_null() || (stale && first_tag(now) == list_tag) || (!same_language && now == before)
+    };
+    let list_follows = untouched(&nav(new, "languages"), &nav(old, "languages"));
+    let accept_follows = untouched(&nav(new, "accept_language"), &nav(old, "accept_language"));
+    let icu_follows = untouched(&icu(new), &icu(old));
+    let keeps_list = !list_follows && same_list;
+    let accept = match nav(new, "languages").as_array() {
+        Some(kept) if !list_follows => {
+            let kept: Vec<String> = kept
+                .iter()
+                .filter_map(|l| l.as_str().map(str::to_owned))
+                .collect();
+            crate::chrome_languages::accept_language_header(&kept).into()
+        }
+        _ => accept,
+    };
+
     if let Some(target) = new.get_mut("navigator").and_then(|n| n.as_object_mut()) {
+        // Chrome reports the first listed language: "de" is stored as "de-DE".
+        if first.is_string() && (list_follows || keeps_list) {
+            target.insert("language".into(), first.clone());
+        }
         if list_follows {
-            // Chrome reports the first listed language: "de" is stored as "de-DE".
-            if first.is_string() {
-                target.insert("language".into(), first.clone());
-            }
             target.insert("languages".into(), languages);
         }
         if accept_follows {

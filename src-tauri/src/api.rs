@@ -2013,6 +2013,90 @@ mod automation_endpoint_tests {
         assert_eq!(short["navigator"]["languages"][0], "de-DE");
         assert!(short["navigator"]["accept_language"].is_string());
         assert_eq!(short["icu_locale"], "de-DE");
+
+        // Sent twice, the same edit gives the same profile.
+        edit(french.clone()).await;
+        let own_locale = json!({
+            "name": "Language",
+            "icu_locale": "en-US",
+            "navigator": { "language": "de" }
+        });
+        let first = edit(own_locale.clone()).await;
+        assert_eq!(first["icu_locale"], "en-US");
+        assert_eq!(edit(own_locale).await, first);
+        // So does the short tag over a list the caller read back.
+        let mut config = first.clone();
+        config["navigator"]["language"] = json!("de");
+        assert_eq!(edit(config).await, first);
+        // And a whole configuration read before the first of two edits.
+        for language in ["fr", "fr-FR"] {
+            let mut config = first.clone();
+            config["navigator"]["language"] = json!(language);
+            config["icu_locale"] = json!("de-DE");
+            edit(config.clone()).await;
+            let again = edit(config).await;
+            assert_eq!(again["navigator"]["language"], "fr-FR");
+            assert_eq!(again["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(again["icu_locale"], "fr-FR");
+            edit(first.clone()).await;
+        }
+        // A locale chosen in such an edit is kept, the first time and the second.
+        let mut config = first.clone();
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("en-GB");
+        for _ in 0..2 {
+            let chosen = edit(config.clone()).await;
+            assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(chosen["icu_locale"], "en-GB");
+        }
+        // The same from an English start, where the chosen locale shares the old language.
+        let english = json!({
+            "name": "Language",
+            "icu_locale": "en-US",
+            "navigator": {
+                "language": "en-US",
+                "languages": ["en-US", "en"],
+                "accept_language": "en-US,en;q=0.9"
+            }
+        });
+        edit(english.clone()).await;
+        let mut config = english;
+        config["navigator"]["language"] = json!("fr-FR");
+        config["icu_locale"] = json!("en-GB");
+        for _ in 0..2 {
+            let chosen = edit(config.clone()).await;
+            assert_eq!(chosen["navigator"]["languages"][0], "fr-FR");
+            assert_eq!(chosen["icu_locale"], "en-GB");
+        }
+        // A profile with an unusual list of its own is left alone when sent back.
+        stored = crate::profile::load_raw("lang").expect("the profile");
+        stored.config = serde_json::from_value(json!({
+            "name": "Language",
+            "icu_locale": "en-GB",
+            "navigator": {
+                "language": "de-DE",
+                "languages": ["en-US", "de"],
+                "accept_language": "en-US,de;q=0.9"
+            }
+        }))
+        .expect("a configuration");
+        crate::profile::save_raw(&mut stored).expect("save the profile");
+        let mut config = Value::Object(stored.config.clone());
+        config["notes"] = json!("other");
+        let same = edit(config.clone()).await;
+        assert_eq!(same["navigator"], config["navigator"]);
+        assert_eq!(same["icu_locale"], "en-GB");
+        // A header left out follows the list the edit chose.
+        let own_list = edit(json!({
+            "name": "Language",
+            "navigator": { "language": "de-DE", "languages": ["de-DE", "fr"] }
+        }))
+        .await;
+        assert_eq!(own_list["navigator"]["languages"], json!(["de-DE", "fr"]));
+        let mut config = own_list.clone();
+        config["navigator"] = json!({ "language": "de", "languages": ["de-DE", "fr"] });
+        let accept = edit(config).await["navigator"]["accept_language"].clone();
+        assert_eq!(accept, "de-DE,de;q=0.9,fr;q=0.8");
         edit(french.clone()).await;
 
         // An edit of something else leaves a fixed language as it is.
