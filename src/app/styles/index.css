@@ -10,12 +10,12 @@
 /* Generate Tailwind utilities used inside the kit's prebuilt components. */
 @source "../../../node_modules/@proxyshard/shardx-ui-kit/dist";
 
-/* Secondary row actions collapse into the ⋮ menu below this width, so a
- * narrow window spends its pixels on the profile name instead of a button
- * strip. The menu always carries the same actions. */
 /* A window too low for the whole sidebar, such as 1280x720 (1080p at 150 %). */
 @custom-variant short (@media (max-height: 740px));
 
+/* Secondary row actions collapse into the ⋮ menu below this width, so a
+ * narrow window spends its pixels on the profile name instead of a button
+ * strip. The menu always carries the same actions. */
 @theme {
   --breakpoint-wide: 1600px;
 }

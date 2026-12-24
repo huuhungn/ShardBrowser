@@ -73,7 +73,7 @@ export function Sidebar() {
         <span className="text-primary-base"><ShardLogo /></span>
         <span>ShardX</span>
       </div>
-      <nav className="min-h-0 overflow-y-auto">
+      <nav className="-mx-1 min-h-0 overflow-y-auto px-1">
         {sections.map((sec) => (
           <div key={sec.label} className="mt-3.5 flex flex-col gap-1.5 first:mt-1 short:mt-1.5 short:gap-0.5">
             <div className="px-2 pb-1.5 text-subheading-2xs text-text-soft-400">{sec.label}</div>
