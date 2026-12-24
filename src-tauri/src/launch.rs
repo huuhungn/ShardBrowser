@@ -322,6 +322,7 @@ pub async fn launch_profile_synced(
     // closed-source engine until the coherence gate in the design note passes.
     remove_unavailable_custom_fonts(&mut raw);
     let source = resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
+    fill_locale_from_language(&mut raw);
     let last_launch = crate::last_launch::capture(
         &raw,
         exit_geo.as_ref(),
@@ -892,6 +893,23 @@ async fn read_devtools_endpoint(udd: &Path) -> Option<process::CdpInfo> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     None
+}
+
+/// A fixed language with no locale of its own: Intl and the browser's menus would otherwise
+/// take this computer's language.
+fn fill_locale_from_language(cfg: &mut serde_json::Map<String, serde_json::Value>) {
+    let named = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .map(str::to_owned)
+    };
+    if named(cfg.get("icu_locale")).is_some() {
+        return;
+    }
+    if let Some(language) = named(cfg.get("navigator").and_then(|n| n.get("language"))) {
+        cfg.insert("icu_locale".into(), language.into());
+    }
 }
 
 /// Resolve "auto" sentinels in profile JSON; with proxy: live → cached → country tag → host warn.
@@ -1649,7 +1667,28 @@ mod real_screen_and_widevine_hint_tests {
 
 #[cfg(test)]
 mod auto_language_tests {
-    use super::auto_language_fields;
+    use super::{auto_language_fields, fill_locale_from_language};
+
+    #[test]
+    fn a_fixed_language_names_the_locale_only_when_the_profile_does_not() {
+        let icu = |config: serde_json::Value| {
+            let mut config = config.as_object().unwrap().clone();
+            fill_locale_from_language(&mut config);
+            config.get("icu_locale").cloned().unwrap_or_default()
+        };
+        let nav = serde_json::json!({ "language": "de-DE" });
+        assert_eq!(icu(serde_json::json!({ "navigator": nav })), "de-DE");
+        assert_eq!(
+            icu(serde_json::json!({ "navigator": nav, "icu_locale": null })),
+            "de-DE"
+        );
+        assert_eq!(
+            icu(serde_json::json!({ "navigator": nav, "icu_locale": "de-AT" })),
+            "de-AT"
+        );
+        assert!(icu(serde_json::json!({ "navigator": { "language": "auto" } })).is_null());
+        assert!(icu(serde_json::json!({})).is_null());
+    }
 
     /// Real Chrome reports navigator.language as the first entry of navigator.languages.
     #[test]

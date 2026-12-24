@@ -2019,6 +2019,24 @@ mod automation_endpoint_tests {
         assert!(auto["navigator"]["languages"].is_null());
     }
 
+    /// Most library templates name the locale of the machine they were taken from (pl-PL).
+    #[tokio::test]
+    async fn a_new_fingerprint_does_not_carry_the_locale_of_its_template() {
+        let (_dir, token, _locks) = scratch_store();
+        let template = json!({
+            "icu_locale": "pl-PL",
+            "navigator": { "platform": "Windows", "language": "pl-PL", "languages": ["pl-PL"] },
+            "screen": { "width": 1920, "height": 1080 }
+        });
+        crate::fingerprints::import(&template.to_string(), Some("polish".into()))
+            .expect("import a template");
+        let (status, body) =
+            send(authed("GET", "/fingerprint/new/Windows", &token, json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fingerprint"]["navigator"]["language"], "auto");
+        assert!(body["fingerprint"]["icu_locale"].is_null(), "{body}");
+    }
+
     /// A large project saves and runs over the API instead of failing with
     /// axum's 2 MB default (ProxyShard/ShardBrowser#240); the raised limit
     /// still has a ceiling and stays on those routes only.
