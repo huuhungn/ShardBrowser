@@ -256,7 +256,7 @@ impl Answer {
         &self,
         force: bool,
         engine: (String, String),
-        disk: impl FnOnce() -> Option<HostGlCaps>,
+        disk: impl Fn() -> Option<HostGlCaps>,
         ask: impl FnOnce() -> F,
     ) -> Result<HostGlCaps> {
         let mut memo = self.0.lock().await;
@@ -274,7 +274,10 @@ impl Answer {
         let got = ask().await;
         // A failed re-check keeps the good answer it was meant to refresh.
         if got.is_ok() || !had_good {
-            let answer = got.as_ref().map(Clone::clone).map_err(|e| e.to_string());
+            let answer = match &got {
+                Ok(caps) => Ok(caps.clone()),
+                Err(e) => disk().ok_or_else(|| e.to_string()),
+            };
             *memo = Some((engine, answer));
         }
         got
@@ -341,7 +344,10 @@ async fn ask_engine(binary: std::path::PathBuf) -> Result<HostGlCaps> {
         .spawn()
         .context(crate::errcode::code("gpu.cannotStartEngineProbe"))?;
 
-    let raw = evaluate_in_core(port).await;
+    // The caller holds a lock through this, so nothing in it may wait forever.
+    let raw = tokio::time::timeout(Duration::from_secs(60), evaluate_in_core(port))
+        .await
+        .unwrap_or_else(|_| Err(anyhow!(crate::errcode::code("gpu.probeTimedOut"))));
     let _ = child.kill().await;
     let _ = std::fs::remove_dir_all(&scratch);
     let raw = raw?;
@@ -519,6 +525,10 @@ mod tests {
         assert!(answer.get(true, engine("a"), || None, good).await.is_ok());
         assert!(answer.get(true, engine("a"), || None, fail).await.is_err());
         assert!(answer.get(false, engine("a"), || None, never).await.is_ok());
+        // So does one saved by an earlier run.
+        let saved = || Some(caps());
+        assert!(answer.get(true, engine("b"), saved, fail).await.is_err());
+        assert!(answer.get(false, engine("b"), || None, never).await.is_ok());
     }
 
     /// Only the direction that matters is reported: a profile claiming FEWER
