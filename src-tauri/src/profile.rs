@@ -913,9 +913,11 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
     src.meta.pinned = false;
     src.config
         .insert("name".into(), serde_json::Value::String(clone_name.clone()));
-    // Re-randomize CPU/RAM/platform_version so the copy doesn't collide on those axes.
+    // Re-randomize CPU/RAM/platform_version and the device claims so the copy doesn't collide on
+    // those axes.
     crate::platform_version::reroll_platform_version(&mut src.config);
     crate::randomize_hardware(&mut src.config);
+    crate::randomize_device_claims(&mut src.config);
     // Same reasoning for the fingerprint noise: drop the source's seeds so
     // save_raw re-derives fresh ones from new_id, giving the copy its own
     // canvas/audio/WebGL fingerprint instead of a clone of the original's.
@@ -1670,6 +1672,23 @@ mod tests {
         assert!(old.meta.last_launch.is_none());
         let body = serde_json::to_string(&old).unwrap();
         assert!(!body.contains("\"last_launch\""), "{body}");
+    }
+
+    #[test]
+    fn a_copy_draws_its_own_device_values() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let config = serde_json::json!({
+            "name": "Linux",
+            "navigator": { "platform": "Linux" },
+            "webauthn": { "uvpa": true }
+        });
+        let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
+        save_raw(&mut stored).unwrap();
+        let copy = clone_profile(&stored.meta.id).unwrap();
+        assert_eq!(
+            load_raw(&copy.id).unwrap().config["webauthn"]["uvpa"],
+            false
+        );
     }
 
     #[test]

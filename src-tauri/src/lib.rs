@@ -608,6 +608,161 @@ pub(crate) fn randomize_hardware(payload: &mut serde_json::Map<String, Value>) {
     }
 }
 
+/// Values with their weights, which sum to 100.
+type Weighted<T> = [(T, u32)];
+
+fn pick_weighted<T: Copy>(table: &Weighted<T>) -> T {
+    let roll = uuid::Uuid::new_v4().as_u128() % 100;
+    let mut seen = 0;
+    table
+        .iter()
+        .find(|(_, weight)| {
+            seen += u128::from(*weight);
+            roll < seen
+        })
+        .unwrap_or(&table[0])
+        .0
+}
+
+/// Audio rate, platform authenticator and network rtt of a new desktop profile, by the system it
+/// claims. The library gives every desktop 44.1 kHz and an authenticator, which most Windows
+/// computers and every Linux one contradict. Phones keep their template's values.
+/// Tables from ProxyShard/ShardBrowser v2.1.8 (MIT).
+pub(crate) fn randomize_device_claims(payload: &mut serde_json::Map<String, Value>) {
+    if runtime::claims_mobile(payload) {
+        return;
+    }
+    let text = |block: &str, key: &str| {
+        payload
+            .get(block)
+            .and_then(|b| b.get(key))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+    };
+    // The default output device's rate; Windows Hello, Touch ID or iCloud Keychain.
+    let (rates, authenticator): (&Weighted<u32>, &Weighted<bool>) =
+        match text("navigator", "platform") {
+            "Windows" => (&[(48000, 76), (44100, 24)], &[(true, 90), (false, 10)]),
+            "macOS" if text("webgl", "renderer").contains("Apple") => {
+                (&[(48000, 60), (44100, 40)], &[(true, 98), (false, 2)])
+            }
+            "macOS" => (&[(44100, 75), (48000, 25)], &[(true, 98), (false, 2)]),
+            "Linux" => (&[(48000, 80), (44100, 20)], &[(false, 100)]),
+            _ => return,
+        };
+    for (block, key, value) in [
+        ("audio", "sample_rate", Value::from(pick_weighted(rates))),
+        ("webauthn", "uvpa", pick_weighted(authenticator).into()),
+    ] {
+        let block = payload
+            .entry(block)
+            .or_insert_with(|| Value::Object(Default::default()));
+        if let Some(block) = block.as_object_mut() {
+            block.insert(key.into(), value);
+        }
+    }
+    // Chrome rounds rtt to 50 ms. Not every template claims a connection.
+    if let Some(connection) = payload
+        .get_mut("connection")
+        .and_then(|c| c.as_object_mut())
+    {
+        let rtt = pick_weighted(&[(50, 45), (100, 40), (150, 15)]);
+        connection.insert("rtt_msec".into(), rtt.into());
+    }
+}
+
+#[cfg(test)]
+mod device_claims_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn config(platform: &str, renderer: &str) -> serde_json::Map<String, Value> {
+        serde_json::json!({
+            "navigator": { "platform": platform },
+            "webgl": { "renderer": renderer },
+            "audio": { "sample_rate": 1, "base_latency": 0.01 },
+            "webauthn": { "uvpa": true },
+            "connection": { "rtt_msec": 1, "downlink_mbps": 10 }
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    /// Every value 400 draws give for one field.
+    fn drawn(platform: &str, renderer: &str, pointer: &str) -> BTreeSet<String> {
+        (0..400)
+            .map(|_| {
+                let mut config = config(platform, renderer);
+                randomize_device_claims(&mut config);
+                assert_eq!(config["audio"]["base_latency"], 0.01);
+                assert_eq!(config["connection"]["downlink_mbps"], 10);
+                Value::Object(config).pointer(pointer).unwrap().to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_desktop_profile_draws_what_its_system_can_report() {
+        let set = |values: &[&str]| values.iter().map(|v| v.to_string()).collect();
+        let rates: BTreeSet<String> = set(&["44100", "48000"]);
+        for (platform, renderer) in [
+            ("Windows", "NVIDIA"),
+            ("macOS", "Apple M1"),
+            ("macOS", "Intel"),
+            ("Linux", "Mesa"),
+        ] {
+            assert_eq!(drawn(platform, renderer, "/audio/sample_rate"), rates);
+        }
+        assert_eq!(
+            drawn("Windows", "NVIDIA", "/webauthn/uvpa"),
+            set(&["false", "true"])
+        );
+        // Chrome has no platform authenticator on Linux.
+        assert_eq!(drawn("Linux", "Mesa", "/webauthn/uvpa"), set(&["false"]));
+        assert_eq!(
+            drawn("Windows", "NVIDIA", "/connection/rtt_msec"),
+            set(&["100", "150", "50"])
+        );
+    }
+
+    #[test]
+    fn a_new_profile_goes_through_the_draw() {
+        let mut linux = config("Linux", "Mesa");
+        enrich_new_config(None, &mut linux);
+        assert_eq!(linux["webauthn"]["uvpa"], false);
+    }
+
+    #[test]
+    fn weights_decide_how_often_a_value_is_drawn() {
+        let hits = (0..4000)
+            .filter(|_| pick_weighted(&[(true, 90), (false, 10)]))
+            .count();
+        assert!((3400..3800).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn a_phone_and_an_unknown_system_keep_their_values() {
+        let mut phone = config("Linux", "Adreno");
+        phone.insert("client_hints".into(), serde_json::json!({ "mobile": true }));
+        for mut config in [phone, config("ChromeOS", "")] {
+            let before = config.clone();
+            randomize_device_claims(&mut config);
+            assert_eq!(config, before);
+        }
+    }
+
+    #[test]
+    fn a_missing_connection_is_not_invented() {
+        let mut config = config("Windows", "NVIDIA");
+        config.remove("connection");
+        config.remove("audio");
+        randomize_device_claims(&mut config);
+        assert!(!config.contains_key("connection"));
+        assert!(config["audio"]["sample_rate"].is_u64());
+    }
+}
+
 /// Clamp profile.screen to the real display when it's smaller than the FP claim.
 /// A claim the display can hold is kept on every platform: replacing it with
 /// the host's monitor made every profile on one machine report the same screen
@@ -707,13 +862,14 @@ fn profile_save(
     save_profile_core(Some(&window), payload, true)
 }
 
-/// Enrich a new profile in place: platform_version, hardware, screen clamp.
+/// Enrich a new profile in place: platform_version, hardware, device claims, screen clamp.
 pub fn enrich_new_config(
     window: Option<&tauri::WebviewWindow>,
     obj: &mut serde_json::Map<String, Value>,
 ) {
     randomize_platform_version(obj);
     randomize_hardware(obj);
+    randomize_device_claims(obj);
     if let Some(w) = window {
         clamp_screen_to_real_display(w, obj);
     }
