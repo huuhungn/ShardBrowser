@@ -148,7 +148,11 @@ pub(crate) fn launcher_config_dir() -> String {
 /// `~/.config` (not `~/.local/share`, where the Node server looked and never found a profile).
 fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> String {
     let var = |k| env(k).filter(|v| !v.is_empty());
-    let home = || var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    let home = || {
+        var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .or_else(|| Some(std::env::home_dir()?.to_string_lossy().into_owned()))
+            .unwrap_or_default()
+    };
     if cfg!(windows) {
         var("APPDATA").unwrap_or_else(|| format!("{}\\AppData\\Roaming", home()))
     } else if cfg!(target_os = "macos") {

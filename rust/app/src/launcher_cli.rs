@@ -177,6 +177,12 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
             .as_str()
             .map_or_else(|| format!("HTTP {}", status.as_u16()), clean));
     }
+    // Another service on this port answers something else: no list is not an empty list.
+    if matches!(command, "profiles" | "running") && !(data.is_array() || data.is_null()) {
+        return Err(format!(
+            "{host} did not answer with a list: is it the Launcher?"
+        ));
+    }
     Ok(data)
 }
 
@@ -234,7 +240,7 @@ fn loopback_base(raw: &str) -> Result<String, String> {
 /// defaults (API on, port 40325).
 fn parse_settings(bytes: &[u8]) -> Result<Settings, String> {
     let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|p| unit([p[0], p[1]])).collect();
+        let units: Vec<u16> = rest.as_chunks().0.iter().map(|p| unit(*p)).collect();
         String::from_utf16_lossy(&units)
     };
     let text = match bytes {
