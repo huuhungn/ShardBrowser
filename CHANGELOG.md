@@ -14,6 +14,8 @@
 - Fixed: the profile list no longer redraws every row each second while a profile runs.
 - Fixed: opening a profile's editor from another place now scrolls to it, and one sentence of the
   restore dialog is no longer always in English.
+- Security: the launcher's windows now have a content security policy: they run only the scripts
+  shipped with the app and talk only to the app itself. (Idea: NEXORA `4fe159e8`.)
 - Changed: the launcher loads only the code and the country flags each window needs, so its
   stylesheet is much smaller, and switching the theme now spreads from the button (a plain switch
   when Windows is set to reduce motion).
