@@ -608,8 +608,10 @@ pub(crate) fn randomize_hardware(payload: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// Weighted pick; the weights of `table` sum to 100.
-fn pick_weighted<T: Copy>(table: &[(T, u32)]) -> T {
+/// Values with their weights, which sum to 100.
+type Weighted<T> = [(T, u32)];
+
+fn pick_weighted<T: Copy>(table: &Weighted<T>) -> T {
     let roll = uuid::Uuid::new_v4().as_u128() % 100;
     let mut seen = 0;
     table
@@ -638,7 +640,7 @@ pub(crate) fn randomize_device_claims(payload: &mut serde_json::Map<String, Valu
             .unwrap_or_default()
     };
     // The default output device's rate; Windows Hello, Touch ID or iCloud Keychain.
-    let (rates, authenticator): (&[(u32, u32)], &[(bool, u32)]) =
+    let (rates, authenticator): (&Weighted<u32>, &Weighted<bool>) =
         match text("navigator", "platform") {
             "Windows" => (&[(48000, 76), (44100, 24)], &[(true, 90), (false, 10)]),
             "macOS" if text("webgl", "renderer").contains("Apple") => {
