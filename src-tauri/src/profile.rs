@@ -1674,6 +1674,23 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_draws_its_own_device_values() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let config = serde_json::json!({
+            "name": "Linux",
+            "navigator": { "platform": "Linux" },
+            "webauthn": { "uvpa": true }
+        });
+        let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
+        save_raw(&mut stored).unwrap();
+        let copy = clone_profile(&stored.meta.id).unwrap();
+        assert_eq!(
+            load_raw(&copy.id).unwrap().config["webauthn"]["uvpa"],
+            false
+        );
+    }
+
+    #[test]
     fn a_launch_is_recorded_and_edits_clones_and_imports_do_not_disturb_it() {
         let (_dir, _config, _lifecycle) = scratch_profiles();
         let id = new_profile("Launched", &[]);

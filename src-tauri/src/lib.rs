@@ -727,6 +727,13 @@ mod device_claims_tests {
     }
 
     #[test]
+    fn a_new_profile_goes_through_the_draw() {
+        let mut linux = config("Linux", "Mesa");
+        enrich_new_config(None, &mut linux);
+        assert_eq!(linux["webauthn"]["uvpa"], false);
+    }
+
+    #[test]
     fn weights_decide_how_often_a_value_is_drawn() {
         let hits = (0..4000)
             .filter(|_| pick_weighted(&[(true, 90), (false, 10)]))
