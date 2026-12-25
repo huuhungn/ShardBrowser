@@ -26,11 +26,14 @@ import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "
  *  `Motion.createPointer` comes back as "wasn't found": the domain is absent
  *  from Schema.getDomains and /json/protocol rather than merely disabled,
  *  which is what keeps it free when nobody uses it. The launcher passes the
- *  same flag. */
+ *  same flag. The last two keep a covered or minimized page answering on a
+ *  busy computer. */
 export const CDP_ARGS: readonly string[] = [
   "--remote-debugging-port=0",
   "--remote-allow-origins=*",
   "--shardx-automation",
+  "--disable-renderer-backgrounding",
+  "--disable-backgrounding-occluded-windows",
 ];
 
 export type WebRtcMode   = "auto" | "block" | "tcp_only";

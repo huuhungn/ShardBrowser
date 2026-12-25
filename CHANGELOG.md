@@ -17,7 +17,8 @@
 - Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
   the popup blocker.
 - Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
-  its window is covered or minimized on a busy computer.
+  its window is covered or minimized on a busy computer. The same goes for the Node and Rust
+  SDKs.
 - Fixed: a cloned profile no longer starts with the running time of its original.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape

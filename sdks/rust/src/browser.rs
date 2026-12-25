@@ -352,6 +352,9 @@ impl Browser {
             // disabled, which is what keeps it free when nobody uses it. The
             // launcher passes the same flag.
             argv.push("--shardx-automation".into());
+            // Keep a covered or minimized page answering on a busy computer.
+            argv.push("--disable-renderer-backgrounding".into());
+            argv.push("--disable-backgrounding-occluded-windows".into());
         }
         if opts.headless {
             argv.push("--headless=new".into());
