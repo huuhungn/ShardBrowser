@@ -69,6 +69,7 @@ try {
   await context.exposeBinding("__painted", (_, url) => void painted.push(url));
   await context.addInitScript(() => {
     if (location.hostname !== "tauri.localhost") return;
+    localStorage.setItem("shardx-star-prompt", "done"); // its dialog covers the sidebar
     document.addEventListener("securitypolicyviolation", (e) =>
       window.__violation(location.href, `${e.violatedDirective} ${e.blockedURI}`));
     const observer = new MutationObserver(() => {
