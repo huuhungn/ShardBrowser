@@ -31,7 +31,8 @@
   opens, and Enter there no longer opens the dialog again.
 - Fixed: when proxies are distributed with some profiles unticked, the number on each profile is
   the proxy it gets. A reload behind the open dialog (a proxy test that ends, a change through the
-  API) no longer ticks them again, which gave them a proxy and moved every later pair.
+  API) no longer ticks them again, which gave them a proxy and moved every later pair. A click on
+  the caption "Apply to" no longer changes the choice below it.
 - Fixed: some twenty-five texts that stayed in English in Vietnamese (updates, setup, proxy import and
   purchase, window sync), and the proxy checkboxes now have names for screen readers.
 
