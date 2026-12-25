@@ -3,12 +3,16 @@ import { DialogModal, Input } from "@proxyshard/shardx-ui-kit";
 import { CopyIcon } from "../../../shared/icons";
 import { CSSelect } from "../../../shared/ui/CSSelect";
 import { useProfile, type ProfileMeta } from "../../../entities/profile";
-import { proxyLastTest, testFailed } from "../../../entities/proxy";
+import { proxyLastTest, testFailed, type ProxyEntry } from "../../../entities/proxy";
 import { useT } from "../../../shared/i18n";
 
 const MAX_COPIES = 100;
 /// A name holds 128 characters; the rest is for the number.
 const MAX_STEM = 122;
+
+/// Entries with one key leave from one exit; `exit_key` in proxy.rs. The
+/// password counts: with some providers it picks the exit.
+const exitKey = (p: ProxyEntry) => JSON.stringify([p.host.toLowerCase(), p.port, p.username, p.password]);
 
 /// Store-gated dialog that copies one profile many times. Renders nothing while closed.
 export function ProfileCopies() {
@@ -35,7 +39,13 @@ function ProfileCopiesDialog({ source }: { source: ProfileMeta }) {
   }, [proxies]);
   const unused = useMemo(() => {
     const bound = new Set(profiles.map((p) => p.proxy_id));
-    return proxies.filter((p) => !bound.has(p.id) && !failed.has(p.id));
+    const taken = new Set(proxies.filter((p) => bound.has(p.id)).map(exitKey));
+    return proxies.filter((p) => {
+      const key = exitKey(p);
+      if (failed.has(p.id) || taken.has(key)) return false;
+      taken.add(key);
+      return true;
+    });
   }, [profiles, proxies, failed]);
   const own = proxies.find((p) => p.id === source.proxy_id);
 

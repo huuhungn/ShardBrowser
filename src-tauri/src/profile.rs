@@ -2,7 +2,7 @@ use crate::last_launch::LastLaunch;
 use crate::store;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -301,12 +301,14 @@ fn strict_profile_records() -> Result<Vec<(PathBuf, StoredProfile)>> {
 }
 
 fn existing_profile_names() -> Result<Vec<(String, String)>> {
-    let mut names = Vec::new();
-    for (_, stored) in strict_profile_records()? {
-        let name = stored_profile_name(&stored).to_string();
-        names.push((stored.meta.id, name));
-    }
-    Ok(names)
+    Ok(names_of(&strict_profile_records()?))
+}
+
+fn names_of(records: &[(PathBuf, StoredProfile)]) -> Vec<(String, String)> {
+    records
+        .iter()
+        .map(|(_, stored)| (stored.meta.id.clone(), stored_profile_name(stored).into()))
+        .collect()
 }
 
 fn ensure_profile_name_available(name: &str, exclude_id: Option<&str>) -> Result<()> {
@@ -930,8 +932,52 @@ pub struct CloneTarget {
 
 /// Copies one profile under each given name and proxy: all of them or none.
 pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
+    clone_many_with(id, targets, save_clone)
+}
+
+/// The dialog offers unused proxies only, but the list it read may be old by
+/// now, so a copy never gets the exit of another profile or copy. The proxy of
+/// the original is the exception: sharing that one is a choice in the dialog.
+fn ensure_proxies_unused(
+    records: &[(PathBuf, StoredProfile)],
+    source: &StoredProfile,
+    targets: &[CloneTarget],
+) -> Result<()> {
+    let own = source.meta.proxy_id.as_deref();
+    let wanted: Vec<&str> = targets
+        .iter()
+        .filter_map(|target| target.proxy_id.as_deref())
+        .filter(|id| Some(*id) != own)
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let proxies = crate::proxy::list()?;
+    let exits: HashMap<&str, _> = proxies
+        .iter()
+        .map(|proxy| (proxy.id.as_str(), proxy.exit_key()))
+        .collect();
+    let mut taken: HashSet<_> = records
+        .iter()
+        .filter_map(|(_, stored)| exits.get(stored.meta.proxy_id.as_deref()?))
+        .collect();
+    for exit in wanted.iter().filter_map(|id| exits.get(id)) {
+        if !taken.insert(exit) {
+            anyhow::bail!(crate::errcode::code("profile.copiesProxyTaken"));
+        }
+    }
+    Ok(())
+}
+
+fn clone_many_with(
+    id: &str,
+    targets: Vec<CloneTarget>,
+    save: impl Fn(StoredProfile, String) -> Result<ProfileMeta>,
+) -> Result<usize> {
     let source = load_raw(id)?;
-    let existing = existing_profile_names()?;
+    let records = strict_profile_records()?;
+    ensure_proxies_unused(&records, &source, &targets)?;
+    let existing = names_of(&records);
     let mut names = Vec::with_capacity(targets.len());
     for target in &targets {
         reserve_batch_name(&existing, &mut names, &target.name)?;
@@ -945,11 +991,13 @@ pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
             crate::location_from_exit(&mut src.config);
         }
         src.meta.proxy_id = target.proxy_id;
-        match save_clone(src, name) {
+        match save(src, name) {
             Ok(copy) => made.push(copy.id),
             Err(error) => {
                 for id in &made {
-                    let _ = path_for(id).map(fs::remove_file);
+                    if let Err(e) = path_for(id).and_then(|path| Ok(fs::remove_file(path)?)) {
+                        eprintln!("[profile] copy {id} of a failed batch is left behind: {e:#}");
+                    }
                 }
                 return Err(error);
             }
@@ -972,7 +1020,8 @@ fn save_clone(mut src: StoredProfile, clone_name: String) -> Result<ProfileMeta>
     // Re-randomize CPU/RAM/platform_version and the device claims so the copy doesn't collide on
     // those axes.
     crate::platform_version::reroll_platform_version(&mut src.config);
-    crate::randomize_hardware(&mut src.config);
+    let model = src.meta.gpu_preset_id.as_deref().unwrap_or("");
+    crate::randomize_hardware_of(&mut src.config, model);
     crate::randomize_device_claims(&mut src.config);
     // Same reasoning for the fingerprint noise: drop the source's seeds so
     // save_raw re-derives fresh ones from new_id, giving the copy its own
@@ -1748,6 +1797,84 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_of_a_mac_draws_cpu_and_memory_its_model_was_sold_with() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let config = serde_json::json!({
+            "_meta": { "gpu_preset_id": "mac-m4-pro-mbp14" },
+            "name": "Mac",
+            "navigator": { "platform": "macOS", "hardware_concurrency": 1, "device_memory": 1 }
+        });
+        let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
+        save_raw(&mut stored).unwrap();
+        let copy = clone_profile(&stored.meta.id).unwrap();
+        let navigator = load_raw(&copy.id).unwrap().config["navigator"].clone();
+        let drawn = (
+            navigator["hardware_concurrency"].as_u64().unwrap(),
+            navigator["device_memory"].as_u64().unwrap(),
+        );
+        assert!([(12, 16), (14, 16), (14, 32)].contains(&drawn), "{drawn:?}");
+    }
+
+    #[test]
+    fn copies_never_share_an_exit_they_were_not_given_on_purpose() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let proxy = |id: &str, kind: &str, host: &str, password: &str| {
+            let entry = serde_json::json!({
+                "id": id, "name": id, "kind": kind, "host": host, "port": 1080,
+                "username": "user", "password": password
+            });
+            crate::proxy::upsert(serde_json::from_value(entry).unwrap()).unwrap();
+        };
+        proxy("own", "socks5", "own.example", "a");
+        proxy("own-twin", "http", "own.example", "a");
+        proxy("free", "socks5", "gate.example", "a");
+        proxy("free-twin", "http", "Gate.example", "a");
+        // With some providers the password picks the exit.
+        proxy("other-session", "socks5", "gate.example", "b");
+        let mut stored: StoredProfile =
+            serde_json::from_value(serde_json::json!({ "name": "Shop" })).unwrap();
+        stored.meta.proxy_id = Some("own".into());
+        save_raw(&mut stored).unwrap();
+        let copy = |proxies: &[&str]| {
+            let targets = proxies.iter().enumerate().map(|(n, proxy)| CloneTarget {
+                name: format!("{} {n}", proxies.join(" ")),
+                proxy_id: Some(proxy.to_string()),
+            });
+            clone_many(&stored.meta.id, targets.collect())
+        };
+
+        for taken in [&["own-twin"][..], &["free", "free-twin"], &["free", "free"]] {
+            let error = copy(taken).unwrap_err().to_string();
+            assert!(error.contains("profile.copiesProxyTaken"), "{error}");
+        }
+        assert_eq!(list_all().unwrap().len(), 1);
+        assert_eq!(copy(&["free", "other-session"]).unwrap(), 2);
+        assert_eq!(copy(&["own", "own"]).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_write_error_halfway_removes_the_copies_already_made() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let id = new_profile("Shop", &[]);
+        let target = |n: usize| CloneTarget {
+            name: format!("Shop {n}"),
+            proxy_id: None,
+        };
+        let error = clone_many_with(&id, (1..=3).map(target).collect(), |src, name| {
+            if name == "Shop 3" {
+                assert_eq!(list_all().unwrap().len(), 3);
+                anyhow::bail!("disk full");
+            }
+            save_clone(src, name)
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "disk full");
+        let left = list_all().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, id);
+    }
+
+    #[test]
     fn many_copies_get_their_own_name_proxy_and_device_or_none_is_made() {
         let (_dir, _config, _lifecycle) = scratch_profiles();
         let config = serde_json::json!({
@@ -1759,6 +1886,7 @@ mod tests {
         stored.meta.tags = vec!["vip".into()];
         // How the API stores "no proxy".
         stored.meta.proxy_id = Some(String::new());
+        stored.meta.total_runtime_ms = 9_000;
         save_raw(&mut stored).unwrap();
         let id = stored.meta.id;
         let target = |name: &str, proxy: Option<&str>| CloneTarget {
@@ -1784,6 +1912,8 @@ mod tests {
         assert_eq!(copy("Shop 1").proxy_id.as_deref(), Some("p1"));
         assert_eq!(copy("Shop 2").proxy_id, None);
         assert_eq!(copy("Shop 2").tags, ["vip"]);
+        assert_eq!(copy("Shop").total_runtime_ms, 9_000);
+        assert_eq!(copy("Shop 2").total_runtime_ms, 0);
         // One fingerprint shared by all copies would link them to each other.
         let noise = |name: &str| load_raw(&copy(name).id).unwrap().config["noise"].clone();
         assert_ne!(noise("Shop 1"), noise("Shop 2"));
