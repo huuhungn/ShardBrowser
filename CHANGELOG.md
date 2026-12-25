@@ -33,6 +33,8 @@
   the proxy it gets.
 - Fixed: some twenty-five texts that stayed in English in Vietnamese (updates, setup, proxy import and
   purchase, window sync), and the proxy checkboxes now have names for screen readers.
+- Fixed: on Linux and macOS, a profile whose proxy could not be located no longer starts with the
+  computer's own time zone and language; it gets UTC and en-US.
 
 ## v2.16.0
 
