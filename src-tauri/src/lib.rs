@@ -440,7 +440,7 @@ fn profile_validate_name(name: String, id: Option<String>) -> Result<String, Str
 }
 
 /// Recover library fingerprint id by matching webgl.renderer (+ screen if ambiguous).
-fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Option<String> {
+pub(crate) fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Option<String> {
     let renderer = config.get("webgl")?.get("renderer")?.as_str()?;
     let scr = config.get("screen");
     let sw = scr.and_then(|s| s.get("width")).and_then(|v| v.as_i64());

@@ -921,7 +921,24 @@ pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
         .and_then(|v| v.as_str())
         .unwrap_or("profile");
     let clone_name = next_available_clone_name(old_name)?;
-    save_clone(src, clone_name)
+    let model = mac_model(&src);
+    save_clone(src, clone_name, &model)
+}
+
+/// The library template of a macOS profile, or "" for another system. The
+/// config decides: a profile made through the API has no template id, and one
+/// whose config the API replaced still has the old id.
+fn mac_model(stored: &StoredProfile) -> String {
+    let platform = stored
+        .config
+        .get("navigator")
+        .and_then(|n| n.get("platform"));
+    if platform.and_then(|p| p.as_str()) != Some("macOS") {
+        return String::new();
+    }
+    crate::infer_gpu_preset_id(&stored.config)
+        .or_else(|| stored.meta.gpu_preset_id.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Deserialize)]
@@ -932,7 +949,9 @@ pub struct CloneTarget {
 
 /// Copies one profile under each given name and proxy: all of them or none.
 pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
-    clone_many_with(id, targets, save_clone)
+    let source = load_raw(id)?;
+    let model = mac_model(&source);
+    clone_many_with(source, targets, |src, name| save_clone(src, name, &model))
 }
 
 /// The dialog offers unused proxies only, but the list it read may be old by
@@ -970,11 +989,10 @@ fn ensure_proxies_unused(
 }
 
 fn clone_many_with(
-    id: &str,
+    source: StoredProfile,
     targets: Vec<CloneTarget>,
     save: impl Fn(StoredProfile, String) -> Result<ProfileMeta>,
 ) -> Result<usize> {
-    let source = load_raw(id)?;
     let records = strict_profile_records()?;
     ensure_proxies_unused(&records, &source, &targets)?;
     let existing = names_of(&records);
@@ -1006,7 +1024,7 @@ fn clone_many_with(
     Ok(made.len())
 }
 
-fn save_clone(mut src: StoredProfile, clone_name: String) -> Result<ProfileMeta> {
+fn save_clone(mut src: StoredProfile, clone_name: String, model: &str) -> Result<ProfileMeta> {
     // Set here, not left for the save to draw: a save that sees no id re-reads
     // every profile for the spelling of its tags, and these are ours already.
     src.meta.id = uuid::Uuid::new_v4().to_string();
@@ -1020,7 +1038,6 @@ fn save_clone(mut src: StoredProfile, clone_name: String) -> Result<ProfileMeta>
     // Re-randomize CPU/RAM/platform_version and the device claims so the copy doesn't collide on
     // those axes.
     crate::platform_version::reroll_platform_version(&mut src.config);
-    let model = src.meta.gpu_preset_id.as_deref().unwrap_or("");
     crate::randomize_hardware_of(&mut src.config, model);
     crate::randomize_device_claims(&mut src.config);
     // Same reasoning for the fingerprint noise: drop the source's seeds so
@@ -1799,20 +1816,56 @@ mod tests {
     #[test]
     fn a_copy_of_a_mac_draws_cpu_and_memory_its_model_was_sold_with() {
         let (_dir, _config, _lifecycle) = scratch_profiles();
-        let config = serde_json::json!({
-            "_meta": { "gpu_preset_id": "mac-m4-pro-mbp14" },
-            "name": "Mac",
-            "navigator": { "platform": "macOS", "hardware_concurrency": 1, "device_memory": 1 }
-        });
-        let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
-        save_raw(&mut stored).unwrap();
-        let copy = clone_profile(&stored.meta.id).unwrap();
-        let navigator = load_raw(&copy.id).unwrap().config["navigator"].clone();
-        let drawn = (
-            navigator["hardware_concurrency"].as_u64().unwrap(),
-            navigator["device_memory"].as_u64().unwrap(),
-        );
-        assert!([(12, 16), (14, 16), (14, 32)].contains(&drawn), "{drawn:?}");
+        let library = r#"{"webgl":{"renderer":"Apple M4 Pro"}}"#;
+        crate::fingerprints::import(library, Some("mac-m4-pro-mbp14".into())).unwrap();
+        // The CPU and memory of one copy made each way; the source claims 1 and 1.
+        let drawn = |template: Option<&str>, platform: &str, renderer: &str| {
+            let config = serde_json::json!({
+                "_meta": { "gpu_preset_id": template },
+                "name": uuid::Uuid::new_v4().to_string(),
+                "webgl": { "renderer": renderer },
+                "navigator": { "platform": platform, "hardware_concurrency": 1, "device_memory": 1 }
+            });
+            let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
+            save_raw(&mut stored).unwrap();
+            let id = stored.meta.id;
+            let batch = vec![CloneTarget {
+                name: format!("copy of {id}"),
+                proxy_id: None,
+            }];
+            assert_eq!(clone_many(&id, batch).unwrap(), 1);
+            clone_profile(&id).unwrap();
+            list_all()
+                .unwrap()
+                .iter()
+                .filter(|p| p.name.contains(&id) || p.name.ends_with("(copy)"))
+                .map(|p| {
+                    let navigator = load_raw(&p.id).unwrap().config["navigator"].clone();
+                    delete(&p.id).unwrap();
+                    let read = |key: &str| navigator[key].as_u64().unwrap();
+                    (read("hardware_concurrency"), read("device_memory"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let sold = [(12, 16), (14, 16), (14, 32)];
+        for (template, renderer) in [
+            (Some("mac-m4-pro-mbp14"), "not in the library"),
+            // Made through the API, which stores no template id.
+            (None, "Apple M4 Pro"),
+            // The API replaced the config of a profile made from an M1 Max.
+            (Some("mac-m1-max-mbp14"), "Apple M4 Pro"),
+        ] {
+            let copies = drawn(template, "macOS", renderer);
+            assert_eq!(copies.len(), 2);
+            assert!(copies.iter().all(|c| sold.contains(c)), "{copies:?}");
+        }
+        // Another system never gets the hardware of the Mac it once was.
+        let old = Some("mac-m3-pro-mbp14");
+        assert_eq!(drawn(old, "Android", "Adreno"), [(1, 1), (1, 1)]);
+        for (cores, _) in drawn(old, "Windows", "NVIDIA") {
+            assert_eq!(cores % 2, 0, "{cores} is no count of a Windows computer");
+            assert_ne!(cores, 1);
+        }
     }
 
     #[test]
@@ -1860,12 +1913,13 @@ mod tests {
             name: format!("Shop {n}"),
             proxy_id: None,
         };
-        let error = clone_many_with(&id, (1..=3).map(target).collect(), |src, name| {
+        let source = load_raw(&id).unwrap();
+        let error = clone_many_with(source, (1..=3).map(target).collect(), |src, name| {
             if name == "Shop 3" {
                 assert_eq!(list_all().unwrap().len(), 3);
                 anyhow::bail!("disk full");
             }
-            save_clone(src, name)
+            save_clone(src, name, "")
         })
         .unwrap_err();
         assert_eq!(error.to_string(), "disk full");

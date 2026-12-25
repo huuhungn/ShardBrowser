@@ -15,7 +15,8 @@
 - Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
   macOS profile now gets newly drawn CPU and memory too.
 - Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer
-  again instead of assuming 16 GB. A 32 GB computer counts as 32 GB, not 16.
+  again instead of assuming 16 GB. On Windows and Linux a 32 GB computer now counts as 32 GB and
+  not 16, and a 16 GB one as 16 GB and not 8.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
   and give the focus back to the button that opened them. Row menus work with the arrow keys,
