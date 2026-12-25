@@ -11,6 +11,11 @@ test("CDP launches unlock the Motion domain", () => {
   assert.ok(CDP_ARGS.includes("--remote-debugging-port=0"));
 });
 
+test("CDP launches keep a hidden page answering", () => {
+  assert.ok(CDP_ARGS.includes("--disable-renderer-backgrounding"));
+  assert.ok(CDP_ARGS.includes("--disable-backgrounding-occluded-windows"));
+});
+
 test("desktop Linux is claimed by its platform, Android is not", () => {
   const linux = new Profile({ navigator: { platform: "Linux x86_64" } });
   assert.equal(linux.claimsLinuxDesktop, true);
