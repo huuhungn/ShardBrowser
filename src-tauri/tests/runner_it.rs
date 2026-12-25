@@ -357,6 +357,75 @@ async fn a_run_works_across_tabs_and_the_first_one_keeps_its_state() {
     );
 }
 
+/// A run changes tabs while the operator works in another program: its window
+/// must not come up, and the tab must still act as the one on screen.
+#[tokio::test]
+async fn changing_tabs_leaves_a_minimized_window_down() {
+    let (_fixture_dir, url) = fixture_url();
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+    let profile_id = "it-runner-minimized";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+    let window = |tab: String| async move {
+        cdp::browser_call(
+            profile_id,
+            "Browser.getWindowForTarget",
+            json!({ "targetId": tab }),
+        )
+        .await
+        .expect("the tab has a window")
+    };
+    let first = cdp::current_tab(profile_id).expect("a tab");
+    cdp::browser_call(
+        profile_id,
+        "Browser.setWindowBounds",
+        json!({ "windowId": window(first.clone()).await["windowId"],
+            "bounds": { "windowState": "minimized" } }),
+    )
+    .await
+    .expect("minimize the window");
+
+    let p = project(vec![
+        block("open", "openTab", json!({ "url": url })),
+        block("back", "switchTab", json!({ "urlContains": "fixture" })),
+        block(
+            "name",
+            "type",
+            json!({ "selector": "#name", "text": "ann" }),
+        ),
+        block("go", "click", json!({ "selector": "#go" })),
+        block(
+            "check",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+    ]);
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+    let ended_on = cdp::current_tab(profile_id);
+    let state = window(first.clone()).await["bounds"]["windowState"].clone();
+    // A page that is not on screen draws no frames, so this would never answer.
+    let drawn = cdp::page_call(
+        profile_id,
+        "Runtime.evaluate",
+        json!({ "awaitPromise": true, "returnByValue": true, "expression":
+            "Promise.race([new Promise(r => requestAnimationFrame(() => r(document.visibilityState))), \
+             new Promise(r => setTimeout(() => r('no frame'), 5000))])" }),
+    )
+    .await;
+    cdp::detach(profile_id);
+
+    assert!(report.ok, "{report:?}");
+    assert_eq!(ended_on, Some(first));
+    assert_eq!(state, "minimized");
+    assert_eq!(drawn.unwrap()["result"]["value"], "visible");
+}
+
 /// The new primitives against a real page: choose a dropdown option, press
 /// Enter inside a form, and scroll an element into view. Each is proven by the
 /// page's own reaction -- the change event's echo, the form's submit handler --
