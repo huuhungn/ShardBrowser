@@ -21,6 +21,7 @@ import {
   type RunReport,
 } from "../../entities/automation";
 import { useProfile } from "../../entities/profile";
+import { ScheduleCard } from "./ScheduleCard";
 import { useT } from "../../shared/i18n";
 import { safeUiError } from "../../shared/lib/utils";
 
@@ -385,7 +386,7 @@ function Editor({ project }: { project: Project }) {
             onChange={setRunProfile}
             isSearchable={profiles.length > 8}
             options={[
-              { value: "", label: t("automation.param.pickARunningProfile") },
+              { value: "", label: t("automation.param.pickAProfile") },
               ...profiles.map((p) => ({ value: p.id, label: p.name })),
             ]}
           />
@@ -402,6 +403,8 @@ function Editor({ project }: { project: Project }) {
           {t("automation.runHelp")}
         </p>
       </div>
+
+      <ScheduleCard project={project} />
 
       <div className="overflow-hidden rounded-12 bg-bg-white-0 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
         {project.blocks.map((b, i) => (
@@ -511,6 +514,11 @@ export function AutomationPage() {
                     title={p.name || t("common.edit")}
                   >
                     {p.name || t("automation.untitled")}
+                    {p.run.schedule?.enabled && (
+                      <span className="ml-2 text-paragraph-xs text-text-soft-400">
+                        {t("automation.schedule.badge", { at: p.run.schedule.at })}
+                      </span>
+                    )}
                   </div>
                   <div className="min-w-0 truncate text-paragraph-xs text-text-sub-600" title={p.notes}>
                     {p.notes}

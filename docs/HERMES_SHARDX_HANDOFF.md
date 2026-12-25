@@ -551,6 +551,16 @@ and refuses the only tab: closing it closes the browser. A click carries a user
 gesture, or the popup blocker would stop the tab it opens. Recording follows the run into a
 tab, but misses what a popup requested before `waitForNewTab` took it.
 
+**Schedules (`run.schedule`).** `{enabled, profile_id, at: "HH:MM", days,
+every_minutes}` in the computer's local time; `days` counts from Sunday = 0 and
+an empty list means every day, `every_minutes: 0` means once a day and any other
+value repeats until midnight. The launcher has to be running. A time that passed
+more than five minutes ago is skipped, not caught up. A scheduled run waits for
+its turn in a profile, and closes the browser only when it opened it. Copies,
+exports and imports drop the schedule, so a project never starts running on
+another computer unasked. `POST /automation/run` answers 409 while another run
+has the profile.
+
 **HTTP (`httpOpen`, `httpRequest`, `httpClose`).** Calls go out through the
 profile's own proxy. This is the one to be careful with: a client built with a
 proxy that silently failed to apply behaves identically in every unit test and

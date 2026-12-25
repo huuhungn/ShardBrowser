@@ -18,6 +18,12 @@
   the popup blocker.
 - Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
   its window is covered or minimized on a busy computer.
+- Added: an automation can run by itself on a schedule: a start time, the days of the week, and
+  once a day or every so often until midnight. It runs while the launcher is open, also in the
+  tray, opens a closed profile for the run and closes it after. (Idea: upstream issue #220.)
+- Fixed: Run on the Automation page now opens a closed profile itself. It could only use profiles
+  started through the API before, because one opened from the list has no debugging port.
+- Fixed: two automations no longer run in one profile at the same time; the second is refused.
 - Fixed: a cloned profile no longer starts with the running time of its original.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
