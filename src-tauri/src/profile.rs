@@ -359,25 +359,36 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
                 serde_json::json!({ "restore_session": restore }),
             );
         }
-        let normalized = normalize_profile_name(stored_profile_name(stored))?;
-        if existing
-            .iter()
-            .any(|(_, name)| profile_names_collide(&normalized, name))
-            || batch_names
-                .iter()
-                .any(|name| profile_names_collide(&normalized, name))
-        {
-            return Err(profile_error(
-                ProfileErrorKind::NameConflict,
-                crate::errcode::code_with("profile.nameTaken", &[("name", &normalized)]),
-            ));
-        }
+        let normalized =
+            reserve_batch_name(&existing, &mut batch_names, stored_profile_name(stored))?;
         stored
             .config
-            .insert("name".into(), serde_json::Value::String(normalized.clone()));
-        batch_names.push(normalized);
+            .insert("name".into(), serde_json::Value::String(normalized));
     }
     Ok(())
+}
+
+/// The name as it will be stored, once no profile and no earlier entry of the
+/// same batch has it.
+fn reserve_batch_name(
+    existing: &[(String, String)],
+    batch: &mut Vec<String>,
+    name: &str,
+) -> Result<String> {
+    let normalized = normalize_profile_name(name)?;
+    if existing
+        .iter()
+        .map(|(_, name)| name)
+        .chain(batch.iter())
+        .any(|name| profile_names_collide(&normalized, name))
+    {
+        return Err(profile_error(
+            ProfileErrorKind::NameConflict,
+            crate::errcode::code_with("profile.nameTaken", &[("name", &normalized)]),
+        ));
+    }
+    batch.push(normalized.clone());
+    Ok(normalized)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -629,7 +640,10 @@ pub fn list_all() -> Result<Vec<ProfileMeta>> {
             _ => {}
         }
         match (&b.created_at, &a.created_at) {
-            (Some(bv), Some(av)) => bv.cmp(av),
+            // Copies made in one second: "Shop 2" before "Shop 10".
+            (Some(bv), Some(av)) => bv
+                .cmp(av)
+                .then_with(|| (a.name.len(), &a.name).cmp(&(b.name.len(), &b.name))),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a.name.cmp(&b.name),
@@ -898,15 +912,56 @@ pub fn touch_launched(
 }
 
 pub fn clone_profile(id: &str) -> Result<ProfileMeta> {
-    let mut src = load_raw(id)?;
+    let src = load_raw(id)?;
     let old_name = src
         .config
         .get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("profile")
-        .to_string();
-    let clone_name = next_available_clone_name(&old_name)?;
-    src.meta.id.clear();
+        .unwrap_or("profile");
+    let clone_name = next_available_clone_name(old_name)?;
+    save_clone(src, clone_name)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CloneTarget {
+    pub name: String,
+    pub proxy_id: Option<String>,
+}
+
+/// Copies one profile under each given name and proxy: all of them or none.
+pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
+    let source = load_raw(id)?;
+    let existing = existing_profile_names()?;
+    let mut names = Vec::with_capacity(targets.len());
+    for target in &targets {
+        reserve_batch_name(&existing, &mut names, &target.name)?;
+    }
+    let mut made: Vec<String> = Vec::with_capacity(targets.len());
+    for (name, target) in names.into_iter().zip(targets) {
+        let mut src = source.clone();
+        if target.proxy_id != src.meta.proxy_id {
+            // A place set by hand belongs to the exit it was set for.
+            crate::location_from_exit(&mut src.config);
+            src.meta.proxy_id = target.proxy_id;
+        }
+        match save_clone(src, name) {
+            Ok(copy) => made.push(copy.id),
+            Err(error) => {
+                for id in &made {
+                    let _ = path_for(id).map(fs::remove_file);
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(made.len())
+}
+
+fn save_clone(mut src: StoredProfile, clone_name: String) -> Result<ProfileMeta> {
+    // Set here, not left for the save to draw: a save that sees no id re-reads
+    // every profile for the spelling of its tags, and these are ours already.
+    src.meta.id = uuid::Uuid::new_v4().to_string();
+    src.meta.total_runtime_ms = 0;
     src.meta.last_launched_at = None;
     src.meta.last_launch = None;
     src.meta.created_at = None;
@@ -1689,6 +1744,50 @@ mod tests {
             load_raw(&copy.id).unwrap().config["webauthn"]["uvpa"],
             false
         );
+    }
+
+    #[test]
+    fn many_copies_get_their_own_name_proxy_and_device_or_none_is_made() {
+        let (_dir, _config, _lifecycle) = scratch_profiles();
+        let config = serde_json::json!({
+            "name": "Shop",
+            "timezone": "Europe/Berlin",
+            "noise": { "canvas": { "seed": 7 } }
+        });
+        let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
+        stored.meta.tags = vec!["vip".into()];
+        save_raw(&mut stored).unwrap();
+        let id = stored.meta.id;
+        let target = |name: &str, proxy: Option<&str>| CloneTarget {
+            name: name.into(),
+            proxy_id: proxy.map(String::from),
+        };
+
+        // A name taken by a profile, or twice in the batch, creates nothing.
+        for clash in ["SHOP", "shop 1"] {
+            let batch = vec![target("Shop 1", None), target(clash, None)];
+            let error = clone_many(&id, batch).unwrap_err();
+            assert!(matches!(
+                profile_error_kind(&error),
+                Some(ProfileErrorKind::NameConflict)
+            ));
+            assert_eq!(list_all().unwrap().len(), 1);
+        }
+
+        let batch = vec![target("Shop 1", Some("p1")), target("Shop 2", None)];
+        assert_eq!(clone_many(&id, batch).unwrap(), 2);
+        let all = list_all().unwrap();
+        let copy = |name: &str| all.iter().find(|p| p.name == name).unwrap();
+        assert_eq!(copy("Shop 1").proxy_id.as_deref(), Some("p1"));
+        assert_eq!(copy("Shop 2").proxy_id, None);
+        assert_eq!(copy("Shop 2").tags, ["vip"]);
+        // One fingerprint shared by all copies would link them to each other.
+        let noise = |name: &str| load_raw(&copy(name).id).unwrap().config["noise"].clone();
+        assert_ne!(noise("Shop 1"), noise("Shop 2"));
+        // Another exit does not keep the place set for the first one.
+        let zone = |name: &str| load_raw(&copy(name).id).unwrap().config["timezone"].clone();
+        assert_eq!(zone("Shop 1"), "auto");
+        assert_eq!(zone("Shop 2"), "Europe/Berlin");
     }
 
     #[test]

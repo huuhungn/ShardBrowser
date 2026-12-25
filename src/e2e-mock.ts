@@ -540,6 +540,14 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       }
       return saved;
     }
+    case "profile_clone_many": {
+      const { id, targets } = payload as { id: string; targets: { name: string; proxy_id: string | null }[] };
+      if (targets.some((c) => profiles.some((p) => same(p.name, c.name)))) throw new Error("fixture name taken");
+      const source = profiles.find((p) => p.id === id)!;
+      for (const c of targets) profiles.push({ ...source, ...c, id: `profile-created-${++createdProfiles}`, pinned: false });
+      document.documentElement.dataset.e2eCopies = JSON.stringify(targets);
+      return targets.length;
+    }
     case "profile_delete": {
       count("ProfileDeletes");
       const at = profiles.findIndex((p) => p.id === (payload as { id?: string } | undefined)?.id);

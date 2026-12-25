@@ -6,7 +6,12 @@
   card or an action by typing. Enter starts or stops a profile, `Ctrl+Enter` opens its editor.
   It searches in English and Vietnamese at once.
 - Added: clicking a column title in the profile list sorts by it: ascending, descending, then
-  the default order. Pinned profiles stay on top. (Idea: upstream issue #255.)
+  the default order. Pinned profiles stay on top. (Idea: upstream issue #255.) The proxy list
+  sorts the same way, by speed too.
+- Added: "Make several copies…" in a profile's menu makes up to 100 profiles from one, numbered,
+  with newly drawn CPU, memory and noise seeds and, if wanted, a different unused proxy each,
+  whose time zone, language and location it then follows.
+- Fixed: a cloned profile no longer starts with the running time of its original.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
   and give the focus back to the button that opened them. Row menus work with the arrow keys,
@@ -14,11 +19,16 @@
 - Fixed: the profile list no longer redraws every row each second while a profile runs.
 - Fixed: opening a profile's editor from another place now scrolls to it, and one sentence of the
   restore dialog is no longer always in English.
+- Fixed: with a data folder deep enough to push a profile past 120 characters, sites that keep
+  data through a service worker failed on Windows with "Unexpected internal error". (Limit found
+  in upstream PR #264.)
 - Security: the launcher's windows now have a content security policy: they run only the scripts
   shipped with the app and talk only to the app itself. (Idea: NEXORA `4fe159e8`.)
 - Changed: the launcher loads only the code and the country flags each window needs, so its
   stylesheet is much smaller, and switching the theme now spreads from the button (a plain switch
   when Windows is set to reduce motion).
+- Fixed: the name field of the new-folder dialog has the cursor when the dialog
+  opens, and Enter there no longer opens the dialog again.
 
 ## v2.16.0
 

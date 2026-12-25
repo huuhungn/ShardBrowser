@@ -142,6 +142,19 @@ test("a dialog takes the focus, keeps it and gives it back", async ({ page }) =>
   await expect(more).toBeFocused();
 });
 
+test("a new folder is typed and made with Enter, which does not open the dialog again", async ({ page }) => {
+  await open(page);
+  const add = page.getByRole("button", { name: "Create a new folder" });
+  await add.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Folder name")).toBeFocused();
+  await page.keyboard.type("Shops");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^Shops/ })).toBeVisible();
+  await expect(add).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+});
+
 test("column titles sort the profiles: up, down, then the default order", async ({ page }) => {
   // "Last run" is only shown on a wide window.
   await page.setViewportSize({ width: 1500, height: 839 });
@@ -176,4 +189,59 @@ test("Escape in a searchable list closes the list, not the dialog around it", as
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("proxy column titles sort the list the same way", async ({ page }) => {
+  await open(page, "/?e2e=proxy-picks");
+  await page.getByRole("button", { name: "Proxies" }).click();
+  const names = () => page.locator(".p-cols .name-main").allTextContents();
+  await expect(page.getByText("Dead Proxy")).toBeVisible();
+  const added = await names();
+  await page.getByRole("button", { name: "Sort by Name" }).click();
+  expect(await names()).toEqual([...added].sort());
+  await page.getByRole("button", { name: /^Name, sorted ascending/ }).click();
+  expect(await names()).toEqual([...added].sort().reverse());
+  // Failed and untested proxies have no speed: last in both directions.
+  await page.getByRole("button", { name: "Sort by Test result" }).click();
+  expect((await names()).slice(0, 3).every((n) => n.startsWith("Good"))).toBe(true);
+  await page.getByRole("button", { name: /^Test result, sorted ascending/ }).click();
+  expect((await names()).slice(0, 3).every((n) => n.startsWith("Good"))).toBe(true);
+  await page.getByRole("button", { name: /^Test result, sorted descending/ }).click();
+  expect(await names()).toEqual(added);
+});
+
+test("one profile becomes many, each with its own name and unused proxy", async ({ page }) => {
+  await open(page, "/?e2e=proxy-picks");
+  await page.getByRole("button", { name: `More actions for profile ${ALPHA}` }).click();
+  await page.getByRole("menuitem", { name: "Make several copies…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("How many")).toBeFocused();
+  await dialog.getByLabel("Name").fill("Shop");
+  await dialog.getByLabel("How many").fill("101");
+  await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+
+  await dialog.getByLabel("How many").fill("7");
+  await dialog.getByRole("combobox").click();
+  await page.getByRole("option", { name: "A different unused proxy for each (5 unused)" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Only 5 proxies are unused");
+  await expect(dialog.getByRole("button", { name: "Create 7" })).toBeDisabled();
+
+  // The failed proxy is not among them.
+  await dialog.getByLabel("How many").fill("3");
+  await expect(dialog.getByText("Shop 1 … Shop 3")).toBeVisible();
+  await dialog.getByLabel("How many").press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Created 3 profiles")).toBeVisible();
+  // Enter closed the dialog; it must not go on to press the button behind it.
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator(".name-main", { hasText: /^Shop [123]$/ })).toHaveCount(3);
+  const made = JSON.parse((await page.locator("html").getAttribute("data-e2e-copies"))!) as { name: string; proxy_id: string }[];
+  expect(made.map((c) => c.proxy_id)).toEqual(["pick-new-1", "pick-new-2", "pick-ok-1"]);
+
+  // The next round goes on from the names that are taken.
+  await page.getByRole("button", { name: `More actions for profile ${ALPHA}` }).click();
+  await page.getByRole("menuitem", { name: "Make several copies…" }).click();
+  await dialog.getByLabel("How many").fill("2");
+  await dialog.getByLabel("Name").fill("shop");
+  await expect(dialog.getByText("shop 4 … shop 5")).toBeVisible();
 });

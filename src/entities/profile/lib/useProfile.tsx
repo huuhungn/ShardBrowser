@@ -8,12 +8,13 @@ import { passphraseModal } from "../../../shared/model/passphrase";
 import { clip } from "../../../shared/lib/clipboard";
 import { readTextFile, fmtBytes, safeUiError } from "../../../shared/lib/utils";
 import { storeBus } from "../../../shared/lib/storeBus";
+import { nextSort, sortRows, type ColumnSort } from "../../../shared/lib/sortRows";
 import { proxyList, type ProxyEntry } from "../../proxy";
 import { fingerprintList, type FingerprintEntry } from "../../fingerprint";
 import { sameTag, useTags } from "../../tag";
 import type { ProfileMeta, ProfileForm } from "../model/types";
 import {
-  profileList, profileGet, profileSave, profileValidateName, profileDelete, profileClone,
+  profileList, profileGet, profileSave, profileValidateName, profileDelete, profileClone, profileCloneMany, type CloneTarget,
   profileSetPin, profileSetLeakCheck, profileSetFolder, profileSetTags, profileBindProxy, profileImport,
   profileCreateFromTemplate, processList, processKill, launch, launchCancel, syncLaunch,
   folderDelete, cookiesExportToFile, cookiesImport,
@@ -46,7 +47,7 @@ export type ProfileFilters = {
 };
 
 export type ProfileSortKey = "name" | "status" | "proxy" | "notes" | "time" | "lastRun";
-export type ProfileSort = { key: ProfileSortKey; desc: boolean };
+export type ProfileSort = ColumnSort<ProfileSortKey>;
 
 export const emptyFilters = (): ProfileFilters => ({ status: "all", country: "", proxy: "all", tag: "" });
 
@@ -85,6 +86,8 @@ export type ProfileStore = {
   /// for the All tab). Cleared in dragleave/drop.
   dropTarget: string | null;
   templatePickerOpen: boolean;
+  /// Profile the "make several copies" dialog is open for.
+  copiesOf: ProfileMeta | null;
   quickEdit: QuickEditTarget | null;
   filters: ProfileFilters;
   /// Column the list is sorted by; null = the launcher's own order.
@@ -106,6 +109,7 @@ export type ProfileStore = {
   setDropTarget: (target: string | null) => void;
   setTemplatePickerOpen: (open: boolean) => void;
   setQuickEdit: (target: QuickEditTarget | null) => void;
+  setCopiesOf: (p: ProfileMeta | null) => void;
   setFolderModal: (target: FolderModalTarget | null) => void;
   setFilters: (f: Partial<ProfileFilters>) => void;
   clearFilters: () => void;
@@ -129,6 +133,8 @@ export type ProfileStore = {
   startStop: (p: ProfileMeta) => Promise<void>;
   remove: (id: string) => Promise<void>;
   cloneProfile: (id: string) => Promise<void>;
+  /** Copies `id` once per target; false (and a toast) when none was made. */
+  cloneMany: (id: string, targets: CloneTarget[]) => Promise<boolean>;
   togglePin: (p: ProfileMeta) => Promise<void>;
   setLeakCheck: (p: ProfileMeta, enabled: boolean) => Promise<void>;
   exportCookies: (p: ProfileMeta) => Promise<void>;
@@ -177,6 +183,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   folderModal: null,
   dropTarget: null,
   templatePickerOpen: false,
+  copiesOf: null,
   quickEdit: null,
   filters: emptyFilters(),
   sort: null,
@@ -308,13 +315,11 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   setDropTarget: (dropTarget) => set({ dropTarget }),
   setTemplatePickerOpen: (templatePickerOpen) => set({ templatePickerOpen }),
   setQuickEdit: (quickEdit) => set({ quickEdit }),
+  setCopiesOf: (copiesOf) => set({ copiesOf }),
   setFolderModal: (folderModal) => set({ folderModal }),
   setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
   clearFilters: () => set({ filters: emptyFilters() }),
-  cycleSort: (key) => {
-    const cur = get().sort;
-    set({ sort: cur?.key !== key ? { key, desc: false } : cur.desc ? null : { key, desc: true } });
-  },
+  cycleSort: (key) => set({ sort: nextSort(get().sort, key) }),
 
   rememberFolder: (f) => {
     const next = get().folderRegistry.includes(f)
@@ -504,6 +509,16 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   cloneProfile: async (id) => {
     try { await profileClone(id); get().reload(); }
     catch (e) { toast.err(safeUiError(e)); }
+  },
+
+  cloneMany: async (id, targets) => {
+    try {
+      const n = await profileCloneMany(id, targets);
+      get().reload();
+      storeBus.emit('profiles');
+      toast.ok(t(n === 1 ? "profile.copiesMadeOne" : "profile.copiesMadeMany", { n }));
+      return true;
+    } catch (e) { toast.err(safeUiError(e)); return false; }
   },
 
   togglePin: async (p) => {
@@ -810,26 +825,17 @@ function sortProfiles(
   if (!sort) return profiles;
   const byId = new Map(proxies.map((p) => [p.id, p]));
   const now = Date.now();
-  const value = (p: ProfileMeta): string | number => {
+  const value = (p: ProfileMeta): string | number | null => {
     switch (sort.key) {
       case "name": return p.name;
       case "notes": return p.notes;
-      case "proxy": return byId.get(p.proxy_id ?? "")?.host ?? "";
+      case "proxy": return byId.get(p.proxy_id ?? "")?.host ?? null;
       case "status": return running[p.id] ? 1 : 2;
-      case "time": return p.total_runtime_ms + (running[p.id] ? now - running[p.id] : 0);
-      case "lastRun": return p.last_launched_at ?? "";
+      case "time": return p.total_runtime_ms + (running[p.id] ? now - running[p.id] : 0) || null;
+      case "lastRun": return p.last_launched_at;
     }
   };
-  const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-  return profiles
-    .map((p) => ({ p, v: value(p) }))
-    .sort((a, b) => {
-      if (a.p.pinned !== b.p.pinned) return a.p.pinned ? -1 : 1;
-      if (!a.v || !b.v) return a.v ? -1 : b.v ? 1 : 0;
-      const d = typeof a.v === "number" ? a.v - (b.v as number) : order.compare(a.v, b.v as string);
-      return sort.desc ? -d : d;
-    })
-    .map((x) => x.p);
+  return sortRows(profiles, value, sort.desc, (p) => p.pinned);
 }
 
 function applyProfileFilters(

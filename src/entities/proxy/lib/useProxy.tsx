@@ -6,6 +6,7 @@ import { toast } from '../../../shared/lib/toast';
 import { clip } from '../../../shared/lib/clipboard';
 import { confirmModal } from '../../../shared/lib/confirm';
 import { storeBus } from '../../../shared/lib/storeBus';
+import { nextSort, sortRows, type ColumnSort } from '../../../shared/lib/sortRows';
 import { fold } from '@proxyshard/shardx-ui-kit';
 import { safeUiError } from '../../../shared/lib/utils';
 import { ProfileMeta } from '../../profile/model/types';
@@ -13,8 +14,46 @@ import { t } from "../../../shared/i18n";
 
 export type ProxyInfoTarget = { proxy: ProxyEntry; anchor: { x: number; y: number } };
 
-/// Shared by the table and by shift-click, so a range covers what is visible.
-export function filterProxies(
+/// Snapshots saved before `status` existed only have the TCP time.
+export const testFailed = (snap: ProxyTestSnapshot) =>
+    (snap.status ?? (snap.tcp_ms != null ? 'working' : 'failed')) === 'failed';
+
+export type ProxySortKey = 'name' | 'kind' | 'host' | 'country' | 'profiles' | 'test';
+
+/// proxy_id → bound-profile count (O(n) tally; n is small).
+export function profileCounts(profiles: ProfileMeta[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const p of profiles) {
+        if (p.proxy_id) out[p.proxy_id] = (out[p.proxy_id] ?? 0) + 1;
+    }
+    return out;
+}
+
+/// The rows as the table shows them. Shared by the table and by shift-click, so
+/// a range covers what is visible.
+export function visibleProxies(
+    s: Pick<ProxyStore, 'proxies' | 'snapshots' | 'search' | 'sort' | 'profiles'>,
+): ProxyEntry[] {
+    const rows = filterProxies(s.proxies, s.snapshots, s.search);
+    const { sort } = s;
+    if (!sort) return rows;
+    const counts = profileCounts(s.profiles);
+    return sortRows(rows, (p) => {
+        const snap = s.snapshots[p.id];
+        switch (sort.key) {
+            case 'name': return p.name;
+            case 'kind': return p.kind;
+            case 'host': return `${p.host}:${p.port}`;
+            // What the cell shows: the tested exit, else the proxy's own label.
+            case 'country': return snap?.country_code || p.country;
+            case 'profiles': return counts[p.id] ?? 0;
+            // By speed; a failed or untested proxy has none and goes last.
+            case 'test': return !snap || testFailed(snap) ? null : snap.tcp_ms;
+        }
+    }, sort.desc);
+}
+
+function filterProxies(
     proxies: ProxyEntry[],
     snapshots: Record<string, ProxyTestSnapshot>,
     search: string,
@@ -63,6 +102,8 @@ export type ProxyStore = {
     bulkOpen: boolean,
     infoFor: ProxyInfoTarget | null,
     search: string,
+    /// Column the list is sorted by; null = the order the proxies were added in.
+    sort: ColumnSort<ProxySortKey> | null,
     /// The bulk "spread these across profiles" dialog.
     distributeOpen: boolean,
     /// Row the last plain click landed on; a shift-click selects the run from it.
@@ -82,6 +123,7 @@ export type ProxyStore = {
     setBulkOpen: (open: boolean) => void,
     setInfoFor: (target: ProxyInfoTarget | null) => void,
     setSearch: (q: string) => void,
+    cycleSort: (key: ProxySortKey) => void,
     setDistributeOpen: (open: boolean) => void,
 
     renameProxy: (id: string, name: string) => Promise<void>,
@@ -106,6 +148,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
     bulkOpen: false,
     infoFor: null,
     search: '',
+    sort: null,
     distributeOpen: false,
     anchorId: null,
     testProxy: async (p: ProxyEntry) => {
@@ -183,7 +226,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
     // Runs over the list as the table orders it. The row you click decides the
     // direction: a ticked one unticks the run, an unticked one ticks it.
     selectRangeTo: (id: string) => {
-        const order = filterProxies(get().proxies, get().snapshots, get().search).map((p) => p.id);
+        const order = visibleProxies(get()).map((p) => p.id);
         const to = order.indexOf(id);
         if (to < 0) return;
         const anchor = get().anchorId;
@@ -208,6 +251,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
     setBulkOpen: (bulkOpen) => set({ bulkOpen }),
     setInfoFor: (infoFor) => set({ infoFor }),
     setSearch: (search) => set({ search }),
+    cycleSort: (key) => set({ sort: nextSort(get().sort, key) }),
     setDistributeOpen: (distributeOpen) => set({ distributeOpen }),
 
     renameProxy: async (id, name) => {

@@ -1,5 +1,6 @@
 import { Select } from "@proxyshard/shardx-ui-kit";
 import type { CSOption } from "../types";
+import { useT } from "../i18n";
 
 /// Generic-typed dropdown — UI-kit Select with non-string value support.
 export function CSSelect<T extends string | number>({
@@ -14,6 +15,7 @@ export function CSSelect<T extends string | number>({
   isSearchable?: boolean;
   searchPlaceholder?: string;
 }) {
+  const t = useT();
   const byKey = new Map(options.map((o) => [String(o.value), o.value]));
   return (
     <Select
@@ -22,7 +24,8 @@ export function CSSelect<T extends string | number>({
       value={String(value)}
       placeholder={placeholder}
       isSearchable={isSearchable}
-      searchPlaceholder={searchPlaceholder}
+      searchPlaceholder={searchPlaceholder ?? t("common.search")}
+      noResultsLabel={t("common.noResults")}
       options={options.map((o) => ({ value: String(o.value), label: o.label }))}
       onChange={(v) => {
         const next = byKey.get(v);

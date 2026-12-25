@@ -17,7 +17,7 @@ import {
 } from "../../../shared/constants";
 import type { ProfileForm, GeoMode, LastLaunch, WebRtcMode } from "../../../entities/profile";
 import type { FingerprintEntry } from "../../../entities/fingerprint";
-import { proxyLastTest, type ProxyEntry } from "../../../entities/proxy";
+import { proxyLastTest, testFailed, type ProxyEntry } from "../../../entities/proxy";
 import { claimsMobile, enrichPicksForPreset } from "../../../entities/profile";
 import { useGpuCompat } from "../../../shared/model/gpuCompat";
 import { IncompatibleWarningModal } from "../../gpu-compat";
@@ -67,8 +67,7 @@ export function InlineEditor({
     let live = true;
     void Promise.all(proxies.slice(0, 40).map(async (p) => {
       const snap = await proxyLastTest(p.id).catch(() => null);
-      const connected = snap && (snap.status ?? (snap.tcp_ms != null ? "working" : "failed")) !== "failed";
-      return { p, rank: !snap ? 1 : connected ? 0 : 2 };
+      return { p, rank: !snap ? 1 : testFailed(snap) ? 2 : 0 };
     })).then((all) => {
       if (live) setQuickPicks(all.filter((x) => x.rank < 2).sort((a, b) => a.rank - b.rank).slice(0, 4).map((x) => x.p));
     });
