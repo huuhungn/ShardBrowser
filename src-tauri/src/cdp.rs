@@ -366,14 +366,18 @@ pub fn current_tab(profile_id: &str) -> Option<String> {
         .map(|(tab, _)| tab.clone())
 }
 
-/// Send page commands to this tab from now on, and show it: a background tab
-/// is throttled and tells its page it is hidden.
+/// Send page commands to this tab from now on. A background tab draws nothing
+/// and tells its page it is hidden, so it is told to act as the one on screen.
+/// Not `Target.activateTarget`: that raises the window over the operator's work.
 pub async fn use_tab(profile_id: &str, tab_id: &str) -> Result<()> {
     let session = get(profile_id).context(crate::errcode::code("cdp.profileNotAttached"))?;
     session.use_tab(tab_id).await?;
-    session
-        .call("Target.activateTarget", json!({ "targetId": tab_id }), None)
-        .await?;
+    page_call(
+        profile_id,
+        "Emulation.setFocusEmulationEnabled",
+        json!({ "enabled": true }),
+    )
+    .await?;
     Ok(())
 }
 
