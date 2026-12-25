@@ -937,6 +937,8 @@ fn mac_model(stored: &StoredProfile) -> String {
         return String::new();
     }
     crate::infer_gpu_preset_id(&stored.config)
+        // The user's own capture of the same chip has no hardware table.
+        .filter(|id| crate::mac_hw_configs(id).is_some())
         .or_else(|| stored.meta.gpu_preset_id.clone())
         .unwrap_or_default()
 }
@@ -1859,12 +1861,15 @@ mod tests {
             assert_eq!(copies.len(), 2);
             assert!(copies.iter().all(|c| sold.contains(c)), "{copies:?}");
         }
-        // Another system never gets the hardware of the Mac it once was.
-        let old = Some("mac-m3-pro-mbp14");
+        // A capture of the user's own that is found before the stock template.
+        crate::fingerprints::import(library, Some("a-capture".into())).unwrap();
+        let copies = drawn(Some("mac-m4-pro-mbp14"), "macOS", "Apple M4 Pro");
+        assert!(copies.iter().all(|c| sold.contains(c)), "{copies:?}");
+        // Another system never gets the hardware of the Mac it once was: always 10 cores here.
+        let old = Some("mac-m1-max-mbp14");
         assert_eq!(drawn(old, "Android", "Adreno"), [(1, 1), (1, 1)]);
         for (cores, _) in drawn(old, "Windows", "NVIDIA") {
-            assert_eq!(cores % 2, 0, "{cores} is no count of a Windows computer");
-            assert_ne!(cores, 1);
+            assert!(cores != 1 && cores != 10, "{cores}");
         }
     }
 

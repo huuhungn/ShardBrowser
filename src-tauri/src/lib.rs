@@ -471,7 +471,7 @@ pub(crate) fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Op
 pub(crate) use platform_version::{randomize_platform_version, settle_platform_version};
 
 /// Realistic (hardware_concurrency, deviceMemory) combos per Mac model id.
-fn mac_hw_configs(model: &str) -> Option<&'static [(u32, u32)]> {
+pub(crate) fn mac_hw_configs(model: &str) -> Option<&'static [(u32, u32)]> {
     Some(match model {
         "mac-m1-air13" | "mac-m1-mbp13" | "mac-m1-imac24" => &[(8, 8), (8, 16)],
         "mac-m1-pro-mbp14" | "mac-m1-pro-mbp16" => &[(8, 16), (10, 16), (10, 32)],
