@@ -56,6 +56,8 @@ const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Runner fixture
 <div style="height:3000px"></div>
 <div id="bottom">bottom</div>
 <div id="late"></div>
+<!-- Opens its tab a moment after the click, the way a sign-in popup does. -->
+<button id="popup" onclick="setTimeout(() => open('popup.html'), 300)">popup</button>
 <script>
   setTimeout(() => { document.getElementById('late').textContent = 'arrived'; }, 400);
   setTimeout(() => {
@@ -139,6 +141,11 @@ fn fixture_url() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().expect("a scratch dir for the fixture page");
     let file = dir.path().join("fixture.html");
     std::fs::write(&file, PAGE).expect("write the fixture page");
+    std::fs::write(
+        dir.path().join("popup.html"),
+        "<!doctype html><title>Popup fixture</title><h1 id=code>4711</h1>",
+    )
+    .expect("write the popup page");
     let url = format!("file:///{}", file.display().to_string().replace('\\', "/"));
     (dir, url)
 }
@@ -252,6 +259,99 @@ async fn the_minimal_blocks_really_drive_a_real_page() {
         Some("hello ann"),
         "the page should show what the run typed and clicked: {:?}",
         report.variables
+    );
+}
+
+/// The flow of an emailed code: read it in a second tab and type it into the
+/// first, which must still be as the run left it.
+#[tokio::test]
+async fn a_run_works_across_tabs_and_the_first_one_keeps_its_state() {
+    let (_fixture_dir, url) = fixture_url();
+    let popup_url = url.replace("fixture.html", "popup.html");
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+    let profile_id = "it-runner-tabs";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+
+    let p = project(vec![
+        block("nav", "navigate", json!({ "url": url })),
+        block(
+            "name",
+            "type",
+            json!({ "selector": "#name", "text": "ann" }),
+        ),
+        block("open", "click", json!({ "selector": "#popup" })),
+        block("wait", "waitForNewTab", json!({})),
+        block(
+            "code",
+            "readText",
+            json!({ "selector": "#code", "into": "code" }),
+        ),
+        block("close", "closeTab", json!({})),
+        block("go", "click", json!({ "selector": "#go" })),
+        block(
+            "kept",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+        // The recording has to follow the run into the tab it opens.
+        block("rec", "recordTraffic", json!({})),
+        block("second", "openTab", json!({ "url": popup_url })),
+        block(
+            "request",
+            "assertRequest",
+            json!({ "urlContains": "popup.html", "mustSucceed": false }),
+        ),
+        block("stop", "stopTraffic", json!({})),
+        block(
+            "back",
+            "switchTab",
+            json!({ "titleContains": "Runner fixture" }),
+        ),
+        block(
+            "still",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+        block("again", "switchTab", json!({ "urlContains": "popup.html" })),
+        block(
+            "there",
+            "assert",
+            json!({ "selector": "#code", "expected": "4711" }),
+        ),
+        block("closeSecond", "closeTab", json!({})),
+        block_continuing("closeLast", "closeTab", json!({})),
+        block(
+            "alive",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+    ]);
+
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+    cdp::detach(profile_id);
+
+    let failed: Vec<_> = report
+        .steps
+        .iter()
+        .filter(|s| s.outcome == runner::StepOutcome::Failed)
+        .collect();
+    assert_eq!(
+        failed.len(),
+        1,
+        "only closing the last tab fails: {report:?}"
+    );
+    assert_eq!(failed[0].block_id, "closeLast");
+    assert_eq!(report.steps.len(), p.blocks.len());
+    assert_eq!(
+        report.variables.get("code").map(String::as_str),
+        Some("4711")
     );
 }
 

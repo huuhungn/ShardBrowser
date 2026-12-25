@@ -11,6 +11,11 @@
 - Added: "Make several copies…" in a profile's menu makes up to 100 profiles from one, numbered,
   with newly drawn CPU, memory and noise seeds and, if wanted, a different unused proxy each,
   whose time zone, language and location it then follows.
+- Added: an automation can work in several tabs: `openTab`, `waitForNewTab` (a popup or a link
+  that opens a tab), `switchTab` by address or title, and `closeTab`. The other tabs keep their
+  page as the run left it. (Idea: upstream issue #182.)
+- Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
+  the popup blocker.
 - Fixed: a cloned profile no longer starts with the running time of its original.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
