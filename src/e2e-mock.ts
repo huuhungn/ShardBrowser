@@ -493,6 +493,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         "fp-ref": { compatible: true, missing_webgl1: [], missing_webgl2: [], missing_webgpu: [], profile_renderer: "Intel UHD 620" },
       };
     case "profile_get": {
+      if (scenario === "profile-gone") throw new Error("fixture profile is gone");
       const id = (payload as { id?: string } | undefined)?.id;
       const profile = profiles.find((entry) => entry.id === id) ?? fixtureProfiles[0];
       return {

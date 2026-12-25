@@ -375,8 +375,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
 
   expand: async (id) => {
     if (get().expanded === id) { set({ expanded: null, draft: null }); return; }
-    const stored = await profileGet(id);
-    set({ draft: fromStored(stored), expanded: id });
+    try {
+      const stored = await profileGet(id);
+      set({ draft: fromStored(stored), expanded: id });
+    } catch (e) { toast.err(safeUiError(e)); }
   },
   showEditor: async (id) => {
     if (get().expanded !== id) await get().expand(id);

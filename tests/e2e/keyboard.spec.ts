@@ -69,11 +69,23 @@ test("Ctrl+Enter shows an editor left open on another page of the list", async (
   await expect(page.getByText("Lost Proxy")).toBeVisible();
   await edit();
   await expect(page.locator(".row-expanded")).toContainText("Shop 24");
+  const name = page.locator(".inline-editor input").first();
+  await name.fill("Not saved yet");
   await page.getByRole("button", { name: "Page 1", exact: true }).click();
   await expect(page.locator(".row-expanded")).toHaveCount(0);
   await edit();
   await expect(page.locator(".row-expanded")).toContainText("Shop 24");
   await expect(page.locator(".inline-editor")).toBeInViewport();
+  await expect(name).toHaveValue("Not saved yet");
+});
+
+test("Ctrl+Enter says so when the profile can no longer be read", async ({ page }) => {
+  await open(page, "/?e2e=profile-gone");
+  await page.keyboard.press("Control+p");
+  await palette(page).fill("vn");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByText("fixture profile is gone")).toBeVisible();
+  await expect(page.locator(".inline-editor")).toHaveCount(0);
 });
 
 test("commands are found without accents and in either language", async ({ page }) => {
