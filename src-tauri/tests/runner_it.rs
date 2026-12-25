@@ -57,7 +57,7 @@ const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Runner fixture
 <div id="bottom">bottom</div>
 <div id="late"></div>
 <!-- Opens its tab a moment after the click, the way a sign-in popup does. -->
-<button id="popup" onclick="setTimeout(() => open('popup.html'), 300)">popup</button>
+<button id="popup" onclick="setTimeout(() => window.open('popup.html'), 300)">popup</button>
 <script>
   setTimeout(() => { document.getElementById('late').textContent = 'arrived'; }, 400);
   setTimeout(() => {
@@ -99,7 +99,9 @@ fn start_engine(page_url: &str) -> Option<Engine> {
 
     let child = Command::new(&binary)
         .arg(format!("--user-data-dir={}", udd.display()))
-        .arg("--remote-debugging-port=0")
+        // The launcher's own switches: without them a covered page, and this
+        // one is off the screen, stops answering on a busy computer.
+        .args(shardx_launcher_lib::cdp_launch_args_for_tests())
         .arg("--no-first-run")
         .arg("--no-default-browser-check")
         // Off-screen rather than headless: headless changes which web APIs
@@ -347,7 +349,7 @@ async fn a_run_works_across_tabs_and_the_first_one_keeps_its_state() {
         1,
         "only closing the last tab fails: {report:?}"
     );
-    assert_eq!(failed[0].block_id, "closeLast");
+    assert_eq!(failed[0].block_id, "closeLast", "{report:?}");
     assert_eq!(report.steps.len(), p.blocks.len());
     assert_eq!(
         report.variables.get("code").map(String::as_str),
@@ -654,36 +656,40 @@ fn start_server() -> Server {
                 break;
             }
             let Ok(mut stream) = stream else { continue };
-            let mut buf = [0u8; 2048];
-            let read = stream.read(&mut buf).unwrap_or(0);
-            let request = String::from_utf8_lossy(&buf[..read]).to_string();
-            let path = request
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/")
-                .to_string();
+            // One thread each: the browser also opens connections it sends nothing on,
+            // and waiting for one of those would leave the real request unanswered.
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_string();
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
 
-            let (status, body) = match path.as_str() {
-                "/api/ok" => ("200 OK", "{\"ok\":true}".to_string()),
-                "/api/broken" => ("500 Internal Server Error", "{\"ok\":false}".to_string()),
-                _ => (
-                    "200 OK",
-                    "<!doctype html><meta charset=\"utf-8\"><title>traffic</title>\
-                         <h1 id=\"title\">ready</h1>\
-                         <script>\
-                           fetch('/api/ok').then(() => { document.title = 'fetched'; });\
-                         </script>"
-                        .to_string(),
-                ),
-            };
+                let (status, body) = match path.as_str() {
+                    "/api/ok" => ("200 OK", "{\"ok\":true}".to_string()),
+                    "/api/broken" => ("500 Internal Server Error", "{\"ok\":false}".to_string()),
+                    _ => (
+                        "200 OK",
+                        "<!doctype html><meta charset=\"utf-8\"><title>traffic</title>\
+                             <h1 id=\"title\">ready</h1>\
+                             <script>\
+                               fetch('/api/ok').then(() => { document.title = 'fetched'; });\
+                             </script>"
+                            .to_string(),
+                    ),
+                };
 
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes());
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
         }
     });
 
@@ -850,7 +856,7 @@ async fn a_request_that_failed_on_the_server_fails_the_assertion() {
         .steps
         .iter()
         .find(|s| s.block_id == "seen")
-        .expect("the assertion should be in the report");
+        .unwrap_or_else(|| panic!("the assertion should be in the report: {report:?}"));
     assert!(
         step.error.as_deref().unwrap_or_default().contains("500"),
         "the error should say what the server answered: {:?}",
