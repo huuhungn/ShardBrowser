@@ -30,7 +30,8 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
   // anyone meaning it. "All profiles" is there for a deliberate re-shuffle.
   const [scope, setScope] = useState<"unbound" | "all">("unbound");
   // The unticked ones: the list reloads behind the dialog, and a reload must not
-  // tick a profile again. A new folder or scope is a new list, all ticked.
+  // tick a profile again. Another folder or scope is a new list, all ticked;
+  // picking the current one again, which the controls report too, is not.
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 
@@ -74,14 +75,15 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
           <CSSelect
             title={t("proxy.profilesFrom")}
             value={folder}
-            onChange={(v) => { setFolder(v); setSkipped(new Set()); }}
+            onChange={(v) => { if (v !== folder) { setFolder(v); setSkipped(new Set()); } }}
             isSearchable={folders.length > 8}
             options={[
               { value: "all", label: t("proxy.everyFolder") },
               ...folders.map((f) => ({ value: f, label: f })),
             ]}
           />
-          <label className="flex flex-col gap-1">
+          {/* Not a label: that would pass a click on the caption to the first button. */}
+          <div className="flex flex-col gap-1">
             <span className="text-label-base font-medium text-text-strong-900">{t("proxy.applyTo")}</span>
             <SegmentControl
               size="small"
@@ -91,9 +93,9 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
                 { value: "unbound", label: t("proxy.withoutAProxy") },
                 { value: "all", label: t("proxy.allProfiles") },
               ]}
-              onChange={(v) => { setScope(v as "unbound" | "all"); setSkipped(new Set()); }}
+              onChange={(v) => { if (v !== scope) { setScope(v as "unbound" | "all"); setSkipped(new Set()); } }}
             />
-          </label>
+          </div>
         </div>
 
         {scope === "all" && boundCount > 0 && (

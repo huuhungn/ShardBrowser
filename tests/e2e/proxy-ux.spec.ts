@@ -163,11 +163,20 @@ test("a reload behind the distribute dialog leaves unticked profiles unticked", 
   const row = (name: string) => dialog.locator("label", { hasText: name });
   await expect(row("Shop 3")).toHaveText("4Shop 3");
 
-  // Another scope is another list: everything on it is ticked.
+  // Another scope is another list: everything on it is ticked. The same one is not,
+  // nor is the same folder, and the caption is no button.
   await row("Shop 1").click();
-  await expect(dialog.getByText("Profiles · 3 of 4")).toBeVisible();
+  await dialog.getByText("Without a proxy", { exact: true }).click();
+  await expect(row("Shop 2")).toHaveText("2Shop 2");
+  await dialog.getByRole("combobox").click();
+  await page.getByRole("option", { name: "every folder" }).click();
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(row("Shop 2")).toHaveText("2Shop 2");
   await dialog.getByText("All profiles", { exact: true }).click();
   await expect(dialog.getByText("Profiles · 5 of 5")).toBeVisible();
+  await row("Shop 1").click();
+  await dialog.getByText("Apply to", { exact: true }).click();
+  await expect(dialog.getByText("Profiles · 4 of 5")).toBeVisible();
   await dialog.getByText("Without a proxy", { exact: true }).click();
   await expect(dialog.getByText("Profiles · 4 of 4")).toBeVisible();
 
