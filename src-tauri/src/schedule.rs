@@ -6,7 +6,7 @@
 
 use crate::automation::Project;
 use crate::errcode;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -178,7 +178,7 @@ fn finished(project_id: &str) {
 /// `ran` holds the local minute each project was last due in.
 fn start_due(unix: std::ops::RangeInclusive<u64>, ran: &mut HashMap<String, u64>) -> Result<()> {
     let minutes = local_minutes(local(unix.start() - 1)?, local(*unix.end())?);
-    for project in crate::automation::list().context("read the automation projects")? {
+    for project in crate::automation::list()? {
         let due = project.run.schedule.as_ref().and_then(|s| {
             let minute = minutes.clone().rev().find(|m| s.is_due(*m))?;
             Some((minute, s.profile_id.clone()))
