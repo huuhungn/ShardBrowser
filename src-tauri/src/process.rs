@@ -7,8 +7,9 @@ use std::time::Instant;
 use tokio::process::Child;
 
 /// How long a browser that was asked to close may take to write its session
-/// before it is killed. A busy computer needs well over five seconds.
-const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+/// before it is killed. A busy computer needs well over five seconds; the MCP
+/// server gives a stop fifteen in all.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Ask the browser at `pid` to close, as clicking its X does. False when it has
 /// no window to ask, as in a headless run. Not `taskkill`: that goes through
@@ -251,6 +252,8 @@ impl Tracker {
                 _ = child.wait() => {}
                 _ = rx.recv() => {
                     stopped = true;
+                    // Read by `is_closing`.
+                    rx.close();
                     #[cfg(unix)]
                     {
                         if let Some(p) = child.id() {
@@ -363,6 +366,15 @@ impl Tracker {
     /// CDP endpoint when the profile was launched with remote debugging.
     pub fn cdp(&self, profile_id: &str) -> Option<CdpInfo> {
         self.inner.lock().ok()?.get(profile_id)?.cdp.clone()
+    }
+
+    /// Whether the profile's browser was told to stop and is on its way out.
+    pub fn is_closing(&self, profile_id: &str) -> bool {
+        self.inner.lock().is_ok_and(|entries| {
+            entries
+                .get(profile_id)
+                .is_some_and(|e| e.killer.is_closed())
+        })
     }
 
     pub fn is_running(&self, profile_id: &str) -> bool {

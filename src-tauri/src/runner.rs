@@ -1931,10 +1931,14 @@ pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<
         crate::process::Tracker::shared()
             .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
             .await?;
-        wait_until_closed(profile_id, Duration::from_secs(30)).await;
+        wait_until_closed(profile_id, CLOSING_LIMIT).await;
     }
     report.map(Some)
 }
+
+/// Longer than any stop: one that has to look the browser up through WMI takes
+/// over a minute on a busy computer.
+const CLOSING_LIMIT: Duration = Duration::from_secs(120);
 
 /// Stopping a browser only asks it to close. The turn is kept until it has, or
 /// the next run would start in a browser that is going away.
@@ -1946,6 +1950,10 @@ async fn wait_until_closed(profile_id: &str, limit: Duration) {
 }
 
 async fn open_if_closed(profile_id: &str) -> Result<Option<crate::launch::LaunchOutcome>> {
+    // One the operator has just stopped is no browser to run in.
+    if crate::process::Tracker::shared().is_closing(profile_id) {
+        wait_until_closed(profile_id, CLOSING_LIMIT).await;
+    }
     if crate::is_profile_running(profile_id) {
         return Ok(None);
     }

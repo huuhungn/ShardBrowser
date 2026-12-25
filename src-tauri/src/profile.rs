@@ -866,7 +866,7 @@ pub(crate) fn remove(id: &str) -> Result<()> {
     }
     // Also wipe per-profile user-data-dir.
     if udd.exists() {
-        fs::remove_dir_all(&udd).with_context(|| {
+        remove_dir_settling(&udd).with_context(|| {
             if config_deleted {
                 crate::errcode::code_with(
                     "profile.configDeletedCleanupFailed",
@@ -881,6 +881,20 @@ pub(crate) fn remove(id: &str) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// Remove a folder a browser has just used: its helper processes let go of
+/// their files a moment after it is gone.
+fn remove_dir_settling(dir: &std::path::Path) -> std::io::Result<()> {
+    for _ in 0..30 {
+        match fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => return Ok(()),
+        }
+    }
+    fs::remove_dir_all(dir)
 }
 
 /// Add `ms` to the persisted total_runtime_ms counter.  Called by the
@@ -1447,6 +1461,30 @@ mod tests {
 
     fn lifecycle_test_guard() -> std::sync::MutexGuard<'static, ()> {
         super::lifecycle_test_guard()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_still_in_use_is_removed_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let used = dir.path().join("used");
+        std::fs::create_dir(&used).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .share_mode(0)
+            .open(used.join("Cookies"))
+            .unwrap();
+        assert!(std::fs::remove_dir_all(&used).is_err(), "it is in use");
+        let lets_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        super::remove_dir_settling(&used).unwrap();
+        lets_go.join().unwrap();
+        assert!(!used.exists());
     }
 
     #[test]
