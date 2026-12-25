@@ -786,7 +786,8 @@ async fn perform(
             let created = cdp::browser_call(
                 profile_id,
                 "Target.createTarget",
-                json!({ "url": "about:blank" }),
+                // In front, it could raise a minimized window.
+                json!({ "url": "about:blank", "background": true }),
             )
             .await?;
             let tab = created
