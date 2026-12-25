@@ -57,6 +57,10 @@ Do not create a release tag until the updater signing secrets are configured.
 The workflow intentionally blocks artifacts that are missing updater
 signatures, but it does not require a PFX or Authenticode certificate.
 
+Both kinds of run also open the built launcher in a real WebView2 window
+(`scripts/check-real-webview.mjs`) and fail when its content security policy
+breaks a window or makes IPC fall back to `postMessage`.
+
 When the custom release workflow is still only on a feature branch, run it from
 that branch explicitly, for example:
 
