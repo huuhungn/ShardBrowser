@@ -405,7 +405,7 @@ pub async fn launch_profile_synced(
 
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.arg(format!("--fingerprint-profile={}", fp_file.display()));
-    cmd.arg(format!("--user-data-dir={}", udd.display()));
+    cmd.arg(format!("--user-data-dir={}", engine_data_dir(&udd)));
 
     // Per-profile window icon. A failure here is cosmetic, never fatal.
     let color = stored.meta.color.clone().filter(|c| !c.trim().is_empty());
@@ -893,6 +893,18 @@ impl Drop for CancelScope {
     fn drop(&mut self) {
         Self::clear(&self.0);
     }
+}
+
+/// The profile folder as the engine gets it. Windows ends a plain path at 260
+/// characters and a site's CacheStorage needs up to 139 of them below this
+/// folder, so a deep one goes in the long form, which has no such end.
+/// (Limit and form measured in upstream PR #264.)
+fn engine_data_dir(udd: &std::path::Path) -> String {
+    let plain = udd.display().to_string();
+    if cfg!(windows) && plain.encode_utf16().count() > 120 && !plain.starts_with(r"\\") {
+        return format!(r"\\?\{}", plain.replace('/', r"\"));
+    }
+    plain
 }
 
 /// The engine switches for the profile-name pill: hidden, or tinted with the
@@ -1652,6 +1664,8 @@ mod window_from_screen_tests {
 
 #[cfg(test)]
 mod launch_option_tests {
+    #[cfg(windows)]
+    use super::engine_data_dir;
     use super::{parse_launch_options, remove_unavailable_custom_fonts};
     use serde_json::json;
 
@@ -1701,6 +1715,21 @@ mod launch_option_tests {
 
         // A non-boolean is a profile authoring mistake, not a silent default.
         assert!(parse_launch_options(Some(json!({"restore_session": "no"}))).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_deep_profile_folder_goes_to_the_engine_in_the_long_form() {
+        use std::path::Path;
+        let at = |chars: usize| format!(r"C:\{}", "d".repeat(chars - 3));
+        assert_eq!(engine_data_dir(Path::new(&at(120))), at(120));
+        assert_eq!(
+            engine_data_dir(Path::new(&at(121))),
+            format!(r"\\?\{}", at(121))
+        );
+        // Already long, or a share: left as it is.
+        let long = format!(r"\\?\{}", at(150));
+        assert_eq!(engine_data_dir(Path::new(&long)), long);
     }
 
     #[test]
