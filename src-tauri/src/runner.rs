@@ -20,7 +20,7 @@ use crate::traffic;
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// How long one step may take before it is called failed. Projects do not
@@ -272,6 +272,10 @@ fn find_close(chars: &[char], from: usize) -> Option<usize> {
 pub fn supported_kinds() -> &'static [&'static str] {
     &[
         "navigate",
+        "openTab",
+        "waitForNewTab",
+        "switchTab",
+        "closeTab",
         "wait",
         "waitForSelector",
         "click",
@@ -319,6 +323,10 @@ fn needs_browser(kind: &str) -> bool {
     matches!(
         kind,
         "navigate"
+            | "openTab"
+            | "waitForNewTab"
+            | "switchTab"
+            | "closeTab"
             | "waitForSelector"
             | "click"
             | "type"
@@ -369,6 +377,19 @@ pub async fn run(
     let started = Instant::now();
     let mut vars = Variables::new(seed);
     let mut state = RunState::default();
+    // Noted before the first step: a click can open its tab before the wait
+    // for it begins.
+    if project
+        .blocks
+        .iter()
+        .any(|b| b.enabled && b.kind == "waitForNewTab")
+    {
+        state.known_tabs = cdp::tabs(profile_id)
+            .await?
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+    }
     let mut steps: VecDeque<StepReport> = VecDeque::new();
     let mut steps_dropped = 0u64;
     let mut stopped_because: Option<String> = None;
@@ -740,6 +761,10 @@ struct RunState {
     /// a step failed, or the project simply forgot one -- does not leave a
     /// logged-in session behind for the next run to inherit.
     http_open: bool,
+    /// Tabs open when the run began, or already taken by one of its steps.
+    known_tabs: HashSet<String>,
+    /// Tabs the run left, oldest first: `closeTab` goes back to the last one.
+    left_tabs: Vec<String>,
 }
 
 async fn perform(
@@ -751,17 +776,105 @@ async fn perform(
     match block.kind.as_str() {
         "navigate" => {
             let url = param_text(block, "url", vars)?;
-            // Subscribe before navigating, or a fast page can load before we
-            // are listening and the step waits out its whole timeout.
-            let watch = cdp::watch(profile_id).context(errcode::code("runner.profileGone"))?;
-            cdp::page_call(profile_id, "Page.navigate", json!({ "url": url }))
-                .await
-                .with_context(|| format!("navigate to {url}"))?;
-            if !watch.until("Page.loadEventFired", STEP_TIMEOUT).await {
-                return Err(anyhow!(
-                    "{}",
-                    errcode::code_with("runner.navigateTimeout", &[("url", &url)])
-                ));
+            navigate(profile_id, &url).await
+        }
+
+        "openTab" => {
+            let created = cdp::browser_call(
+                profile_id,
+                "Target.createTarget",
+                // In front, it could raise a minimized window.
+                json!({ "url": "about:blank", "background": true }),
+            )
+            .await?;
+            let tab = created
+                .get("targetId")
+                .and_then(|v| v.as_str())
+                .context(errcode::code("cdp.attachToPageFailed"))?;
+            go_to_tab(profile_id, tab, state).await?;
+            match optional_text(block, "url", vars) {
+                Some(url) => navigate(profile_id, &url).await,
+                None => Ok(()),
+            }
+        }
+
+        "waitForNewTab" => {
+            let deadline = Instant::now() + STEP_TIMEOUT;
+            loop {
+                let fresh = cdp::tabs(profile_id)
+                    .await?
+                    .into_iter()
+                    .find(|t| !state.known_tabs.contains(&t.id));
+                if let Some(tab) = fresh {
+                    return go_to_tab(profile_id, &tab.id, state).await;
+                }
+                if Instant::now() >= deadline {
+                    return Err(anyhow!(errcode::code_with(
+                        "runner.noNewTab",
+                        &[("seconds", &STEP_TIMEOUT.as_secs().to_string())]
+                    )));
+                }
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+        }
+
+        "switchTab" => {
+            let url = optional_text(block, "urlContains", vars);
+            let title = optional_text(block, "titleContains", vars);
+            if url.is_none() && title.is_none() {
+                return Err(anyhow!(errcode::code("runner.switchTabNeedsMatch")));
+            }
+            let deadline = Instant::now() + STEP_TIMEOUT;
+            loop {
+                let tabs = cdp::tabs(profile_id).await?;
+                let current = cdp::current_tab(profile_id);
+                if let Some(tab) =
+                    pick_tab(&tabs, current.as_deref(), url.as_deref(), title.as_deref())
+                {
+                    return go_to_tab(profile_id, &tab.id, state).await;
+                }
+                if Instant::now() >= deadline {
+                    let wanted: Vec<String> = [url, title].into_iter().flatten().collect();
+                    return Err(anyhow!(errcode::code_with(
+                        "runner.noTabMatched",
+                        &[
+                            ("wanted", &wanted.join(", ")),
+                            ("seconds", &STEP_TIMEOUT.as_secs().to_string())
+                        ]
+                    )));
+                }
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+        }
+
+        "closeTab" => {
+            let current = cdp::current_tab(profile_id).context(errcode::code("cdp.tabClosed"))?;
+            let mut others = cdp::tabs(profile_id).await?;
+            others.retain(|t| t.id != current);
+            state
+                .left_tabs
+                .retain(|id| others.iter().any(|t| &t.id == id));
+            // Closing the last tab closes the browser.
+            let back = state
+                .left_tabs
+                .pop()
+                .or_else(|| others.first().map(|t| t.id.clone()))
+                .context(errcode::code("runner.lastTab"))?;
+            use_tab(profile_id, &back, state).await?;
+            cdp::browser_call(
+                profile_id,
+                "Target.closeTarget",
+                json!({ "targetId": current }),
+            )
+            .await?;
+            // The browser answers before the tab is gone, and the next
+            // switchTab must not find it.
+            let deadline = Instant::now() + STEP_TIMEOUT;
+            while cdp::tabs(profile_id).await?.iter().any(|t| t.id == current) {
+                if Instant::now() >= deadline {
+                    return Err(anyhow!(errcode::code("runner.tabStayedOpen")));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Ok(())
         }
@@ -797,8 +910,10 @@ async fn perform(
             wait_for_selector(profile_id, &selector).await?;
             // Click through the page's own event path rather than synthesising
             // coordinates: an element under a sticky header is still the
-            // element the operator picked.
-            let v = evaluate(
+            // element the operator picked. Sent as a user's gesture, or the
+            // popup blocker stops the tab the click was meant to open.
+            let v = evaluate_as(
+                true,
                 profile_id,
                 &format!(
                     "(() => {{ const el = document.querySelector({}); \
@@ -1353,6 +1468,66 @@ async fn perform(
     }
 }
 
+/// Open a page in the current tab and wait for its load.
+async fn navigate(profile_id: &str, url: &str) -> Result<()> {
+    // Subscribe before navigating, or a fast page can load before we
+    // are listening and the step waits out its whole timeout.
+    let watch = cdp::watch(profile_id).context(errcode::code("runner.profileGone"))?;
+    cdp::page_call(profile_id, "Page.navigate", json!({ "url": url }))
+        .await
+        .with_context(|| format!("navigate to {url}"))?;
+    if !watch.until("Page.loadEventFired", STEP_TIMEOUT).await {
+        return Err(anyhow!(
+            "{}",
+            errcode::code_with("runner.navigateTimeout", &[("url", url)])
+        ));
+    }
+    Ok(())
+}
+
+/// A text parameter the operator may leave out. An empty box is left out.
+fn optional_text(block: &Block, name: &str, vars: &Variables) -> Option<String> {
+    let raw = block.params.get(name)?.as_str()?;
+    Some(vars.expand(raw)).filter(|text| !text.is_empty())
+}
+
+/// The tab that matches every part given. Another tab wins over the current
+/// one: a step that switches tabs is asking to leave it.
+fn pick_tab<'a>(
+    tabs: &'a [cdp::Tab],
+    current: Option<&str>,
+    url: Option<&str>,
+    title: Option<&str>,
+) -> Option<&'a cdp::Tab> {
+    let fits = |t: &&cdp::Tab| {
+        url.is_none_or(|part| t.url.contains(part))
+            && title.is_none_or(|part| t.title.contains(part))
+    };
+    tabs.iter()
+        .filter(fits)
+        .find(|t| Some(t.id.as_str()) != current)
+        .or_else(|| tabs.iter().find(fits))
+}
+
+/// Move the run to another tab, remembering the one it leaves.
+async fn go_to_tab(profile_id: &str, tab: &str, state: &mut RunState) -> Result<()> {
+    if let Some(left) = cdp::current_tab(profile_id).filter(|id| id != tab) {
+        state.left_tabs.retain(|id| *id != left);
+        state.left_tabs.push(left);
+    }
+    use_tab(profile_id, tab, state).await
+}
+
+async fn use_tab(profile_id: &str, tab: &str, state: &mut RunState) -> Result<()> {
+    cdp::use_tab(profile_id, tab).await?;
+    state.known_tabs.insert(tab.to_string());
+    // A recording follows the run into the tab.
+    if state.traffic.is_some() {
+        cdp::page_call(profile_id, "Network.enable", json!({})).await?;
+    }
+    Ok(())
+}
+
 fn read_text_expr(selector: &str) -> String {
     format!(
         "(() => {{ const el = document.querySelector({}); \
@@ -1600,6 +1775,10 @@ fn throw_if_page_threw(reply: &Value) -> Result<()> {
 }
 
 async fn evaluate(profile_id: &str, expression: &str) -> Result<Value> {
+    evaluate_as(false, profile_id, expression).await
+}
+
+async fn evaluate_as(user_gesture: bool, profile_id: &str, expression: &str) -> Result<Value> {
     let reply = cdp::page_call(
         profile_id,
         "Runtime.evaluate",
@@ -1607,6 +1786,7 @@ async fn evaluate(profile_id: &str, expression: &str) -> Result<Value> {
             "expression": expression,
             "returnByValue": true,
             "awaitPromise": true,
+            "userGesture": user_gesture,
         }),
     )
     .await?;
@@ -1800,6 +1980,11 @@ async fn run_guarded(
                     )
                 })?;
             cdp::attach(profile_id.to_string(), endpoint.web_socket_debugger_url).await?;
+        } else if cdp::current_tab(profile_id).is_none() {
+            // The tab the last run ended on has been closed since.
+            let tabs = cdp::tabs(profile_id).await?;
+            let tab = tabs.first().context(errcode::code("cdp.noPageToDrive"))?;
+            cdp::use_tab(profile_id, &tab.id).await?;
         }
     }
 
@@ -1833,6 +2018,25 @@ mod tests {
             secrets: Vec::new(),
             on_fail: Branch::Stop,
         }
+    }
+
+    #[test]
+    fn switching_tabs_prefers_another_tab_over_the_current_one() {
+        let tab = |id: &str, url: &str, title: &str| cdp::Tab {
+            id: id.into(),
+            url: url.into(),
+            title: title.into(),
+        };
+        let tabs = [
+            tab("a", "https://shop.test/1", "Shop"),
+            tab("b", "https://mail.test/", "Inbox"),
+            tab("c", "https://shop.test/2", "Cart"),
+        ];
+        let pick = |current, url, title| pick_tab(&tabs, current, url, title).map(|t| &t.id[..]);
+        assert_eq!(pick(Some("a"), Some("shop.test"), None), Some("c"));
+        assert_eq!(pick(Some("b"), Some("mail.test"), None), Some("b"));
+        assert_eq!(pick(None, Some("shop.test"), Some("Cart")), Some("c"));
+        assert_eq!(pick(Some("a"), Some("mail.test"), Some("Cart")), None);
     }
 
     /// Run one block with no recorder started, the way a project that forgot

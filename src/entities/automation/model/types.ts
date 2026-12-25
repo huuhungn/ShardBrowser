@@ -76,6 +76,10 @@ export type RunReport = {
 /** Kinds this build can run. Kept in step with `runner::supported_kinds`. */
 export const BLOCK_KINDS = [
   "navigate",
+  "openTab",
+  "waitForNewTab",
+  "switchTab",
+  "closeTab",
   "wait",
   "waitForSelector",
   "click",

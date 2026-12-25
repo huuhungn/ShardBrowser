@@ -66,10 +66,17 @@ pub fn resolve_binary() -> Result<PathBuf> {
 /// `Motion` domain, which human clicks and typing go through; without it every
 /// `Motion.*` call answers "wasn't found". Unused, it costs nothing: the domain
 /// stays out of `Schema.getDomains` either way.
-pub(crate) const CDP_ARGS: [&str; 3] = [
+///
+/// The last two keep a page answering while its window is covered, minimised or
+/// off the screen: Chromium drops a hidden page to idle priority, and on a busy
+/// computer every CDP call to it then waits for minutes. Timers of hidden pages
+/// stay throttled, because a page can measure that.
+pub(crate) const CDP_ARGS: [&str; 5] = [
     "--remote-debugging-port=0",
     "--remote-allow-origins=*",
     "--shardx-automation",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
 ];
 
 /// Whether the global "Real screen" mode applies to a profile: never to a phone, which keeps

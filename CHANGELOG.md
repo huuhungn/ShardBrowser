@@ -12,6 +12,14 @@
   with newly drawn CPU, memory and noise seeds (a copy of an Android profile keeps its CPU and
   memory) and, if wanted, a different unused proxy each, whose time zone, language and location it
   then follows. Two saved proxies with one connection count as one.
+- Added: an automation can work in several tabs: `openTab`, `waitForNewTab` (a popup or a link
+  that opens a tab), `switchTab` by address or title, and `closeTab`. The other tabs keep their
+  page as the run left it. (Idea: upstream issue #182.)
+- Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
+  the popup blocker.
+- Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
+  its window is covered or minimized on a busy computer. The same goes for the Node and Rust
+  SDKs.
 - Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
   macOS profile now gets newly drawn CPU and memory too.
 - Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer

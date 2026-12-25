@@ -45,6 +45,13 @@ type ParamSpec = {
  */
 const PARAMS: Record<string, ParamSpec[]> = {
   navigate: [{ key: "url", labelKey: "automation.param.url", placeholder: "https://example.com" }],
+  openTab: [{ key: "url", labelKey: "automation.param.url", placeholder: "https://mail.example.com" }],
+  waitForNewTab: [],
+  switchTab: [
+    { key: "urlContains", labelKey: "automation.param.urlContains", placeholder: "mail.example.com" },
+    { key: "titleContains", labelKey: "automation.param.titleContains", placeholder: "inbox" },
+  ],
+  closeTab: [],
   wait: [{ key: "ms", labelKey: "automation.param.milliseconds", placeholder: "1000", numeric: true }],
   waitForSelector: [{ key: "selector", labelKey: "automation.param.selector", placeholder: "#login" }],
   click: [{ key: "selector", labelKey: "automation.param.selector", placeholder: "button[type=submit]" }],
