@@ -939,11 +939,12 @@ pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
     let mut made: Vec<String> = Vec::with_capacity(targets.len());
     for (name, target) in names.into_iter().zip(targets) {
         let mut src = source.clone();
-        if target.proxy_id != src.meta.proxy_id {
+        // The API may have stored "no proxy" as an empty id.
+        if target.proxy_id.as_deref() != src.meta.proxy_id.as_deref().filter(|p| !p.is_empty()) {
             // A place set by hand belongs to the exit it was set for.
             crate::location_from_exit(&mut src.config);
-            src.meta.proxy_id = target.proxy_id;
         }
+        src.meta.proxy_id = target.proxy_id;
         match save_clone(src, name) {
             Ok(copy) => made.push(copy.id),
             Err(error) => {
@@ -1756,6 +1757,8 @@ mod tests {
         });
         let mut stored: StoredProfile = serde_json::from_value(config).unwrap();
         stored.meta.tags = vec!["vip".into()];
+        // How the API stores "no proxy".
+        stored.meta.proxy_id = Some(String::new());
         save_raw(&mut stored).unwrap();
         let id = stored.meta.id;
         let target = |name: &str, proxy: Option<&str>| CloneTarget {

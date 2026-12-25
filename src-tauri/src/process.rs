@@ -100,10 +100,11 @@ fn browser_pids_for(udd: &std::path::Path) -> Vec<u32> {
     use std::os::windows::process::CommandExt;
     // The path travels in an environment variable, never inside the script,
     // so no character in it can change what PowerShell runs.
-    let script = "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" |         Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:SHARDX_UDD)         -and -not $_.CommandLine.Contains('--type=') } | ForEach-Object { $_.ProcessId }";
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" |         Where-Object { $_.CommandLine -and $_.CommandLine.Replace('/', '\\').Contains($env:SHARDX_UDD)         -and -not $_.CommandLine.Contains('--type=') } | ForEach-Object { $_.ProcessId }";
     let out = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("SHARDX_UDD", udd.as_os_str())
+        // A deep folder reaches the engine with backslashes only (`engine_data_dir`).
+        .env("SHARDX_UDD", udd.to_string_lossy().replace('/', "\\"))
         .creation_flags(0x08000000)
         .output();
     out.map(|o| {

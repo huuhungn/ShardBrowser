@@ -518,7 +518,12 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       storeBus.emit('profiles');
       toast.ok(t(n === 1 ? "profile.copiesMadeOne" : "profile.copiesMadeMany", { n }));
       return true;
-    } catch (e) { toast.err(safeUiError(e)); return false; }
+    } catch (e) {
+      // A copy that could not be taken back shows in the list.
+      get().reload();
+      toast.err(safeUiError(e));
+      return false;
+    }
   },
 
   togglePin: async (p) => {
