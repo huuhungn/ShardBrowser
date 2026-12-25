@@ -126,6 +126,9 @@ export type ProfileStore = {
   clearSelected: () => void;
 
   expand: (id: string) => Promise<void>;
+  /** Grows with each showEditor, so the table goes to an editor that was open already. */
+  shown: number;
+  showEditor: (id: string) => Promise<void>;
   newProfile: () => void;
   cancelEdit: () => void;
   saveDraft: () => Promise<void>;
@@ -177,6 +180,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   search: "",
   folder: "all",
   expanded: null,
+  shown: 0,
   draftError: null,
   draft: null,
   folderRegistry: loadFolderRegistry(),
@@ -373,6 +377,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     if (get().expanded === id) { set({ expanded: null, draft: null }); return; }
     const stored = await profileGet(id);
     set({ draft: fromStored(stored), expanded: id });
+  },
+  showEditor: async (id) => {
+    if (get().expanded !== id) await get().expand(id);
+    set({ shown: get().shown + 1 });
   },
   newProfile: () => set({ draft: defaultForm(), expanded: "__new__", draftError: null }),
   cancelEdit: () => set({ expanded: null, draft: null, draftError: null }),

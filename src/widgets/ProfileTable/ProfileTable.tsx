@@ -27,6 +27,7 @@ export function ProfileTable() {
   const selected = useProfile((s) => s.selected);
   const selectProfiles = useProfile((s) => s.selectProfiles);
   const expanded = useProfile((s) => s.expanded);
+  const shown = useProfile((s) => s.shown);
   const folder = useProfile((s) => s.folder);
   const search = useProfile((s) => s.search);
   const setSearch = useProfile((s) => s.setSearch);
@@ -58,7 +59,7 @@ export function ProfileTable() {
   const expandedAt = expanded ? visible.findIndex((p) => p.id === expanded) : -1;
   useEffect(() => {
     if (expandedAt >= 0) setPage(Math.floor(expandedAt / PAGE_SIZE) + 1);
-  }, [expanded, expandedAt, sort]);
+  }, [expanded, expandedAt, sort, shown]);
 
   // Scroll the expanded editor into view after the expand animation.
   useEffect(() => {
@@ -69,7 +70,7 @@ export function ProfileTable() {
       el?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
     }, 60);
     return () => clearTimeout(t);
-  }, [expanded]);
+  }, [expanded, shown]);
 
   const heading = (key: ProfileSortKey, label: string, className?: string) => (
     <div className={className}>

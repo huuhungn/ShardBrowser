@@ -58,6 +58,24 @@ test("Ctrl+Enter opens the editor even when the list hides the profile", async (
   await expect(page.locator(".row-expanded")).toContainText(ALPHA);
 });
 
+test("Ctrl+Enter shows an editor left open on another page of the list", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("shardx.lang", "en"));
+  await page.goto("/?e2e=real-data", { waitUntil: "domcontentloaded" });
+  const edit = async () => {
+    await page.keyboard.press("Control+p");
+    await palette(page).fill("Shop 24");
+    await page.keyboard.press("Control+Enter");
+  };
+  await expect(page.getByText("Lost Proxy")).toBeVisible();
+  await edit();
+  await expect(page.locator(".row-expanded")).toContainText("Shop 24");
+  await page.getByRole("button", { name: "Page 1", exact: true }).click();
+  await expect(page.locator(".row-expanded")).toHaveCount(0);
+  await edit();
+  await expect(page.locator(".row-expanded")).toContainText("Shop 24");
+  await expect(page.locator(".inline-editor")).toBeInViewport();
+});
+
 test("commands are found without accents and in either language", async ({ page }) => {
   await open(page, "/", "vi");
   await page.keyboard.press("Control+p");
