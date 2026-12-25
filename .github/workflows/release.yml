@@ -330,13 +330,6 @@ jobs:
           path: staging/*
           if-no-files-found: error
 
-      # Last, so nothing it downloads or starts can touch the signed artifacts.
-      # The publish job needs this job, so a failure here blocks the release.
-      - name: Check the launcher in a real WebView2 window
-        if: runner.os == 'Windows'
-        timeout-minutes: 15
-        run: node scripts/check-real-webview.mjs src-tauri/target/${{ matrix.target }}/release/shardx-launcher.exe
-
   # The launcher ships Windows-only, but ShardX-MCP.tar.gz still carries the
   # shardx-mcp front door for both platforms. This job builds just the Linux
   # binary: no `npx tauri build` and no webkit/appindicator apt packages, since
@@ -369,10 +362,49 @@ jobs:
           path: mcp-bin/*
           if-no-files-found: error
 
+  # Opens the launcher from the built installer in a real window: a broken content security
+  # policy passes every other check. A job of its own, so a failed engine download is re-run
+  # without a second build.
+  webview-check:
+    needs:
+      - validate
+      - build
+    runs-on: windows-latest
+    name: real WebView2 window
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Download the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shardx-launcher-${{ needs.validate.outputs.tag }}-win-x64
+          path: installer
+
+      - name: Check the launcher in a real WebView2 window
+        shell: bash
+        run: |
+          7z x -y -oapp installer/*-setup.exe
+          node scripts/check-real-webview.mjs app/shardx-launcher.exe
+
   release:
     needs:
       - validate
       - build
+      - webview-check
       - build-mcp-linux
     if: github.event_name == 'push' || inputs.publish_release == true
     runs-on: ubuntu-latest

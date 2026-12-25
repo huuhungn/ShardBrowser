@@ -33,7 +33,8 @@ const note = (kind, url, text) => {
   events.push({ kind, text });
   console.log(`  ! ${kind} at ${url}: ${text.slice(0, 300)}`);
 };
-const badText = (type, text) => type === "error" || /ipc|content security policy/i.test(text);
+// Not Tauri's own "IPC custom protocol failed" warning: a reload that aborts a call logs it too.
+const badText = (type, text) => type === "error" || /content security policy/i.test(text);
 
 let failed = 0;
 const check = async (name, run) => {
@@ -92,7 +93,7 @@ try {
   const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
 
   await check("first start: the engine installs and the app appears", async () => {
-    await nav.first().waitFor({ timeout: 600_000 });
+    await nav.first().waitFor({ timeout: 300_000 });
   });
 
   await check("the page paints on the origin of the app", async () => {
@@ -115,6 +116,7 @@ try {
 
   await check("every sidebar page opens", async () => {
     const count = await nav.count();
+    if (!count) throw new Error("the sidebar is empty");
     for (let i = 0; i < count; i++) {
       await nav.nth(i).click();
       equal("current page", await nav.nth(i).getAttribute("aria-current"), "page");
@@ -136,12 +138,8 @@ try {
     for (const { id } of library.filter((entry) => /win/i.test(entry.platform)).slice(0, 2)) {
       profileIds.push((await invoke("profile_create_from_template", { templateId: id })).id);
     }
-    try {
-      await invoke("sync_launch", { profileIds, group: null });
-      return await until("sync window paint", 30, () => painted.find((u) => u.includes("syncPanel=")));
-    } finally {
-      for (const profileId of profileIds) await invoke("process_kill", { profileId });
-    }
+    await invoke("sync_launch", { profileIds, group: null });
+    return until("sync window paint", 30, () => painted.find((u) => u.includes("syncPanel=")));
   });
 
   await check("no violation in the whole run", async () => {
