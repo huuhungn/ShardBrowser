@@ -146,3 +146,54 @@ test("distributing numbers each profile by the proxy it gets, not by its row", a
   await expect(dialog.getByText("Profiles · 1 of 2")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Bind 1" })).toBeEnabled();
 });
+
+test("a reload behind the distribute dialog leaves unticked profiles unticked", async ({ page }) => {
+  await page.goto("/?e2e=proxy-picks");
+  await page.getByRole("button", { name: "Proxies" }).click();
+  // As the REST API does it: profiles appear, then the windows are told.
+  const create = (names: string[]) => page.evaluate(async (names) => {
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    for (const name of names) await invoke("profile_save", { payload: { name } });
+    await invoke("plugin:event|emit", { event: "store-changed", payload: "profiles" });
+  }, names);
+  await create(["Shop 1", "Shop 2", "Shop 3"]);
+  await page.getByRole("checkbox", { name: "Select all on this page" }).check();
+  await page.getByRole("button", { name: "Distribute" }).click();
+  const dialog = page.getByRole("dialog");
+  const row = (name: string) => dialog.locator("label", { hasText: name });
+  await expect(row("Shop 3")).toHaveText("4Shop 3");
+
+  // Another scope is another list: everything on it is ticked. The same one is not,
+  // nor is the same folder, and the caption is no button.
+  await row("Shop 1").click();
+  await dialog.getByText("Without a proxy", { exact: true }).click();
+  await expect(row("Shop 2")).toHaveText("2Shop 2");
+  await dialog.getByRole("combobox").click();
+  await page.getByRole("option", { name: "every folder" }).click();
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(row("Shop 2")).toHaveText("2Shop 2");
+  await dialog.getByText("All profiles", { exact: true }).click();
+  await expect(dialog.getByText("Profiles · 5 of 5")).toBeVisible();
+  await row("Shop 1").click();
+  await dialog.getByText("Apply to", { exact: true }).click();
+  await expect(dialog.getByText("Profiles · 4 of 5")).toBeVisible();
+  await dialog.getByText("Without a proxy", { exact: true }).click();
+  await expect(dialog.getByText("Profiles · 4 of 4")).toBeVisible();
+
+  await row("Beta Research").click();
+  await row("Shop 2").click();
+  // The new row shows that the list has been read again.
+  await create(["Shop 4"]);
+  await expect(row("Shop 4")).toHaveText("3Shop 4");
+  await expect(row("Beta Research")).toHaveText("Beta Research");
+  await expect(row("Shop 2")).toHaveText("Shop 2");
+
+  await dialog.getByRole("button", { name: "Bind 3" }).click();
+  await expect(dialog).toHaveCount(0);
+  const binds = JSON.parse((await page.locator("html").getAttribute("data-e2e-binds"))!);
+  expect(binds).toEqual([
+    ["profile-created-1", "pick-dead"],
+    ["profile-created-3", "pick-new-1"],
+    ["profile-created-4", "pick-new-2"],
+  ]);
+});

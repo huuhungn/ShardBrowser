@@ -440,7 +440,7 @@ fn profile_validate_name(name: String, id: Option<String>) -> Result<String, Str
 }
 
 /// Recover library fingerprint id by matching webgl.renderer (+ screen if ambiguous).
-fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Option<String> {
+pub(crate) fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Option<String> {
     let renderer = config.get("webgl")?.get("renderer")?.as_str()?;
     let scr = config.get("screen");
     let sw = scr.and_then(|s| s.get("width")).and_then(|v| v.as_i64());
@@ -471,7 +471,7 @@ fn infer_gpu_preset_id(config: &serde_json::Map<String, Value>) -> Option<String
 pub(crate) use platform_version::{randomize_platform_version, settle_platform_version};
 
 /// Realistic (hardware_concurrency, deviceMemory) combos per Mac model id.
-fn mac_hw_configs(model: &str) -> Option<&'static [(u32, u32)]> {
+pub(crate) fn mac_hw_configs(model: &str) -> Option<&'static [(u32, u32)]> {
     Some(match model {
         "mac-m1-air13" | "mac-m1-mbp13" | "mac-m1-imac24" => &[(8, 8), (8, 16)],
         "mac-m1-pro-mbp14" | "mac-m1-pro-mbp16" => &[(8, 16), (10, 16), (10, 32)],
@@ -522,42 +522,50 @@ fn host_ram_gb() -> Option<u32> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        // 0x08000000 = CREATE_NO_WINDOW — suppress the brief console flash a GUI
-        // app gets when shelling out to a console-subsystem binary.
-        let out = std::process::Command::new("wmic")
-            .args(["ComputerSystem", "get", "TotalPhysicalMemory"])
-            .creation_flags(0x08000000)
-            .output()
-            .ok()?;
-        let txt = String::from_utf8_lossy(&out.stdout);
-        let bytes: u64 = txt
-            .lines()
-            .filter_map(|l| l.trim().parse::<u64>().ok())
-            .next()?;
-        return Some((bytes / (1024 * 1024 * 1024)) as u32);
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: a plain-data struct of integers, for which all zeros is a value.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: `status` is writable and carries its own size.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+            return None;
+        }
+        return Some((status.ullTotalPhys / (1024 * 1024 * 1024)) as u32);
     }
     #[allow(unreachable_code)]
     None
 }
 
-/// Physical RAM rounded to Chrome's {8,16,32} deviceMemory bucket; unknown → 16.
-fn host_ram_bucket_gb() -> u32 {
-    match host_ram_gb() {
-        Some(gb) if gb >= 32 => 32,
-        Some(gb) if gb >= 16 => 16,
-        Some(_) => 8,
-        None => 16,
+/// Physical RAM as Chrome's {8,16,32} deviceMemory: the nearest one, because the system keeps some
+/// for itself and a 16 GB computer reports 15. Unknown → 16.
+fn ram_bucket_gb(gb: Option<u32>) -> u32 {
+    match gb {
+        Some(gb) if gb > 24 => 32,
+        Some(gb) if gb < 12 => 8,
+        _ => 16,
     }
 }
 
-/// Pick (hardware_concurrency, device_memory): Mac → curated table, Win/Linux → host-bracketed.
-pub(crate) fn randomize_hardware(payload: &mut serde_json::Map<String, Value>) {
+/// `ram_bucket_gb` of this computer, read once.
+fn host_ram_bucket_gb() -> u32 {
+    static BUCKET: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUCKET.get_or_init(|| ram_bucket_gb(host_ram_gb()))
+}
+
+/// `randomize_hardware_of` for a payload that still has its `_meta`.
+fn randomize_hardware(payload: &mut serde_json::Map<String, Value>) {
     let model = payload
         .get("_meta")
         .and_then(|m| m.get("gpu_preset_id"))
         .and_then(|v| v.as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
+    randomize_hardware_of(payload, &model);
+}
+
+/// Pick (hardware_concurrency, device_memory): Mac → curated table, Win/Linux → host-bracketed.
+/// `model` is the id of the profile's library template.
+pub(crate) fn randomize_hardware_of(payload: &mut serde_json::Map<String, Value>, model: &str) {
     let platform = payload
         .get("navigator")
         .and_then(|n| n.get("platform"))
@@ -668,6 +676,18 @@ pub(crate) fn randomize_device_claims(payload: &mut serde_json::Map<String, Valu
     {
         let rtt = pick_weighted(&[(50, 45), (100, 40), (150, 15)]);
         connection.insert("rtt_msec".into(), rtt.into());
+    }
+}
+
+#[cfg(test)]
+mod host_ram_tests {
+    #[test]
+    fn the_memory_of_this_computer_is_read_and_rounded_as_chrome_does() {
+        assert!(super::host_ram_gb().is_some_and(|gb| gb > 0));
+        for (gb, bucket) in [(7, 8), (11, 8), (15, 16), (23, 16), (31, 32), (127, 32)] {
+            assert_eq!(super::ram_bucket_gb(Some(gb)), bucket, "{gb} GB");
+        }
+        assert_eq!(super::ram_bucket_gb(None), 16);
     }
 }
 
