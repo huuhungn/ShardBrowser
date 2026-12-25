@@ -292,6 +292,7 @@ jobs:
           npm run test:rust-strings
           npm run test:backend-locale
           npm run test:raw-error-toast
+          npm run test:automation-editor
 
       # The five tests above read files. This one renders a real toast from a
       # real backend error code in a real build, which is the only way to catch
