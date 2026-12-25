@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Checkbox, DialogModal, SegmentControl, cn } from "@proxyshard/shardx-ui-kit";
 import { CSSelect } from "../../../shared/ui/CSSelect";
 import { useProxy } from "../../../entities/proxy";
@@ -29,7 +29,9 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
   // already have one is how two of them end up behind the same IP without
   // anyone meaning it. "All profiles" is there for a deliberate re-shuffle.
   const [scope, setScope] = useState<"unbound" | "all">("unbound");
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  // The unticked ones: the list reloads behind the dialog, and a reload must not
+  // tick a profile again. A new folder or scope is a new list, all ticked.
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 
   const candidates = useMemo(
@@ -42,13 +44,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
     [profiles, folder, scope],
   );
 
-  // The list is what the filters say; re-pick everything whenever they change
-  // rather than leaving a selection the operator can no longer see.
-  useEffect(() => {
-    setChosen(new Set(candidates.map((p) => p.id)));
-  }, [candidates]);
-
-  const targets = candidates.filter((p) => chosen.has(p.id));
+  const targets = candidates.filter((p) => !skipped.has(p.id));
   // The number on a row is the proxy it gets, so a row that gets none has none.
   const place = new Map(targets.map((p, i) => [p.id, i + 1]));
   const boundCount = targets.filter((p) => p.proxy_id).length;
@@ -78,7 +74,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
           <CSSelect
             title={t("proxy.profilesFrom")}
             value={folder}
-            onChange={setFolder}
+            onChange={(v) => { setFolder(v); setSkipped(new Set()); }}
             isSearchable={folders.length > 8}
             options={[
               { value: "all", label: t("proxy.everyFolder") },
@@ -95,7 +91,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
                 { value: "unbound", label: t("proxy.withoutAProxy") },
                 { value: "all", label: t("proxy.allProfiles") },
               ]}
-              onChange={(v) => setScope(v as "unbound" | "all")}
+              onChange={(v) => { setScope(v as "unbound" | "all"); setSkipped(new Set()); }}
             />
           </label>
         </div>
@@ -154,9 +150,9 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
                     <Checkbox
                       checked={on}
                       onChange={() => {
-                        const next = new Set(chosen);
-                        if (on) next.delete(p.id); else next.add(p.id);
-                        setChosen(next);
+                        const next = new Set(skipped);
+                        if (on) next.add(p.id); else next.delete(p.id);
+                        setSkipped(next);
                       }}
                     />
                     <span className="mono w-5 shrink-0 text-[10.5px] text-text-disabled-300">{beyond ? "" : at}</span>

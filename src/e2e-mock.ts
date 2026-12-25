@@ -563,8 +563,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       }
       return normalized;
     }
-    case "profile_bind_proxy":
+    case "profile_bind_proxy": {
+      const { profileId, proxyId } = payload as { profileId: string; proxyId: string | null };
+      const data = document.documentElement.dataset;
+      data.e2eBinds = JSON.stringify([...JSON.parse(data.e2eBinds ?? "[]"), [profileId, proxyId]]);
       return null;
+    }
     case "proxy_full_test": {
       // "proxy-test-error": the backend itself fails (not a proxy that tested badly).
       if (scenario === "proxy-test-error") throw new Error("fixture proxy test failed");
