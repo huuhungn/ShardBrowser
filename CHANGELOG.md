@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## v2.17.0
 
+Automations can run on a schedule and in several tabs, a command palette finds everything from
+the keyboard, and one profile can be copied many times.
+
+- Changed: the launcher now runs on Tauri 2.13. An update closes the running launcher through
+  Windows itself and no longer touches a launcher installed in another folder, and an update
+  file must carry the version it is offered as. (#418)
 - Added: a command palette (`Ctrl+P`, or `Cmd+P` on macOS) finds a profile, a page, a Settings
   card or an action by typing. Enter starts or stops a profile, `Ctrl+Enter` opens its editor.
   It searches in English and Vietnamese at once.
