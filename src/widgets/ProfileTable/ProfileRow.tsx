@@ -52,6 +52,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
   const toggleSelect = useProfile((s) => s.toggleSelect);
   const selectRangeTo = useProfile((s) => s.selectRangeTo);
   const setQuickEdit = useProfile((s) => s.setQuickEdit);
+  const setCopiesOf = useProfile((s) => s.setCopiesOf);
   const setFolderModal = useProfile((s) => s.setFolderModal);
   const setProfileFolder = useProfile((s) => s.setProfileFolder);
   const exportCookies = useProfile((s) => s.exportCookies);
@@ -74,6 +75,11 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
     { label: isRunning ? t("profileTable.stop") : t("profileTable.launch"), onClick: () => startStop(p) },
     { label: t("common.edit"), onClick: () => expand(p.id) },
     { label: t("common.clone"), onClick: () => cloneProfile(p.id) },
+    {
+      label: t("profile.copies.menu"),
+      onClick: () => setCopiesOf(p),
+      disabledReason: isRunning ? t("profileTable.stopTheProfileFirst") : undefined,
+    },
     { label: p.pinned ? t("profileTable.unpin") : t("profileTable.pinToTop"), onClick: () => togglePin(p) },
     ...(p.proxy_id
       ? [{

@@ -26,6 +26,8 @@ export type SelectProps = {
   isSearchable?: boolean
   /** Placeholder for the search field (when `isSearchable`). */
   searchPlaceholder?: string
+  /** Shown when the search matches no option. */
+  noResultsLabel?: string
   className?: string
 }
 
@@ -51,6 +53,7 @@ export default function Select({
   disabled = false,
   isSearchable = false,
   searchPlaceholder = 'Search…',
+  noResultsLabel = 'No results',
   className,
 }: SelectProps) {
   const [open, setOpen] = useState(false)
@@ -169,7 +172,7 @@ export default function Select({
             <ul role="listbox" className="overflow-auto p-1.5 scrollbar" style={{ maxHeight: coords.maxHeight }}>
               {filteredOptions.length === 0 ? (
                 <li className="px-2.5 py-4 text-center text-paragraph-sm text-text-soft-400">
-                  No results
+                  {noResultsLabel}
                 </li>
               ) : (
                 filteredOptions.map((opt, optIndex) => {

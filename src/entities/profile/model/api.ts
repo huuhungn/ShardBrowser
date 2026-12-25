@@ -9,6 +9,9 @@ export const profileValidateName = (name: string, id?: string | null) =>
   invoke<string>("profile_validate_name", { name, id: id || null });
 export const profileDelete = (id: string) => invoke("profile_delete", { id });
 export const profileClone = (id: string) => invoke<ProfileMeta>("profile_clone", { id });
+export type CloneTarget = { name: string; proxy_id: string | null };
+/** All names are checked first: a taken one creates nothing. */
+export const profileCloneMany = (id: string, targets: CloneTarget[]) => invoke<number>("profile_clone_many", { id, targets });
 export const profileSetPin = (id: string, pinned: boolean) => invoke("profile_set_pin", { id, pinned });
 export const profileSetFolder = (id: string, folder: string) => invoke("profile_set_folder", { id, folder });
 /** Returns the tags as stored: trimmed, deduplicated, spelled like existing tags. */

@@ -71,6 +71,8 @@ export function QuickEditDialog({
             label={t("profile.proxy")}
             size="small"
             isSearchable
+            searchPlaceholder={t("common.search")}
+            noResultsLabel={t("common.noResults")}
             value={proxyId ?? ""}
             onChange={(v) => setProxyId(v || null)}
             options={[

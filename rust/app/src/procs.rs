@@ -231,7 +231,12 @@ fn stale(procs: &[Proc], tracked: &[f64], user_data_dir: &str) -> Vec<f64> {
         .filter(|p| p.pid.is_finite())
         .filter(|p| !tracked.contains(&p.pid) && !descendants.contains(&p.pid.to_bits()))
         .filter(|p| {
-            let cmd = p.command.to_lowercase().replace('\\', "/");
+            // The launcher hands a deep profile folder to the engine as `\\?\C:\…`.
+            let cmd = p
+                .command
+                .to_lowercase()
+                .replace('\\', "/")
+                .replace("//?/", "");
             has_arg(&cmd, &flag) || has_arg(&cmd, &quoted)
         })
         .map(|p| p.pid)
@@ -388,8 +393,9 @@ mod tests {
                 0.0,
                 &flag.replace("=C", "=\"C").replace("P-1", "P-1\""),
             ),
+            p(8.0, 0.0, &flag.replace("=C", r"=\\?\C")),
         ];
-        assert_eq!(stale(&others, &[], &dir), [6.0, 7.0]);
+        assert_eq!(stale(&others, &[], &dir), [6.0, 7.0, 8.0]);
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

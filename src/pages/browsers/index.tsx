@@ -12,6 +12,7 @@ import {
   ProfileTemplatePicker,
   ProfileFolderModal,
   ProfileQuickEdit,
+  ProfileCopies,
 } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
 
@@ -74,6 +75,7 @@ export function BrowsersPage() {
       <ProfileTemplatePicker />
       <ProfileFolderModal />
       <ProfileQuickEdit />
+      <ProfileCopies />
     </section>
   );
 }

@@ -116,6 +116,7 @@ export function FolderTabs() {
       <button
         className="flex-none cursor-pointer whitespace-nowrap border-0 bg-transparent px-3 py-2 text-base font-normal leading-none text-text-soft-400 hover:text-primary-base"
         title={t("folders.createANewFolder")}
+        aria-label={t("folders.createANewFolder")}
         onClick={() => setFolderModal({ profileId: null })}
       >
         +

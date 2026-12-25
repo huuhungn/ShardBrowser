@@ -1154,6 +1154,21 @@ fn profile_clone(id: String) -> Result<profile::ProfileMeta, String> {
     profile::clone_profile(&id).map_err(|e| e.to_string())
 }
 
+/// Several copies at once; returns how many. Off the main thread: each copy is
+/// a write to disk.
+#[tauri::command]
+async fn profile_clone_many(
+    id: String,
+    targets: Vec<profile::CloneTarget>,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _claim = profile::begin_clone_mutation(&id).map_err(|error| error.to_string())?;
+        profile::clone_many(&id, targets).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Import profiles verbatim under fresh ids; returns the count.
 #[tauri::command]
 fn profile_import(payloads: Vec<Value>) -> Result<usize, String> {
@@ -1306,18 +1321,23 @@ pub fn merge_library_fingerprint(
         }
     }
 
-    // launch-time resolver fills tz/lang/geo from the bound proxy
-    merged.insert("timezone".into(), Value::String("auto".into()));
-    if let Some(nav) = merged.get_mut("navigator").and_then(|v| v.as_object_mut()) {
+    location_from_exit(&mut merged);
+    Ok(merged)
+}
+
+/// Timezone, language and location on auto: the launch-time resolver fills them
+/// from the bound proxy.
+pub fn location_from_exit(config: &mut serde_json::Map<String, Value>) {
+    config.insert("timezone".into(), Value::String("auto".into()));
+    if let Some(nav) = config.get_mut("navigator").and_then(|v| v.as_object_mut()) {
         nav.insert("language".into(), Value::String("auto".into()));
         nav.remove("accept_language");
         nav.remove("languages");
     }
     // Follows the language: most templates name the locale of the machine they were taken from,
     // which would outrank a language the caller sets before saving.
-    merged.insert("icu_locale".into(), Value::Null);
-    merged.insert("geolocation".into(), serde_json::json!({ "mode": "auto" }));
-    Ok(merged)
+    config.insert("icu_locale".into(), Value::Null);
+    config.insert("geolocation".into(), serde_json::json!({ "mode": "auto" }));
 }
 
 /// Build + persist a profile from a library fingerprint id (UI template path).
@@ -2523,6 +2543,7 @@ pub fn run() {
             data_root_migrate,
             profile_bind_proxy,
             profile_clone,
+            profile_clone_many,
             profile_import,
             clipboard_write,
             clipboard_read,

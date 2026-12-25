@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
 import { RouteIcon } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
+import { SortHeading } from "../../shared/ui/SortHeading";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
-import { useProxy, useFilteredProxies, useProfileCountByProxy } from "../../entities/proxy";
+import { useProxy, useVisibleProxies, useProfileCountByProxy, type ProxySortKey } from "../../entities/proxy";
 import { NewProxyButton } from "../../features/manage-proxies";
 import { ProxyRow } from "./ProxyRow";
 import { useT } from "../../shared/i18n";
@@ -17,25 +18,38 @@ export function ProxyTable() {
   const proxySel = useProxy((s) => s.proxySel);
   const search = useProxy((s) => s.search);
   const setSearch = useProxy((s) => s.setSearch);
+  const sort = useProxy((s) => s.sort);
+  const cycleSort = useProxy((s) => s.cycleSort);
 
-  const filteredProxies = useFilteredProxies();
+  const visible = useVisibleProxies();
   const profileCountByProxy = useProfileCountByProxy();
   const ctx = useContextMenu();
 
   const [proxyPage, setProxyPage] = useState(1);
-  const proxyPageCount = Math.max(1, Math.ceil(filteredProxies.length / PROXY_PAGE_SIZE));
+  const proxyPageCount = Math.max(1, Math.ceil(visible.length / PROXY_PAGE_SIZE));
   useEffect(() => {
     if (proxyPage > proxyPageCount) setProxyPage(proxyPageCount);
   }, [proxyPageCount, proxyPage]);
-  // Reset to page 1 when the search narrows the list to fewer pages.
-  useEffect(() => { setProxyPage(1); }, [search]);
+  // A new search or order starts at its first page.
+  useEffect(() => { setProxyPage(1); }, [search, sort]);
   const pagedProxies = useMemo(
-    () => filteredProxies.slice((proxyPage - 1) * PROXY_PAGE_SIZE, proxyPage * PROXY_PAGE_SIZE),
-    [filteredProxies, proxyPage],
+    () => visible.slice((proxyPage - 1) * PROXY_PAGE_SIZE, proxyPage * PROXY_PAGE_SIZE),
+    [visible, proxyPage],
   );
 
   const allPageSelected = pagedProxies.length > 0 && pagedProxies.every((p) => proxySel.has(p.id));
   const anyPageSelected = pagedProxies.some((p) => proxySel.has(p.id));
+
+  const heading = (key: ProxySortKey, label: string, className?: string) => (
+    <div className={className}>
+      <SortHeading
+        label={label}
+        sort={sort?.key === key ? sort : null}
+        onSort={() => cycleSort(key)}
+        onHidden={() => useProxy.setState({ sort: null })}
+      />
+    </div>
+  );
 
   return (
     <>
@@ -49,12 +63,12 @@ export function ProxyTable() {
               onChange={(e) => selectProxy(e.target.checked, pagedProxies)}
             />
           </div>
-          <div>{t("proxyTable.name")}</div>
-          <div>{t("proxyTable.type")}</div>
-          <div>Host:Port</div>
-          <div className="head-country">{t("proxyTable.country")}</div>
-          <div className="head-profiles">{t("proxyTable.profiles")}</div>
-          <div>{t("proxyTable.testResult")}</div>
+          {heading("name", t("proxyTable.name"))}
+          {heading("kind", t("proxyTable.type"))}
+          {heading("host", t("proxyTable.hostPort"))}
+          {heading("country", t("proxyTable.country"), "head-country")}
+          {heading("profiles", t("proxyTable.profiles"), "head-profiles")}
+          {heading("test", t("proxyTable.testResult"))}
           <div></div>
         </div>
         {pagedProxies.map((p) => (
@@ -67,7 +81,7 @@ export function ProxyTable() {
         ))}
         {/* A search that hides every proxy is not an empty list: offering
             "add a proxy" there buries the ones the user already has. */}
-        {filteredProxies.length === 0 && (search ? (
+        {visible.length === 0 && (search ? (
           <EmptyState
             icon={<RouteIcon className="size-6" />}
             title={t("proxyTable.noMatchingProxies")}
