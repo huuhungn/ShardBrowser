@@ -1931,7 +1931,7 @@ pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<
         crate::process::Tracker::shared()
             .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
             .await?;
-        wait_until_closed(profile_id, Duration::from_secs(20)).await;
+        wait_until_closed(profile_id, Duration::from_secs(30)).await;
     }
     report.map(Some)
 }
@@ -2176,6 +2176,62 @@ mod tests {
 
         assert_eq!(ran.unwrap().unwrap().variables["who"], "new");
         assert!(skipped.unwrap().is_none(), "its schedule was switched off");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts the installed engine"]
+    #[allow(clippy::await_holding_lock)]
+    async fn two_projects_due_together_each_get_the_closed_profile() {
+        let _root = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        let page = dir.path().join("page.html");
+        std::fs::write(&page, "<title>Due</title><h1 id=t>ready</h1>").unwrap();
+        let url = format!("file:///{}", page.display().to_string().replace('\\', "/"));
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"extra_args":"--window-position=-32000,-32000"}"#,
+        )
+        .unwrap();
+        let mut profile: crate::profile::StoredProfile = serde_json::from_value(json!({
+            "_meta": { "id": "due-profile", "name": "Due" }
+        }))
+        .unwrap();
+        crate::profile::save_raw(&mut profile).unwrap();
+        let id = profile.meta.id.clone();
+        for project in ["first", "second"] {
+            crate::automation::save(
+                serde_json::from_value(json!({
+                    "id": project, "name": project, "created_at": 0, "updated_at": 0,
+                    "blocks": [
+                        { "id": "go", "kind": "navigate", "params": { "url": url } },
+                        { "id": "read", "kind": "readText",
+                          "params": { "selector": "#t", "into": "seen" } },
+                    ],
+                    "run": { "schedule": { "enabled": true, "profile_id": id, "at": "09:00" } },
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
+        let (first, second) =
+            tokio::join!(run_scheduled("first", &id), run_scheduled("second", &id));
+        let left_open = crate::is_profile_running(&id);
+        crate::store::set_config_root(None);
+
+        let both = format!("{first:?}\n{second:?}");
+        for report in [first, second] {
+            let report = report.expect(&both).expect(&both);
+            assert!(report.ok, "{report:?}");
+            assert_eq!(report.variables["seen"], "ready");
+        }
+        assert!(
+            !left_open,
+            "a browser opened for a schedule is closed after"
+        );
     }
 
     #[test]
