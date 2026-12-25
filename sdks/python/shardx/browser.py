@@ -261,6 +261,9 @@ class Browser:
                 "--remote-debugging-port=0",
                 "--remote-allow-origins=*",
                 "--shardx-automation",
+                # Keep a covered or minimized page answering on a busy computer.
+                "--disable-renderer-backgrounding",
+                "--disable-backgrounding-occluded-windows",
             ]
         if headless:
             argv.append("--headless=new")

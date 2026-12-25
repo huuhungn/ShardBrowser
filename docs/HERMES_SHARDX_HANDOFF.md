@@ -529,7 +529,7 @@ Still required before `wasm.rs` lands, and deliberately not started here:
 
 ## Automation blocks beyond the page, September 2026
 
-The runner started out able to drive a page and nothing else. Four additions
+The runner started out able to drive a page and nothing else. Five additions
 since then let a project do the work around the page as well. Each is listed
 with the boundary it enforces, because in every case the useful version and the
 dangerous version look identical from the editor.
@@ -541,6 +541,25 @@ page that renders correctly while its XHR quietly fails. Recording is
 block or rewrite requests, and a cancelled run would leave the page hanging on
 a request nobody will answer. Capped at 5,000 entries with a drop counter, so a
 long run cannot exhaust memory silently.
+
+**Tabs (`openTab`, `waitForNewTab`, `switchTab`, `closeTab`).** Page blocks act
+on one current tab, and these change which. `waitForNewTab` takes a tab that was
+not open when the run began and that no step has taken yet; `switchTab` waits for
+an address or a title, never a number, because the browser does not report tabs
+in the order the operator sees. `closeTab` goes back to the tab the run left last
+and refuses the only tab: closing it closes the browser. A click carries a user
+gesture, or the popup blocker would stop the tab it opens. Recording follows the run into a
+tab, but misses what a popup requested before `waitForNewTab` took it.
+
+**Schedules (`run.schedule`).** `{enabled, profile_id, at: "HH:MM", days,
+every_minutes}` in the computer's local time; `days` counts from Sunday = 0 and
+an empty list means every day, `every_minutes: 0` means once a day and any other
+value repeats until midnight. The launcher has to be running. A time that passed
+more than five minutes ago is skipped, not caught up. A scheduled run waits for
+its turn in a profile, and closes the browser only when it opened it. Copies,
+exports and imports drop the schedule, so a project never starts running on
+another computer unasked. `POST /automation/run` answers 409 while another run
+has the profile.
 
 **HTTP (`httpOpen`, `httpRequest`, `httpClose`).** Calls go out through the
 profile's own proxy. This is the one to be careful with: a client built with a

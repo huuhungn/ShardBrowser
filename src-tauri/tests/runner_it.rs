@@ -56,6 +56,8 @@ const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><title>Runner fixture
 <div style="height:3000px"></div>
 <div id="bottom">bottom</div>
 <div id="late"></div>
+<!-- Opens its tab a moment after the click, the way a sign-in popup does. -->
+<button id="popup" onclick="setTimeout(() => window.open('popup.html'), 300)">popup</button>
 <script>
   setTimeout(() => { document.getElementById('late').textContent = 'arrived'; }, 400);
   setTimeout(() => {
@@ -97,7 +99,9 @@ fn start_engine(page_url: &str) -> Option<Engine> {
 
     let child = Command::new(&binary)
         .arg(format!("--user-data-dir={}", udd.display()))
-        .arg("--remote-debugging-port=0")
+        // The launcher's own switches: without them a covered page, and this
+        // one is off the screen, stops answering on a busy computer.
+        .args(shardx_launcher_lib::cdp_launch_args_for_tests())
         .arg("--no-first-run")
         .arg("--no-default-browser-check")
         // Off-screen rather than headless: headless changes which web APIs
@@ -139,6 +143,11 @@ fn fixture_url() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().expect("a scratch dir for the fixture page");
     let file = dir.path().join("fixture.html");
     std::fs::write(&file, PAGE).expect("write the fixture page");
+    std::fs::write(
+        dir.path().join("popup.html"),
+        "<!doctype html><title>Popup fixture</title><h1 id=code>4711</h1>",
+    )
+    .expect("write the popup page");
     let url = format!("file:///{}", file.display().to_string().replace('\\', "/"));
     (dir, url)
 }
@@ -253,6 +262,168 @@ async fn the_minimal_blocks_really_drive_a_real_page() {
         "the page should show what the run typed and clicked: {:?}",
         report.variables
     );
+}
+
+/// The flow of an emailed code: read it in a second tab and type it into the
+/// first, which must still be as the run left it.
+#[tokio::test]
+async fn a_run_works_across_tabs_and_the_first_one_keeps_its_state() {
+    let (_fixture_dir, url) = fixture_url();
+    let popup_url = url.replace("fixture.html", "popup.html");
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+    let profile_id = "it-runner-tabs";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+
+    let p = project(vec![
+        block("nav", "navigate", json!({ "url": url })),
+        block(
+            "name",
+            "type",
+            json!({ "selector": "#name", "text": "ann" }),
+        ),
+        block("open", "click", json!({ "selector": "#popup" })),
+        block("wait", "waitForNewTab", json!({})),
+        block(
+            "code",
+            "readText",
+            json!({ "selector": "#code", "into": "code" }),
+        ),
+        block("close", "closeTab", json!({})),
+        block("go", "click", json!({ "selector": "#go" })),
+        block(
+            "kept",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+        // The recording has to follow the run into the tab it opens.
+        block("rec", "recordTraffic", json!({})),
+        block("second", "openTab", json!({ "url": popup_url })),
+        block(
+            "request",
+            "assertRequest",
+            json!({ "urlContains": "popup.html", "mustSucceed": false }),
+        ),
+        block("stop", "stopTraffic", json!({})),
+        block(
+            "back",
+            "switchTab",
+            json!({ "titleContains": "Runner fixture" }),
+        ),
+        block(
+            "still",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+        block("again", "switchTab", json!({ "urlContains": "popup.html" })),
+        block(
+            "there",
+            "assert",
+            json!({ "selector": "#code", "expected": "4711" }),
+        ),
+        block("closeSecond", "closeTab", json!({})),
+        block_continuing("closeLast", "closeTab", json!({})),
+        block(
+            "alive",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+    ]);
+
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+    cdp::detach(profile_id);
+
+    let failed: Vec<_> = report
+        .steps
+        .iter()
+        .filter(|s| s.outcome == runner::StepOutcome::Failed)
+        .collect();
+    assert_eq!(
+        failed.len(),
+        1,
+        "only closing the last tab fails: {report:?}"
+    );
+    assert_eq!(failed[0].block_id, "closeLast", "{report:?}");
+    assert_eq!(report.steps.len(), p.blocks.len());
+    assert_eq!(
+        report.variables.get("code").map(String::as_str),
+        Some("4711")
+    );
+}
+
+/// A run changes tabs while the operator works in another program: its window
+/// must not come up, and the tab must still act as the one on screen.
+#[tokio::test]
+async fn changing_tabs_leaves_a_minimized_window_down() {
+    let (_fixture_dir, url) = fixture_url();
+    let Some(engine) = start_engine(&url) else {
+        eprintln!("skipped: engine runtime is not installed");
+        return;
+    };
+    let profile_id = "it-runner-minimized";
+    cdp::attach(profile_id.to_string(), engine.ws_url.clone())
+        .await
+        .expect("attach to the running engine");
+    let window = |tab: String| async move {
+        cdp::browser_call(
+            profile_id,
+            "Browser.getWindowForTarget",
+            json!({ "targetId": tab }),
+        )
+        .await
+        .expect("the tab has a window")
+    };
+    let first = cdp::current_tab(profile_id).expect("a tab");
+    cdp::browser_call(
+        profile_id,
+        "Browser.setWindowBounds",
+        json!({ "windowId": window(first.clone()).await["windowId"],
+            "bounds": { "windowState": "minimized" } }),
+    )
+    .await
+    .expect("minimize the window");
+
+    let p = project(vec![
+        block("open", "openTab", json!({ "url": url })),
+        block("back", "switchTab", json!({ "urlContains": "fixture" })),
+        block(
+            "name",
+            "type",
+            json!({ "selector": "#name", "text": "ann" }),
+        ),
+        block("go", "click", json!({ "selector": "#go" })),
+        block(
+            "check",
+            "assert",
+            json!({ "selector": "#title", "expected": "hello ann" }),
+        ),
+    ]);
+    let report = runner::run(&p, profile_id, HashMap::new())
+        .await
+        .expect("the run should start");
+    let ended_on = cdp::current_tab(profile_id);
+    let state = window(first.clone()).await["bounds"]["windowState"].clone();
+    // A page that is not on screen draws no frames, so this would never answer.
+    let drawn = cdp::page_call(
+        profile_id,
+        "Runtime.evaluate",
+        json!({ "awaitPromise": true, "returnByValue": true, "expression":
+            "Promise.race([new Promise(r => requestAnimationFrame(() => r(document.visibilityState))), \
+             new Promise(r => setTimeout(() => r('no frame'), 5000))])" }),
+    )
+    .await;
+    cdp::detach(profile_id);
+
+    assert!(report.ok, "{report:?}");
+    assert_eq!(ended_on, Some(first));
+    assert_eq!(state, "minimized");
+    assert_eq!(drawn.unwrap()["result"]["value"], "visible");
 }
 
 /// The new primitives against a real page: choose a dropdown option, press
@@ -554,36 +725,40 @@ fn start_server() -> Server {
                 break;
             }
             let Ok(mut stream) = stream else { continue };
-            let mut buf = [0u8; 2048];
-            let read = stream.read(&mut buf).unwrap_or(0);
-            let request = String::from_utf8_lossy(&buf[..read]).to_string();
-            let path = request
-                .lines()
-                .next()
-                .and_then(|l| l.split_whitespace().nth(1))
-                .unwrap_or("/")
-                .to_string();
+            // One thread each: the browser also opens connections it sends nothing on,
+            // and waiting for one of those would leave the real request unanswered.
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_string();
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
 
-            let (status, body) = match path.as_str() {
-                "/api/ok" => ("200 OK", "{\"ok\":true}".to_string()),
-                "/api/broken" => ("500 Internal Server Error", "{\"ok\":false}".to_string()),
-                _ => (
-                    "200 OK",
-                    "<!doctype html><meta charset=\"utf-8\"><title>traffic</title>\
-                         <h1 id=\"title\">ready</h1>\
-                         <script>\
-                           fetch('/api/ok').then(() => { document.title = 'fetched'; });\
-                         </script>"
-                        .to_string(),
-                ),
-            };
+                let (status, body) = match path.as_str() {
+                    "/api/ok" => ("200 OK", "{\"ok\":true}".to_string()),
+                    "/api/broken" => ("500 Internal Server Error", "{\"ok\":false}".to_string()),
+                    _ => (
+                        "200 OK",
+                        "<!doctype html><meta charset=\"utf-8\"><title>traffic</title>\
+                             <h1 id=\"title\">ready</h1>\
+                             <script>\
+                               fetch('/api/ok').then(() => { document.title = 'fetched'; });\
+                             </script>"
+                            .to_string(),
+                    ),
+                };
 
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes());
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
         }
     });
 
@@ -750,7 +925,7 @@ async fn a_request_that_failed_on_the_server_fails_the_assertion() {
         .steps
         .iter()
         .find(|s| s.block_id == "seen")
-        .expect("the assertion should be in the report");
+        .unwrap_or_else(|| panic!("the assertion should be in the report: {report:?}"));
     assert!(
         step.error.as_deref().unwrap_or_default().contains("500"),
         "the error should say what the server answered: {:?}",

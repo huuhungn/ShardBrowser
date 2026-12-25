@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## v2.17.0
 
+Automations can run on a schedule and in several tabs, a command palette finds everything from
+the keyboard, and one profile can be copied many times.
+
+- Changed: the launcher now runs on Tauri 2.13. An update closes the running launcher through
+  Windows itself and no longer touches a launcher installed in another folder, and an update
+  file must carry the version it is offered as. (#418)
 - Added: a command palette (`Ctrl+P`, or `Cmd+P` on macOS) finds a profile, a page, a Settings
   card or an action by typing. Enter starts or stops a profile, `Ctrl+Enter` opens its editor.
   It searches in English and Vietnamese at once.
@@ -12,6 +18,22 @@
   with newly drawn CPU, memory and noise seeds (a copy of an Android profile keeps its CPU and
   memory) and, if wanted, a different unused proxy each, whose time zone, language and location it
   then follows. Two saved proxies with one connection count as one.
+- Added: an automation can work in several tabs: `openTab`, `waitForNewTab` (a popup or a link
+  that opens a tab), `switchTab` by address or title, and `closeTab`. The other tabs keep their
+  page as the run left it. (Idea: upstream issue #182.)
+- Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
+  the popup blocker.
+- Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
+  its window is covered or minimized on a busy computer. The same goes for the Node, Rust and
+  Python SDKs.
+- Added: an automation can run by itself on a schedule: a start time, the days of the week, and
+  once a day or every so often until midnight. It runs while the launcher is open, also in the
+  tray, opens a closed profile for the run and closes it after. (Idea: upstream issue #220.)
+- Fixed: Run on the Automation page now opens a closed profile itself. It could only use profiles
+  started through the API before, because one opened from the list has no debugging port.
+- Fixed: two automations no longer run in one profile at the same time; the second is refused.
+- Fixed: stopping a profile on Windows no longer takes up to a minute on a busy computer, and
+  the browser gets 10 seconds instead of 5 to save its session before it is killed.
 - Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
   macOS profile now gets newly drawn CPU and memory too.
 - Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer
@@ -40,6 +62,8 @@
   the caption "Apply to" no longer changes the choice below it.
 - Fixed: some twenty-five texts that stayed in English in Vietnamese (updates, setup, proxy import and
   purchase, window sync), and the proxy checkboxes now have names for screen readers.
+- Fixed: on Linux and macOS, a profile whose proxy could not be located no longer starts with the
+  computer's own time zone and language; it gets UTC and en-US.
 
 ## v2.16.0
 

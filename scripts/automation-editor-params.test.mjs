@@ -60,7 +60,7 @@ function paramsForKind(execBody, kind) {
     nextArm < 0 ? execBody.slice(arm) : execBody.slice(arm, arm + kind.length + 8 + nextArm);
 
   const keys = new Set();
-  for (const m of body.matchAll(/param_text\(\s*block\s*,\s*"([^"]+)"/g)) keys.add(m[1]);
+  for (const m of body.matchAll(/(?:param|optional)_text\(\s*block\s*,\s*"([^"]+)"/g)) keys.add(m[1]);
   for (const m of body.matchAll(/params\s*\.\s*get\(\s*"([^"]+)"\s*\)/g)) keys.add(m[1]);
   // Helpers that read a well-known key off the block themselves, so the name
   // never appears as a literal in the arm.

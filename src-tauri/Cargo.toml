@@ -1,10 +1,10 @@
 [package]
 name = "shardx-launcher"
-version = "2.16.0"
+version = "2.17.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -92,17 +92,19 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Recovery",       # RegisterApplicationRestart
     "Win32_System_Registry",       # The user and machine PATH for the MCP client CLIs
     "Win32_System_SystemInformation", # The physical memory of this computer
-    "Win32_UI_WindowsAndMessaging", # The refused-start dialog
+    "Win32_System_Threading",      # Kill a browser that is not our child
+    "Win32_UI_WindowsAndMessaging", # The refused-start dialog; asking a browser to close
 ] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
-tauri-plugin-autostart = "2"
+# Exact: 2.7.0 writes the HKLM Run key when elevated, which a normal run cannot switch off.
+tauri-plugin-autostart = "=2.5.1"
 # No `zip`: it only unpacks Tauri v1 `.zip` update bundles, and this app
 # publishes the installers themselves (`createUpdaterArtifacts: true`).
 tauri-plugin-updater = { version = "2.10.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 
 [dev-dependencies]
-minisign-verify = "0.2.5"
+minisign-verify = "0.3"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 tungstenite = "0.24"

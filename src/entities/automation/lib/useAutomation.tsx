@@ -3,11 +3,12 @@ import { toast } from "../../../shared/lib/toast";
 import { confirmModal } from "../../../shared/lib/confirm";
 import {
   automationDelete,
+  automationLastRuns,
   automationList,
   automationRun,
   automationSave,
 } from "../model/api";
-import type { Block, Project, RunReport } from "../model/types";
+import type { Block, LastRun, Project, RunReport } from "../model/types";
 import { t } from "../../../shared/i18n";
 import { safeUiError } from "../../../shared/lib/utils";
 
@@ -54,6 +55,8 @@ export type AutomationStore = {
   running: boolean;
   /** The last run's report, shown under the editor. */
   lastRun: RunReport | null;
+  /** Scheduled runs, by project id. */
+  lastRuns: Record<string, LastRun>;
 
   init: () => Promise<void>;
   reload: () => Promise<void>;
@@ -74,19 +77,24 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
   runProfile: "",
   running: false,
   lastRun: null,
+  lastRuns: {},
 
   init: async () => {
     if (get().status === "loading" || get().status === "ready") return;
     set({ status: "loading" });
     try {
-      set({ items: await automationList(), status: "ready" });
+      const [items, lastRuns] = await Promise.all([automationList(), automationLastRuns()]);
+      set({ items, lastRuns, status: "ready" });
     } catch (e) {
       set({ status: "error" });
       toast.err(safeUiError(e));
     }
   },
   reload: async () => {
-    try { set({ items: await automationList() }); }
+    try {
+      const [items, lastRuns] = await Promise.all([automationList(), automationLastRuns()]);
+      set({ items, lastRuns });
+    }
     catch (e) { toast.err(safeUiError(e)); }
   },
   setEditing: (editing) => set({ editing, lastRun: null }),
@@ -133,7 +141,7 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
   run: async (p) => {
     const profileId = get().runProfile;
     if (!profileId) {
-      toast.err(t("automation.pickARunningProfileFirst"));
+      toast.err(t("automation.pickAProfileFirst"));
       return;
     }
     if (!p.id) {

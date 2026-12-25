@@ -71,11 +71,7 @@ jobs:
             --ignore RUSTSEC-2026-0459
           cargo +stable audit --deny unsound --deny yanked --file src-tauri/Cargo.lock \
             --ignore RUSTSEC-2026-0459 \
-            --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195 \
-            --ignore RUSTSEC-2026-0367 --ignore RUSTSEC-2026-0368 --ignore RUSTSEC-2026-0369 \
-            --ignore RUSTSEC-2026-0429 \
-            --ignore RUSTSEC-2024-0429 \
-            --ignore RUSTSEC-2026-0717
+            --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195
           cargo +stable audit --deny unsound --deny yanked --file rust/app/Cargo.lock
 
       - name: Rust SDK MSRV checks
@@ -292,8 +288,9 @@ jobs:
           npm run test:rust-strings
           npm run test:backend-locale
           npm run test:raw-error-toast
+          npm run test:automation-editor
 
-      # The four tests above read files. This one renders a real toast from a
+      # The five tests above read files. This one renders a real toast from a
       # real backend error code in a real build, which is the only way to catch
       # a code that reaches the operator untranslated. It rebuilds production
       # itself, because test:e2e above leaves dist/ built with the E2E mock.

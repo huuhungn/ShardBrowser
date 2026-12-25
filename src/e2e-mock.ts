@@ -340,6 +340,8 @@ type MockUpdateChannel = {
   onmessage?: (event: unknown) => void;
 };
 
+const automations: { id: string }[] = [];
+
 function updateChannel(payload?: InvokeArgs) {
   return (payload as { onEvent?: MockUpdateChannel } | undefined)?.onEvent;
 }
@@ -493,6 +495,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         "fp-ref": { compatible: true, missing_webgl1: [], missing_webgl2: [], missing_webgpu: [], profile_renderer: "Intel UHD 620" },
       };
     case "profile_get": {
+      if (scenario === "profile-gone") throw new Error("fixture profile is gone");
       const id = (payload as { id?: string } | undefined)?.id;
       const profile = profiles.find((entry) => entry.id === id) ?? fixtureProfiles[0];
       return {
@@ -947,6 +950,16 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return entry;
     }
     case "automation_list":
+      return automations;
+    case "automation_last_runs":
+      return Object.fromEntries(automations.map((a) => [a.id, { at: 1_766_628_000, ok: false, error: "[[shardx:runner.profileBusy]]" }]));
+    case "automation_save": {
+      const project = (payload as { project: { id: string } }).project;
+      const saved = { ...project, id: project.id || "automation-1" };
+      automations.splice(0, automations.length, saved);
+      document.documentElement.dataset.e2eSavedAutomation = JSON.stringify(saved);
+      return saved;
+    }
     case "extension_list":
     case "trash_list":
     case "helper_profiles":

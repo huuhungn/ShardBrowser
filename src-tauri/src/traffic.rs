@@ -163,7 +163,8 @@ impl Recorder {
         self.task.abort();
         // Best effort: the profile may already be gone, which is not a
         // failure worth reporting over the run's own outcome.
-        let _ = cdp::page_call(&self.profile_id, "Network.disable", json!({})).await;
+        // Every tab, because a run may have recorded in more than one.
+        cdp::every_tab_call(&self.profile_id, "Network.disable", json!({})).await;
         entries
     }
 }

@@ -1,0 +1,50 @@
+# The release build runs the same check. This runs it earlier, on the pull requests most likely to break it.
+name: Real WebView2 check
+
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/capabilities/**'
+      - 'src-tauri/Cargo.lock'
+      - 'scripts/check-real-webview.mjs'
+      - '.github/workflows/real-webview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-webview-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  real-webview:
+    name: real WebView2 window
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same Node as the release build.
+      - name: Set up Node 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build the launcher without an installer
+        run: npx tauri build --no-bundle
+
+      - name: Check the launcher in a real WebView2 window
+        timeout-minutes: 15
+        run: node scripts/check-real-webview.mjs src-tauri/target/release/shardx-launcher.exe
