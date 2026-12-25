@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/capabilities/**'
       - 'src-tauri/Cargo.lock'
       - 'scripts/check-real-webview.mjs'
       - '.github/workflows/real-webview.yml'

@@ -7,7 +7,7 @@ import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 
-if (!process.env.CI) throw new Error("CI only: this writes a machine policy and creates profiles in the user's launcher data");
+if (process.env.RUNNER_ENVIRONMENT !== "github-hosted") throw new Error("CI only: this writes a machine policy and creates profiles in the user's launcher data");
 
 const [exe] = process.argv.slice(2);
 // The runner is elevated, where WebView2 may ignore its environment variables; the policy always applies.
@@ -40,7 +40,8 @@ let failed = 0;
 const check = async (name, run) => {
   const from = events.length;
   try {
-    const detail = await run();
+    // Longer than the engine download may take. A page call has no timeout of its own.
+    const detail = await Promise.race([run(), sleep(330_000).then(() => { throw new Error("no answer in 330 s"); })]);
     await sleep(400);
     equal("console errors and violations", events.slice(from).map((e) => `${e.kind}: ${e.text.slice(0, 160)}`), []);
     console.log(`PASS ${name}${detail ? ` (${detail})` : ""}`);
@@ -142,8 +143,9 @@ try {
     return until("sync window paint", 30, () => painted.find((u) => u.includes("syncPanel=")));
   });
 
-  await check("no violation in the whole run", async () => {
-    equal("violations", events.filter((e) => e.kind === "violation" || /content security policy/i.test(e.text)).length, 0);
+  // Also covers what the first load logged before the first check began.
+  await check("no error or violation in the whole run", async () => {
+    equal("errors and violations", events.map((e) => `${e.kind}: ${e.text.slice(0, 160)}`), []);
   });
 
   // Last, because this one breaks the policy on purpose.
