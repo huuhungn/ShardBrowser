@@ -1,0 +1,168 @@
+// Drives the built launcher in its real WebView2 window over CDP and fails when its content
+// security policy breaks it. When connect-src is wrong, Tauri falls back to postMessage and the
+// app still looks fine, so neither the build nor the browser tests notice.
+// Usage (CI only, Windows): node scripts/check-real-webview.mjs <launcher.exe>
+import { execFileSync, spawn } from "node:child_process";
+import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { chromium } from "@playwright/test";
+
+if (!process.env.CI) throw new Error("CI only: this writes a machine policy and creates profiles in the user's launcher data");
+
+const [exe] = process.argv.slice(2);
+// The runner is elevated, where WebView2 may ignore its environment variables; the policy always applies.
+execFileSync("reg", ["add", String.raw`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`,
+  "/v", basename(exe), "/t", "REG_SZ", "/d", "--remote-debugging-port=9222", "/f"]);
+const app = spawn(exe, [], { stdio: "inherit" });
+app.on("exit", (code) => console.log(`launcher exited with ${code}`));
+
+const until = async (what, seconds, probe) => {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) {
+    const value = await probe();
+    if (value) return value;
+  }
+  throw new Error(`timed out after ${seconds} s: ${what}`);
+};
+const equal = (what, got, want) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+};
+
+// Everything that must never happen, from every window, in order.
+const events = [];
+const note = (kind, url, text) => {
+  events.push({ kind, text });
+  console.log(`  ! ${kind} at ${url}: ${text.slice(0, 300)}`);
+};
+const badText = (type, text) => type === "error" || /ipc|content security policy/i.test(text);
+
+let failed = 0;
+const check = async (name, run) => {
+  const from = events.length;
+  try {
+    const detail = await run();
+    await sleep(400);
+    equal("console errors and violations", events.slice(from).map((e) => `${e.kind}: ${e.text.slice(0, 160)}`), []);
+    console.log(`PASS ${name}${detail ? ` (${detail})` : ""}`);
+  } catch (error) {
+    failed++;
+    console.log(`FAIL ${name}: ${String(error.message ?? error).slice(0, 1200)}`);
+  }
+};
+
+try {
+  const version = await until("CDP endpoint", 60, () => fetch("http://127.0.0.1:9222/json/version").then((r) => r.json(), () => null));
+  console.log(`webview: ${version.Browser}`);
+  const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
+  const context = browser.contexts()[0];
+  const page = await until("main window", 30, () => context.pages().find((p) => /tauri/.test(p.url())));
+  page.setDefaultTimeout(15_000);
+
+  // The log domain replays what the first load printed before this script attached.
+  const cdp = await context.newCDPSession(page);
+  cdp.on("Log.entryAdded", ({ entry }) => {
+    if (badText(entry.level, entry.text)) note("log", entry.url ?? "", entry.text);
+  });
+  await cdp.send("Log.enable");
+
+  const painted = [];
+  await context.exposeBinding("__violation", (_, url, text) => note("violation", url, text));
+  await context.exposeBinding("__painted", (_, url) => void painted.push(url));
+  await context.addInitScript(() => {
+    if (location.hostname !== "tauri.localhost") return;
+    document.addEventListener("securitypolicyviolation", (e) =>
+      window.__violation(location.href, `${e.violatedDirective} ${e.blockedURI}`));
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector("#root > *")) return;
+      observer.disconnect();
+      window.__painted(location.href);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  context.on("console", (m) => { if (badText(m.type(), m.text())) note(`console.${m.type()}`, m.page()?.url() ?? "", m.text()); });
+  context.on("weberror", (e) => note("exception", e.page()?.url() ?? "", String(e.error())));
+  const answered = new Set();
+  context.on("response", (r) => {
+    const url = new URL(r.url());
+    if (url.host === "ipc.localhost" && r.ok()) answered.add(url.pathname.slice(1));
+  });
+
+  const nav = page.locator("aside nav button");
+  const heading = page.locator("main h1, main h2").first();
+  const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+
+  await check("first start: the engine installs and the app appears", async () => {
+    await nav.first().waitFor({ timeout: 600_000 });
+  });
+
+  await check("the page paints on the origin of the app", async () => {
+    const response = await page.reload();
+    await heading.waitFor();
+    console.log(`  policy: ${response.headers()["content-security-policy"]}`);
+    equal("origin", new URL(page.url()).origin, "http://tauri.localhost");
+    equal("window", await page.evaluate(() => document.visibilityState), "visible");
+  });
+
+  await check("commands answer over the ipc protocol, not the postMessage fallback", async () => {
+    const commands = ["api_info", "host_platform", "settings_get", "profile_list", "fingerprint_list", "process_list"];
+    answered.clear();
+    for (const command of commands) {
+      if (await invoke(command) == null) throw new Error(`${command} answered nothing`);
+    }
+    await sleep(400);
+    equal("commands with no ipc.localhost response", commands.filter((c) => !answered.has(c)), []);
+  });
+
+  await check("every sidebar page opens", async () => {
+    const count = await nav.count();
+    for (let i = 0; i < count; i++) {
+      await nav.nth(i).click();
+      equal("current page", await nav.nth(i).getAttribute("aria-current"), "page");
+      await heading.waitFor();
+      await sleep(700);
+    }
+    return `${count} pages`;
+  });
+
+  await check("the helper window loads", async () => {
+    // It closes itself at once: no browser has a form to fill.
+    await invoke("helper_show", { profile: "none" });
+    return until("helper window paint", 20, () => painted.find((u) => u.includes("helperPanel=")));
+  });
+
+  await check("the sync window loads", async () => {
+    const library = await invoke("fingerprint_list");
+    const profileIds = [];
+    for (const { id } of library.filter((entry) => /win/i.test(entry.platform)).slice(0, 2)) {
+      profileIds.push((await invoke("profile_create_from_template", { templateId: id })).id);
+    }
+    try {
+      await invoke("sync_launch", { profileIds, group: null });
+      return await until("sync window paint", 30, () => painted.find((u) => u.includes("syncPanel=")));
+    } finally {
+      for (const profileId of profileIds) await invoke("process_kill", { profileId });
+    }
+  });
+
+  await check("no violation in the whole run", async () => {
+    equal("violations", events.filter((e) => e.kind === "violation" || /content security policy/i.test(e.text)).length, 0);
+  });
+
+  // Last, because this one breaks the policy on purpose.
+  const before = events.length;
+  const ran = await page.evaluate(() => {
+    const script = document.createElement("script");
+    script.textContent = "window.ran = true";
+    document.head.append(script);
+    return window.ran === true;
+  });
+  await sleep(500);
+  const refused = !ran && events.slice(before).some((e) => e.kind === "violation" && e.text.startsWith("script-src"));
+  if (!refused) failed++;
+  console.log(`${refused ? "PASS" : "FAIL"} an injected inline script is refused`);
+} catch (error) {
+  failed++;
+  console.log(`FAIL the check itself: ${error.stack}`);
+}
+console.log(failed ? `${failed} checks failed` : "all checks passed");
+app.kill();
+process.exit(failed ? 1 : 0);

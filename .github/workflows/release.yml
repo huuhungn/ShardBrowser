@@ -330,6 +330,13 @@ jobs:
           path: staging/*
           if-no-files-found: error
 
+      # Last, so nothing it downloads or starts can touch the signed artifacts.
+      # The publish job needs this job, so a failure here blocks the release.
+      - name: Check the launcher in a real WebView2 window
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: node scripts/check-real-webview.mjs src-tauri/target/${{ matrix.target }}/release/shardx-launcher.exe
+
   # The launcher ships Windows-only, but ShardX-MCP.tar.gz still carries the
   # shardx-mcp front door for both platforms. This job builds just the Linux
   # binary: no `npx tauri build` and no webkit/appindicator apt packages, since
