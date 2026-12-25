@@ -49,7 +49,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
   }, [candidates]);
 
   const targets = candidates.filter((p) => chosen.has(p.id));
-  // The number on a row is the proxy it gets, so a row left out has none.
+  // The number on a row is the proxy it gets, so a row that gets none has none.
   const place = new Map(targets.map((p, i) => [p.id, i + 1]));
   const boundCount = targets.filter((p) => p.proxy_id).length;
   const willBind = Math.min(targets.length, picked.length);
@@ -159,7 +159,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
                         setChosen(next);
                       }}
                     />
-                    <span className="mono w-5 shrink-0 text-[10.5px] text-text-disabled-300">{at}</span>
+                    <span className="mono w-5 shrink-0 text-[10.5px] text-text-disabled-300">{beyond ? "" : at}</span>
                     <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-sub-600">
                       {p.name}
                     </span>

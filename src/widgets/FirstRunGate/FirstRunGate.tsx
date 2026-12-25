@@ -114,7 +114,7 @@ export function FirstRunGate({ children }: { children: ReactNode }) {
               {prog.label} —{" "}
               {prog.phase === "download"
                 ? `${fmt(prog.received)} / ${fmt(prog.total)}  (${prog.percent}%)`
-                : "extracting…"}
+                : t("firstRun.extracting")}
             </div>
             <ProgressBar value={prog.percent} color="primary" />
           </>

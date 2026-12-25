@@ -977,9 +977,11 @@ test("no conditional label or toast call holds English prose", () => {
 // The scans above read lines, so they miss a word that shares its element with a
 // value: `Import {count}`, `Installed v{version}`. The compiler's own tree does not.
 test("no word beside a value in an element, or in a label, is still English", () => {
-  // Names, protocols and one key cap: the same in every language.
-  const NAMES = /\b(ShardX|ProxyShard|Launcher|Chrome|TCP|UDP|Enter)\b/g;
-  const LABELS = new Set(["title", "label", "aria-label", "hint", "confirmLabel", "cancelLabel", "description", "error"]);
+  // Names, protocols and key caps: the same in every language.
+  const NAMES = /\b(ShardX|ProxyShard|Launcher|Chrome|TCP|UDP|Enter|Ctrl)\b/g;
+  const LABELS = new Set(["title", "label", "aria-label", "hint", "confirmLabel", "cancelLabel", "description", "error", "placeholder", "searchPlaceholder"]);
+  // An address, a flag or JSON to copy, not a sentence.
+  const SAMPLE = /[{}/@\n]|--/;
   const isWord = (text) => /[A-Za-z]{3,}/.test(text.replace(NAMES, ""));
   const offenders = [];
   for (const file of uiRoots.flatMap(tsxFilesUnder)) {
@@ -987,15 +989,18 @@ test("no word beside a value in an element, or in a label, is still English", ()
     const report = (node, text) =>
       offenders.push(`${relative(join(here, "..", "src"), file)}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${text.trim()}`);
     const inLabel = (node) => {
+      // Reached by `visit` on its own; its class names are not text.
+      if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return;
       // What a call is given, or a value is compared with, is not what is shown.
       if (ts.isCallExpression(node)) return;
       if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) return;
-      if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) && isWord(node.text)) report(node, node.text);
+      if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) && isWord(node.text) && !SAMPLE.test(node.text)) report(node, node.text);
       ts.forEachChild(node, inLabel);
     };
     const visit = (node) => {
       if (ts.isJsxText(node) && isWord(node.text)) report(node, node.text);
       if (ts.isJsxAttribute(node) && node.initializer && LABELS.has(node.name.getText())) inLabel(node.initializer);
+      if (ts.isJsxExpression(node) && !ts.isJsxAttribute(node.parent)) inLabel(node);
       ts.forEachChild(node, visit);
     };
     visit(source);
