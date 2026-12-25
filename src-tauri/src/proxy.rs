@@ -51,6 +51,13 @@ impl ProxyEntry {
             && self.username == other.username
     }
 
+    /// Entries with one key leave from one exit. As `same_connection`, but the
+    /// protocol does not count: a provider may serve SOCKS5 and HTTP on one port.
+    pub(crate) fn exit_key(&self) -> (String, u16, &str, &str) {
+        let host = self.host.to_ascii_lowercase();
+        (host, self.port, &self.username, &self.password)
+    }
+
     /// Build `--proxy-server=<scheme>://[user:pass@]host:port` for ShardX.
     pub fn to_proxy_server_arg(&self) -> String {
         let scheme = match self.kind {

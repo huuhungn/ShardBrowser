@@ -9,8 +9,9 @@
   the default order. Pinned profiles stay on top. (Idea: upstream issue #255.) The proxy list
   sorts the same way, by speed too.
 - Added: "Make several copies…" in a profile's menu makes up to 100 profiles from one, numbered,
-  with newly drawn CPU, memory and noise seeds and, if wanted, a different unused proxy each,
-  whose time zone, language and location it then follows.
+  with newly drawn CPU, memory and noise seeds (a copy of an Android profile keeps its CPU and
+  memory) and, if wanted, a different unused proxy each, whose time zone, language and location it
+  then follows. Two saved proxies with one connection count as one.
 - Added: an automation can work in several tabs: `openTab`, `waitForNewTab` (a popup or a link
   that opens a tab), `switchTab` by address or title, and `closeTab`. The other tabs keep their
   page as the run left it. (Idea: upstream issue #182.)
@@ -27,7 +28,11 @@
 - Fixed: two automations no longer run in one profile at the same time; the second is refused.
 - Fixed: stopping a profile on Windows no longer takes up to a minute on a busy computer, and
   the browser gets 10 seconds instead of 5 to save its session before it is killed.
-- Fixed: a cloned profile no longer starts with the running time of its original.
+- Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
+  macOS profile now gets newly drawn CPU and memory too.
+- Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer
+  again instead of assuming 16 GB. On Windows and Linux a 32 GB computer now counts as 32 GB and
+  not 16, and a 16 GB one as 16 GB and not 8.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
   and give the focus back to the button that opened them. Row menus work with the arrow keys,
@@ -46,7 +51,9 @@
 - Fixed: the name field of the new-folder dialog has the cursor when the dialog
   opens, and Enter there no longer opens the dialog again.
 - Fixed: when proxies are distributed with some profiles unticked, the number on each profile is
-  the proxy it gets.
+  the proxy it gets. A reload behind the open dialog (a proxy test that ends, a change through the
+  API) no longer ticks them again, which gave them a proxy and moved every later pair. A click on
+  the caption "Apply to" no longer changes the choice below it.
 - Fixed: some twenty-five texts that stayed in English in Vietnamese (updates, setup, proxy import and
   purchase, window sync), and the proxy checkboxes now have names for screen readers.
 

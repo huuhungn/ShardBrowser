@@ -189,9 +189,17 @@ function listTags() {
 
 // "proxy-picks": saved proxies in the states the new-profile quick picks rank.
 const pickProxy = (id: string, name: string): Proxy => ({
-  id, name, kind: "socks5", host: `203.0.113.${100 + id.length}`, port: 1080,
+  id, name, kind: "socks5", host: `${id}.example`, port: 1080,
   username: "", password: "", country: "DE", notes: "",
 });
+// "proxy-twins": entries that are one connection. Alpha is bound to proxy-us.
+const twinProxies: Proxy[] = [
+  pickProxy("proxy-us", "Bound"),
+  { ...pickProxy("proxy-us", "Bound over HTTP"), id: "twin-bound", kind: "http" },
+  pickProxy("free", "Free"),
+  { ...pickProxy("FREE", "Free again"), id: "twin-free" },
+  { ...pickProxy("free", "Free, other session"), id: "free-session", password: "session-2" },
+];
 const picksProxies: Proxy[] = [
   pickProxy("pick-dead", "Dead Proxy"),
   pickProxy("pick-new-1", "Untested One"),
@@ -201,7 +209,7 @@ const picksProxies: Proxy[] = [
   pickProxy("pick-ok-3", "Good Three"),
 ];
 
-const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy-picks" ? picksProxies : [
+const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy-picks" ? picksProxies : scenario === "proxy-twins" ? twinProxies : [
   {
     id: "proxy-us",
     name: "US Sanitize 1",
@@ -565,8 +573,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       }
       return normalized;
     }
-    case "profile_bind_proxy":
+    case "profile_bind_proxy": {
+      const { profileId, proxyId } = payload as { profileId: string; proxyId: string | null };
+      const data = document.documentElement.dataset;
+      data.e2eBinds = JSON.stringify([...JSON.parse(data.e2eBinds ?? "[]"), [profileId, proxyId]]);
       return null;
+    }
     case "proxy_full_test": {
       // "proxy-test-error": the backend itself fails (not a proxy that tested badly).
       if (scenario === "proxy-test-error") throw new Error("fixture proxy test failed");

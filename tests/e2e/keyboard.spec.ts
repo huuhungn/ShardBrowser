@@ -245,3 +245,17 @@ test("one profile becomes many, each with its own name and unused proxy", async 
   await dialog.getByLabel("Name").fill("shop");
   await expect(dialog.getByText("shop 4 … shop 5")).toBeVisible();
 });
+
+test("a copy gets no proxy whose connection another profile or copy has", async ({ page }) => {
+  await open(page, "/?e2e=proxy-twins");
+  await page.getByRole("button", { name: `More actions for profile ${ALPHA}` }).click();
+  await page.getByRole("menuitem", { name: "Make several copies…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How many").fill("2");
+  await dialog.getByRole("combobox").click();
+  await page.getByRole("option", { name: "A different unused proxy for each (2 unused)" }).click();
+  await dialog.getByRole("button", { name: "Create 2" }).click();
+  await expect(dialog).toHaveCount(0);
+  const made = JSON.parse((await page.locator("html").getAttribute("data-e2e-copies"))!) as { proxy_id: string }[];
+  expect(made.map((c) => c.proxy_id)).toEqual(["free", "free-session"]);
+});
