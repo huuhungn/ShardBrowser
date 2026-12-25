@@ -70,7 +70,7 @@ export function ProxyEditor({ initial, onClose, onSaved }: {
           label={t("common.name")}
           value={p.name}
           onChange={(v: string) => setP({ ...p, name: v })}
-          placeholder={p.host ? `${p.host}:${p.port}` : "e.g. facebook — shown in the profile's proxy list"}
+          placeholder={p.host ? `${p.host}:${p.port}` : t("proxy.nameExample")}
         />
         <div className="grid grid-cols-2 gap-3">
           <Select
@@ -98,7 +98,7 @@ export function ProxyEditor({ initial, onClose, onSaved }: {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-label-xs text-text-sub-600">
-                p0f signature · order #{orderId}
+                {t("proxy.p0fOfOrder", { id: orderId })}
                 <span className="text-text-soft-400"> · {t("proxy.current")}: {curSig || t("common.none")}</span>
               </span>
               <CSSelect value={sig} onChange={setSig} options={psSignatures(t)} placeholder={t("proxy.donTChange")} />

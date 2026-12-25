@@ -130,8 +130,8 @@ export function PsImportModal({ order, onClose }: { order: PsOrder; onClose: () 
         </div>
         {slots && (
           <p className="m-0 mb-1.5 text-paragraph-xs text-text-soft-400">
-            p0f slots: {slots.used}/{slots.avail} used
-            {canSetP0f ? t("ps.freeSetSignature", { free }) : " · no free slots (buy more to assign p0f)"}
+            {t("ps.p0fSlotsUsed", { used: slots.used, total: slots.avail })}
+            {canSetP0f ? t("ps.freeSetSignature", { free }) : t("ps.noFreeSlots")}
           </p>
         )}
         {!items && !err && <p className="m-0 text-paragraph-xs text-text-soft-400">{t("proxies.loading")}</p>}
@@ -141,7 +141,7 @@ export function PsImportModal({ order, onClose }: { order: PsOrder; onClose: () 
           <div className="mt-1.5 max-h-[320px] overflow-hidden overflow-y-auto rounded-10 bg-bg-white-0 ring-1 ring-inset ring-stroke-soft-200">
             <div className="grid items-center gap-2.5 border-b border-stroke-soft-200 bg-bg-weak-50 px-3 py-2" style={{ gridTemplateColumns: "20px 1fr 132px" }}>
               <Checkbox checked={allChecked} onChange={toggleAll} title={t("ps.selectAll")} />
-              <span className="text-paragraph-xs text-text-soft-400">{sel.size} of {items.length} selected</span>
+              <span className="text-paragraph-xs text-text-soft-400">{t("proxy.selectedOfTotal", { n: sel.size, total: items.length })}</span>
               <span className="text-right text-paragraph-xs text-text-soft-400">{canSetP0f ? "p0f" : ""}</span>
             </div>
             {items.map((d) => {
@@ -152,7 +152,7 @@ export function PsImportModal({ order, onClose }: { order: PsOrder; onClose: () 
                   className="grid items-center gap-2.5 border-b border-stroke-soft-200 px-3 py-[9px] transition-colors last:border-b-0 hover:bg-bg-weak-50"
                   style={{ gridTemplateColumns: "20px minmax(120px,1.3fr) 1fr auto 132px" }}
                 >
-                  <Checkbox checked={sel.has(d.ip)} onChange={() => toggle(d.ip)} />
+                  <Checkbox aria-label={t("proxyTable.selectProxy", { name: d.ip })} checked={sel.has(d.ip)} onChange={() => toggle(d.ip)} />
                   <span className="mono cursor-pointer text-paragraph-xs text-text-strong-950 transition-colors hover:text-primary-base" onClick={() => toggle(d.ip)}>{d.ip}:{port}</span>
                   <span className="text-paragraph-xs text-text-soft-400">{d.username}</span>
                   <Badge color={d.status === "active" ? "success" : "gray"} variant="filled" size="small" dot>

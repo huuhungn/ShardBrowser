@@ -125,7 +125,7 @@ export function FirstRunGate({ children }: { children: ReactNode }) {
         {err && (
           <div className="mt-3">
             <Alert status="error" variant="light" className="text-left">
-              Setup failed. {err}
+              {t("firstRun.setupFailed", { error: err })}
             </Alert>
             <Button
               variant="neutral"

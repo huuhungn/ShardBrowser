@@ -197,7 +197,7 @@ export function PsBuyCard() {
             {needLocation ? (
               <label className="flex flex-col gap-1">
                 <span className="text-label-xs text-text-sub-600">
-                  Location{availForCountry != null && <span className="text-text-soft-400"> · {availForCountry} available</span>}
+                  {t("ps.location")}{availForCountry != null && <span className="text-text-soft-400"> · {t("ps.availableCount", { n: availForCountry })}</span>}
                 </span>
                 <CSSelect
                   value={country}

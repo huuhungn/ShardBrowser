@@ -29,6 +29,10 @@
   when Windows is set to reduce motion).
 - Fixed: the name field of the new-folder dialog has the cursor when the dialog
   opens, and Enter there no longer opens the dialog again.
+- Fixed: when proxies are distributed with some profiles unticked, the number on each profile is
+  the proxy it gets.
+- Fixed: about twenty texts that stayed in English in Vietnamese (updates, setup, proxy import and
+  purchase, window sync), and the proxy checkboxes now have names for screen readers.
 
 ## v2.16.0
 

@@ -94,13 +94,13 @@ export function PsResidentialCard() {
                 <TrafficStat value={fmtGB(data.data)} label={t("ps.total")} />
               </div>
               <ProgressBar value={pct} color={pct > 90 ? "error" : pct > 70 ? "warning" : "primary"} />
-              <p className="m-0 mt-1 text-paragraph-xs text-text-soft-400">{pct}% used.</p>
+              <p className="m-0 mt-1 text-paragraph-xs text-text-soft-400">{t("ps.percentUsed", { n: pct })}</p>
             </>
           )}
         </>
       ) : (
         <p className="m-0 text-paragraph-xs text-text-soft-400">
-          Unlimited plan{order?.expires_at ? t("ps.expiresDate", { date: order.expires_at.slice(0, 10) }) : ""}.
+          {t("ps.unlimitedPlan")}{order?.expires_at ? t("ps.expiresDate", { date: order.expires_at.slice(0, 10) }) : ""}.
         </p>
       )}
 
