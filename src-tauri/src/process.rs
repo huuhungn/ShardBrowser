@@ -2,7 +2,8 @@
 
 use anyhow::Result;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::process::Child;
 
@@ -168,6 +169,8 @@ struct ChildEntry {
     pid: u32,
     launch_instance_token: String,
     killer: tokio::sync::mpsc::Sender<()>,
+    /// Set as soon as a stop is asked for, and cleared if that stop fails.
+    closing: Arc<AtomicBool>,
     /// Set once DevToolsActivePort is read; None for UI launches.
     cdp: Option<CdpInfo>,
     /// Safe, ephemeral human-verification handoff reported by MCP.
@@ -226,6 +229,7 @@ impl Tracker {
         let pid = child.id().unwrap_or(0);
         let launch_instance_token = uuid::Uuid::new_v4().to_string();
         let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let closing = Arc::new(AtomicBool::new(false));
 
         {
             let mut g = self.inner.lock().unwrap();
@@ -235,6 +239,7 @@ impl Tracker {
                     pid,
                     launch_instance_token: launch_instance_token.clone(),
                     killer: tx,
+                    closing: closing.clone(),
                     cdp: None,
                     verification: None,
                     started_at: Instant::now(),
@@ -252,7 +257,7 @@ impl Tracker {
                 _ = child.wait() => {}
                 _ = rx.recv() => {
                     stopped = true;
-                    // Read by `is_closing`.
+                    // A further Stop must not wait on a full channel.
                     rx.close();
                     #[cfg(unix)]
                     {
@@ -297,7 +302,10 @@ impl Tracker {
                     while lock_is_live(udd) && waited < std::time::Duration::from_secs(12 * 3600) {
                         tokio::select! {
                             _ = tokio::time::sleep(step) => waited += step,
-                            Some(()) = rx.recv() => stop_lock_holder(udd).await,
+                            Some(()) = rx.recv() => {
+                                stop_lock_holder(udd).await;
+                                closing.store(lock_is_live(udd), Ordering::Relaxed);
+                            }
                         }
                     }
                 }
@@ -373,7 +381,7 @@ impl Tracker {
         self.inner.lock().is_ok_and(|entries| {
             entries
                 .get(profile_id)
-                .is_some_and(|e| e.killer.is_closed())
+                .is_some_and(|e| e.closing.load(Ordering::Relaxed))
         })
     }
 
@@ -395,6 +403,7 @@ impl Tracker {
                     pid: 0,
                     launch_instance_token: "test-instance".into(),
                     killer,
+                    closing: Default::default(),
                     cdp: None,
                     verification: None,
                     started_at: Instant::now(),
@@ -406,7 +415,7 @@ impl Tracker {
     }
 
     #[cfg(test)]
-    fn set_running_instance_for_test(
+    pub(crate) fn set_running_instance_for_test(
         &self,
         profile_id: &str,
         pid: u32,
@@ -420,6 +429,7 @@ impl Tracker {
                 pid,
                 launch_instance_token: launch_instance_token.into(),
                 killer,
+                closing: Default::default(),
                 cdp: None,
                 verification: None,
                 started_at: Instant::now(),
@@ -477,6 +487,7 @@ impl Tracker {
             if entry.launch_instance_token != expected_launch_instance_token {
                 return Ok(KillOutcome::LaunchInstanceMismatch { pid: entry.pid });
             }
+            entry.closing.store(true, Ordering::Relaxed);
             (entry.killer.clone(), entry.pid)
         };
         let (killer, pid) = target;
@@ -504,6 +515,7 @@ impl Tracker {
             let Some(entry) = entries.get(profile_id) else {
                 return Ok(false);
             };
+            entry.closing.store(true, Ordering::Relaxed);
             entry.killer.clone()
         };
         // The tracking task owns the Child handle and performs graceful stop

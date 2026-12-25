@@ -1941,19 +1941,18 @@ pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<
 const CLOSING_LIMIT: Duration = Duration::from_secs(120);
 
 /// Stopping a browser only asks it to close. The turn is kept until it has, or
-/// the next run would start in a browser that is going away.
+/// the next run would start in a browser that is going away. One that the
+/// operator opened in its place is not closing, so nothing waits for that.
 async fn wait_until_closed(profile_id: &str, limit: Duration) {
     let deadline = Instant::now() + limit;
-    while crate::is_profile_running(profile_id) && Instant::now() < deadline {
+    while crate::process::Tracker::shared().is_closing(profile_id) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
 async fn open_if_closed(profile_id: &str) -> Result<Option<crate::launch::LaunchOutcome>> {
     // One the operator has just stopped is no browser to run in.
-    if crate::process::Tracker::shared().is_closing(profile_id) {
-        wait_until_closed(profile_id, CLOSING_LIMIT).await;
-    }
+    wait_until_closed(profile_id, CLOSING_LIMIT).await;
     if crate::is_profile_running(profile_id) {
         return Ok(None);
     }
@@ -2129,16 +2128,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_next_run_waits_for_a_closing_browser() {
+    async fn the_next_run_waits_for_a_closing_browser_and_no_other() {
+        let _shared = crate::process::SHARED_TRACKER_TEST_LOCK.lock().await;
         let tracker = crate::process::Tracker::shared();
-        tracker.set_running_for_test("closing-profile", true);
-        let closes = tokio::spawn(async {
+        let id = "closing-profile";
+        let _stop = tracker.set_running_instance_for_test(id, 7, "opened-for-a-run");
+        tracker
+            .kill_if_instance(id, 7, "opened-for-a-run")
+            .await
+            .unwrap();
+        // It ends after a while, and the operator opens the profile at once.
+        let reopened = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            crate::process::Tracker::shared().set_running_for_test("closing-profile", false);
+            tracker.set_running_for_test(id, true);
         });
-        wait_until_closed("closing-profile", Duration::from_secs(20)).await;
-        assert!(!tracker.is_running("closing-profile"));
-        closes.await.unwrap();
+        let started = Instant::now();
+        let opened = tokio::time::timeout(Duration::from_secs(20), open_if_closed(id))
+            .await
+            .expect("waits for the closing browser only");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(opened.unwrap().is_none(), "theirs is used as it is");
+
+        // A stop meant for the browser that has gone leaves theirs alone.
+        tracker
+            .kill_if_instance(id, 7, "opened-for-a-run")
+            .await
+            .unwrap();
+        assert!(!tracker.is_closing(id));
+        reopened.await.unwrap();
+        tracker.set_running_for_test(id, false);
     }
 
     #[tokio::test]
