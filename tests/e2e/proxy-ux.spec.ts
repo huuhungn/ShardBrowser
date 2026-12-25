@@ -127,3 +127,22 @@ test("the new-profile quick picks rank tested proxies first, skip failed ones an
   await expect(picks).not.toContainText("Dead Proxy");
   await expect(picks).not.toContainText("Untested Two");
 });
+
+test("distributing numbers each profile by the proxy it gets, not by its row", async ({ page }) => {
+  await page.goto("/?e2e=proxy-picks");
+  await page.getByRole("button", { name: "Proxies" }).click();
+  await page.getByRole("checkbox", { name: "Select all on this page" }).check();
+  await page.getByRole("button", { name: "Distribute" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("All profiles", { exact: true }).click();
+  const row = (name: string) => dialog.locator("label", { hasText: name });
+  await expect(row("Beta Research")).toHaveText("2Beta Research");
+  await expect(dialog.getByRole("button", { name: "Bind 2" })).toBeEnabled();
+
+  // The first profile left out, the second one gets the first proxy.
+  await row("VN Automation 001").click();
+  await expect(row("Beta Research")).toHaveText("1Beta Research");
+  await expect(row("VN Automation 001")).toHaveText("VN Automation 001 - No Proxy");
+  await expect(dialog.getByText("Profiles · 1 of 2")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Bind 1" })).toBeEnabled();
+});
