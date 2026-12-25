@@ -9,9 +9,14 @@
   the default order. Pinned profiles stay on top. (Idea: upstream issue #255.) The proxy list
   sorts the same way, by speed too.
 - Added: "Make several copies…" in a profile's menu makes up to 100 profiles from one, numbered,
-  with newly drawn CPU, memory and noise seeds and, if wanted, a different unused proxy each,
-  whose time zone, language and location it then follows.
-- Fixed: a cloned profile no longer starts with the running time of its original.
+  with newly drawn CPU, memory and noise seeds (a copy of an Android profile keeps its CPU and
+  memory) and, if wanted, a different unused proxy each, whose time zone, language and location it
+  then follows. Two saved proxies with one connection count as one.
+- Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
+  macOS profile now gets newly drawn CPU and memory too.
+- Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer
+  again instead of assuming 16 GB. On Windows and Linux a 32 GB computer now counts as 32 GB and
+  not 16, and a 16 GB one as 16 GB and not 8.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
   and give the focus back to the button that opened them. Row menus work with the arrow keys,
