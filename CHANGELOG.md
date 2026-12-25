@@ -24,6 +24,8 @@
 - Fixed: Run on the Automation page now opens a closed profile itself. It could only use profiles
   started through the API before, because one opened from the list has no debugging port.
 - Fixed: two automations no longer run in one profile at the same time; the second is refused.
+- Fixed: stopping a profile on Windows no longer takes up to a minute on a busy computer, and
+  the browser gets 15 seconds instead of 5 to save its session before it is killed.
 - Fixed: a cloned profile no longer starts with the running time of its original.
 - Added: every search box now finds Vietnamese text typed without accents.
 - Fixed: dialogs now take the keyboard focus, keep Tab inside, close one at a time with Escape
