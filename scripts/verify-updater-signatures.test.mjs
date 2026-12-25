@@ -31,12 +31,21 @@ function shippedPubkeyField(key) {
 }
 
 /** latest.json stores the whole .sig file, base64 encoded. */
-function signatureField(key, bytes, { algorithm = PREHASHED, keyId = key.keyId } = {}) {
+function signatureField(
+  key,
+  bytes,
+  { algorithm = PREHASHED, keyId = key.keyId, comment = "timestamp:1\tfile:setup.exe\tversion:9.9.9", sentComment = comment } = {},
+) {
   const message = algorithm.equals(PREHASHED)
     ? createHash("blake2b512").update(bytes).digest()
     : bytes;
-  const blob = Buffer.concat([algorithm, keyId, signMessage(null, message, key.privateKey)]);
-  const file = `untrusted comment: signature\n${blob.toString("base64")}\ntrusted comment: test\n`;
+  const signature = signMessage(null, message, key.privateKey);
+  const blob = Buffer.concat([algorithm, keyId, signature]);
+  // The global signature covers the file signature followed by the trusted comment.
+  const global = signMessage(null, Buffer.concat([signature, Buffer.from(comment)]), key.privateKey);
+  const file =
+    `untrusted comment: signature\n${blob.toString("base64")}\n` +
+    `trusted comment: ${sentComment}\n${global.toString("base64")}\n`;
   return Buffer.from(file).toString("base64");
 }
 
@@ -87,6 +96,41 @@ test("a signature made by the shipping key verifies", async () => {
     const result = verify();
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /All 1 updater signatures verify/);
+  });
+});
+
+test("a signature without a signed version fails", async () => {
+  await withRelease(async ({ key, bytes, writeManifest, verify }) => {
+    await writeManifest(signatureField(key, bytes, { comment: "timestamp:1\tfile:setup.exe" }));
+
+    const result = verify();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /carries no version/);
+  });
+});
+
+test("a signed version other than the manifest version fails", async () => {
+  await withRelease(async ({ key, bytes, writeManifest, verify }) => {
+    await writeManifest(signatureField(key, bytes, { comment: "timestamp:1\tfile:setup.exe\tversion:9.9.8" }));
+
+    const result = verify();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /signed as version 9\.9\.8, but latest\.json announces 9\.9\.9/);
+  });
+});
+
+test("a trusted comment changed after signing fails", async () => {
+  await withRelease(async ({ key, bytes, writeManifest, verify }) => {
+    await writeManifest(
+      signatureField(key, bytes, {
+        comment: "timestamp:1\tfile:setup.exe\tversion:9.9.8",
+        sentComment: "timestamp:1\tfile:setup.exe\tversion:9.9.9",
+      }),
+    );
+
+    const result = verify();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /trusted comment does not match/);
   });
 });
 
