@@ -988,7 +988,8 @@ pub(crate) fn persist_profile_core_claimed(
 }
 
 /// Into the trash for a week; only the files carrying the account are kept.
-#[tauri::command]
+// Off the main thread: a folder still held open is retried for seconds.
+#[tauri::command(async)]
 fn profile_delete(id: String) -> Result<(), String> {
     let _claim =
         profile::begin_user_mutation([&id], &crate::errcode::code("profile.actionDeleteProfile"))
@@ -1294,7 +1295,8 @@ fn folder_rename(old: String, new: String) -> Result<usize, String> {
 }
 
 /// Delete folder; `delete_profiles` true → remove, false → unfile.
-#[tauri::command]
+// Off the main thread: a folder still held open is retried for seconds.
+#[tauri::command(async)]
 fn folder_delete(folder: String, delete_profiles: bool) -> Result<usize, String> {
     profile::delete_folder(&folder, delete_profiles).map_err(|e| e.to_string())
 }
