@@ -1080,8 +1080,7 @@ async fn resolve_auto_fields(
         if proxy_opt.is_some() {
             eprintln!(
                 "[launcher] WARNING: proxy is bound but every geo source failed; \
-                 using the LAUNCHER HOST's TZ/locale.  This will leak your real \
-                 timezone — re-test the proxy or set the timezone manually."
+                 using UTC and en-US — re-test the proxy or set the timezone manually."
             );
         }
     };
@@ -1109,12 +1108,8 @@ async fn resolve_auto_fields(
         }
         None => {
             host_warn();
-            (
-                host_timezone().unwrap_or_else(|| "UTC".into()),
-                host_locale().unwrap_or_else(|| "en-US".into()),
-                None,
-                None,
-            )
+            let (tz, locale) = unlocated_zone(proxy_opt.is_some(), host_timezone(), host_locale());
+            (tz, locale, None, None)
         }
     };
 
@@ -1354,6 +1349,17 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The time zone and language of a profile no lookup could place. Behind a proxy
+/// never this computer's own: they would say where the operator really is.
+fn unlocated_zone(proxied: bool, tz: Option<String>, locale: Option<String>) -> (String, String) {
+    let own = |value: Option<String>, neutral: &str| {
+        value
+            .filter(|_| !proxied)
+            .unwrap_or_else(|| neutral.to_string())
+    };
+    (own(tz, "UTC"), own(locale, "en-US"))
+}
+
 /// Read host TZ from /etc/localtime symlink, fall back to $TZ.
 fn host_timezone() -> Option<String> {
     if let Ok(target) = std::fs::read_link("/etc/localtime") {
@@ -1403,6 +1409,20 @@ mod cancel_tests {
 
 #[cfg(test)]
 mod missing_proxy_tests {
+    #[test]
+    fn a_proxy_nobody_could_place_never_gets_this_computers_time_zone() {
+        let zone = |proxied, tz: Option<&str>, locale: Option<&str>| {
+            super::unlocated_zone(proxied, tz.map(Into::into), locale.map(Into::into))
+        };
+        let own = (Some("Asia/Ho_Chi_Minh"), Some("vi-VN"));
+        assert_eq!(zone(true, own.0, own.1), ("UTC".into(), "en-US".into()));
+        assert_eq!(
+            zone(false, own.0, own.1),
+            ("Asia/Ho_Chi_Minh".into(), "vi-VN".into())
+        );
+        assert_eq!(zone(false, None, None), ("UTC".into(), "en-US".into()));
+    }
+
     #[test]
     fn a_profile_whose_proxy_is_gone_refuses_to_start() {
         let _config = crate::store::config_root_test_lock()
