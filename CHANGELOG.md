@@ -18,8 +18,8 @@
 - Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
   the popup blocker.
 - Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
-  its window is covered or minimized on a busy computer. The same goes for the Node and Rust
-  SDKs.
+  its window is covered or minimized on a busy computer. The same goes for the Node, Rust and
+  Python SDKs.
 - Added: an automation can run by itself on a schedule: a start time, the days of the week, and
   once a day or every so often until midnight. It runs while the launcher is open, also in the
   tray, opens a closed profile for the run and closes it after. (Idea: upstream issue #220.)
