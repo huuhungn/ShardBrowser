@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button, DialogModal, Input } from "@proxyshard/shardx-ui-kit";
 import { FolderIcon } from "../../../shared/icons";
 import { useT } from "../../../shared/i18n";
@@ -15,8 +15,6 @@ export function FolderModal({
 }) {
   const t = useT();
   const [name, setName] = useState("");
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.focus(); }, []);
   const trimmed = name.trim();
   const dup = existing.includes(trimmed);
   const create = () => { if (trimmed && !dup) onCreate(trimmed); };
@@ -58,14 +56,15 @@ export function FolderModal({
           </>
         )}
         <Input
-          ref={ref}
+          autoFocus
           label={showList ? t("folders.newFolderName") : t("folders.folderName")}
           inputSize="small"
           value={name}
           placeholder={t("profile.eGShopsSocialsQa")}
           error={dup ? t("profile.folderExists", { name: trimmed }) : undefined}
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") create(); }}
+          // Not prevented, the same key press lands on the button that gets the focus back.
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); create(); } }}
         />
       </div>
     </DialogModal>
