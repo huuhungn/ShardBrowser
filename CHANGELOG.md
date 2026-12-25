@@ -18,8 +18,16 @@
 - Fixed: an automation's click on a link or button that opens a new tab is no longer stopped by
   the popup blocker.
 - Fixed: a profile driven through the API, MCP or an automation no longer stops answering when
-  its window is covered or minimized on a busy computer. The same goes for the Node and Rust
-  SDKs.
+  its window is covered or minimized on a busy computer. The same goes for the Node, Rust and
+  Python SDKs.
+- Added: an automation can run by itself on a schedule: a start time, the days of the week, and
+  once a day or every so often until midnight. It runs while the launcher is open, also in the
+  tray, opens a closed profile for the run and closes it after. (Idea: upstream issue #220.)
+- Fixed: Run on the Automation page now opens a closed profile itself. It could only use profiles
+  started through the API before, because one opened from the list has no debugging port.
+- Fixed: two automations no longer run in one profile at the same time; the second is refused.
+- Fixed: stopping a profile on Windows no longer takes up to a minute on a busy computer, and
+  the browser gets 10 seconds instead of 5 to save its session before it is killed.
 - Fixed: a cloned profile no longer starts with the running time of its original, and a cloned
   macOS profile now gets newly drawn CPU and memory too.
 - Fixed: on Windows 11 without `wmic`, a new profile's memory follows the memory of this computer

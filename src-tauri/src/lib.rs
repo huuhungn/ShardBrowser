@@ -27,6 +27,7 @@ mod launch;
 mod platform_version;
 mod profile_icon;
 pub mod runner;
+pub mod schedule;
 pub mod traffic;
 
 /// Where the engine binary lives, for integration tests that need to know
@@ -987,7 +988,8 @@ pub(crate) fn persist_profile_core_claimed(
 }
 
 /// Into the trash for a week; only the files carrying the account are kept.
-#[tauri::command]
+// Off the main thread: a folder still held open is retried for seconds.
+#[tauri::command(async)]
 fn profile_delete(id: String) -> Result<(), String> {
     let _claim =
         profile::begin_user_mutation([&id], &crate::errcode::code("profile.actionDeleteProfile"))
@@ -1090,19 +1092,23 @@ fn automation_delete(id: String) -> Result<(), String> {
     automation::delete(&id).map_err(|e| e.to_string())
 }
 
-/// Run a saved project against a running profile.
-///
-/// Guards live in the runner, so this path and the HTTP API enforce the same
-/// rules rather than drifting apart.
+/// Run a saved project, opening its profile when it is closed: one opened from
+/// the profile list has no debugging port, so asking the operator to open it
+/// first would leave nothing to run against.
 #[tauri::command]
 async fn automation_run(
     project_id: String,
     profile_id: String,
     variables: std::collections::HashMap<String, String>,
 ) -> Result<runner::RunReport, String> {
-    runner::run_saved(&project_id, &profile_id, variables)
+    runner::run_opening(&project_id, &profile_id, variables)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn automation_last_runs() -> std::collections::HashMap<String, schedule::LastRun> {
+    schedule::last_runs()
 }
 
 // ---- Bookmarks ----
@@ -1289,7 +1295,8 @@ fn folder_rename(old: String, new: String) -> Result<usize, String> {
 }
 
 /// Delete folder; `delete_profiles` true → remove, false → unfile.
-#[tauri::command]
+// Off the main thread: a folder still held open is retried for seconds.
+#[tauri::command(async)]
 fn folder_delete(folder: String, delete_profiles: bool) -> Result<usize, String> {
     profile::delete_folder(&folder, delete_profiles).map_err(|e| e.to_string())
 }
@@ -2556,6 +2563,7 @@ pub fn run() {
             automation_save,
             automation_delete,
             automation_run,
+            automation_last_runs,
             bookmark_list,
             bookmark_save,
             bookmark_delete,
@@ -2756,6 +2764,7 @@ pub fn run() {
                 runtime::ensure_profiles_migrated().await;
             });
             tauri::async_runtime::spawn(exit_guard::watch_loop());
+            tauri::async_runtime::spawn(schedule::watch_loop());
 
             // Trash older than its week.
             match trash::purge_expired() {

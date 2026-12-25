@@ -30,6 +30,21 @@ export type Branch =
   | { goto: string }
   | { retry: number };
 
+/** Mirrors `schedule::Schedule`. */
+export type Schedule = {
+  enabled: boolean;
+  profile_id: string;
+  /** Local time, `HH:MM`. */
+  at: string;
+  /** 0 = Sunday. Empty means every day. */
+  days: number[];
+  /** 0 runs once a day; otherwise again this often until midnight. */
+  every_minutes: number;
+};
+
+/** How a scheduled run ended. */
+export type LastRun = { at: number; ok: boolean; error: string | null };
+
 export type RunSettings = {
   threads: number;
   /** Passes over the block list. 0 means "until `hours` is up". */
@@ -38,6 +53,7 @@ export type RunSettings = {
   profiles: string[];
   /** Block id the run starts at; empty means the first block. */
   start: string;
+  schedule?: Schedule;
 };
 
 export type Project = {

@@ -21,6 +21,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long one step may take before it is called failed. Projects do not
@@ -342,6 +343,13 @@ fn needs_browser(kind: &str) -> bool {
     )
 }
 
+fn drives_a_page(project: &Project) -> bool {
+    project
+        .blocks
+        .iter()
+        .any(|b| b.enabled && needs_browser(&b.kind))
+}
+
 /// Run a whole project against a profile.
 ///
 /// A project with page blocks needs the profile running and attached
@@ -354,12 +362,7 @@ pub async fn run(
     profile_id: &str,
     seed: HashMap<String, String>,
 ) -> Result<RunReport> {
-    let wants_browser = project
-        .blocks
-        .iter()
-        .any(|b| b.enabled && needs_browser(&b.kind));
-
-    if wants_browser && !cdp::is_attached(profile_id) {
+    if drives_a_page(project) && !cdp::is_attached(profile_id) {
         return Err(anyhow!(crate::errcode::code(
             "runner.profileNotAttachedForProject"
         )));
@@ -403,7 +406,7 @@ pub async fn run(
 
     // loops == 0 means "until the hours are up"; anything else is a count.
     let deadline = if project.run.loops == 0 && project.run.hours > 0.0 {
-        Some(Instant::now() + Duration::from_secs_f64(project.run.hours * 3600.0))
+        Some(Instant::now() + Duration::from_secs_f64(project.run.hours.min(8760.0) * 3600.0))
     } else {
         None
     };
@@ -1891,6 +1894,95 @@ pub async fn run_saved(
     run_guarded(&project, profile_id, seed).await
 }
 
+/// Run a saved project for the operator at the launcher, opening the profile
+/// with a debugging port if it is closed. It stays open for them to look at.
+pub async fn run_opening(
+    project_id: &str,
+    profile_id: &str,
+    seed: HashMap<String, String>,
+) -> Result<RunReport> {
+    let project = crate::automation::get(project_id)?;
+    let _turn = take_turn(profile_id)?;
+    if drives_a_page(&project) {
+        open_if_closed(profile_id).await?;
+    }
+    run_checked(&project, profile_id, seed).await
+}
+
+/// Run a saved project because its time came: waits for its turn in the
+/// profile, and closes the browser it opened. None when the project was
+/// deleted, or its schedule changed, while it waited.
+pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<RunReport>> {
+    let _turn = turns(profile_id).lock_owned().await;
+    let Some(project) = crate::automation::list()?.into_iter().find(|p| {
+        let schedule = p.run.schedule.as_ref();
+        p.id == project_id && schedule.is_some_and(|s| s.enabled && s.profile_id == profile_id)
+    }) else {
+        return Ok(None);
+    };
+    let opened = if drives_a_page(&project) {
+        open_if_closed(profile_id).await?
+    } else {
+        None
+    };
+    let report = run_checked(&project, profile_id, HashMap::new()).await;
+    if let Some(browser) = opened {
+        // Only the one opened here: the operator may have closed it and opened
+        // their own since.
+        crate::process::Tracker::shared()
+            .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
+            .await?;
+        wait_until_closed(profile_id, CLOSING_LIMIT).await;
+    }
+    report.map(Some)
+}
+
+/// Longer than any stop: one that has to look the browser up through WMI takes
+/// over a minute on a busy computer.
+const CLOSING_LIMIT: Duration = Duration::from_secs(120);
+
+/// Stopping a browser only asks it to close. The turn is kept until it has, or
+/// the next run would start in a browser that is going away. One that the
+/// operator opened in its place is not closing, so nothing waits for that.
+async fn wait_until_closed(profile_id: &str, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while crate::process::Tracker::shared().is_closing(profile_id) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn open_if_closed(profile_id: &str) -> Result<Option<crate::launch::LaunchOutcome>> {
+    // One the operator has just stopped is no browser to run in.
+    wait_until_closed(profile_id, CLOSING_LIMIT).await;
+    if crate::is_profile_running(profile_id) {
+        return Ok(None);
+    }
+    if crate::migrate::in_progress() {
+        return Err(anyhow!(errcode::code("profile.beingMovedRetry")));
+    }
+    crate::launch::launch_profile(profile_id, true, false, false)
+        .await
+        .map(Some)
+}
+
+/// One run at a time per profile: two would click and type in the same tab, or
+/// share the profile's one HTTP session.
+fn turns(profile_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static T: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(profile_id.to_string())
+        .or_default()
+        .clone()
+}
+
+fn take_turn(profile_id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+    turns(profile_id)
+        .try_lock_owned()
+        .map_err(|_| refuse(RunRefusal::Busy, errcode::code("runner.profileBusy")))
+}
+
 /// Run a project that was handed to us rather than saved.
 ///
 /// Callers that build a project on the fly -- the MCP traffic tool asking
@@ -1918,6 +2010,8 @@ pub enum RunRefusal {
     ProfileNotRunning,
     /// It is running, but without a debugging port to attach to.
     NoDebuggingPort,
+    /// Another run is using it.
+    Busy,
 }
 
 #[derive(Debug)]
@@ -1949,20 +2043,24 @@ pub fn run_refusal(error: &anyhow::Error) -> Option<RunRefusal> {
         .map(|error| error.kind)
 }
 
-/// The guards every run passes, whoever asked for it.
 async fn run_guarded(
+    project: &Project,
+    profile_id: &str,
+    seed: HashMap<String, String>,
+) -> Result<RunReport> {
+    let _turn = take_turn(profile_id)?;
+    run_checked(project, profile_id, seed).await
+}
+
+/// The guards every run passes, whoever asked for it.
+async fn run_checked(
     project: &Project,
     profile_id: &str,
     seed: HashMap<String, String>,
 ) -> Result<RunReport> {
     // A project with no page blocks needs no browser, so requiring one would
     // refuse runs that are pure HTTP and file work.
-    let wants_browser = project
-        .blocks
-        .iter()
-        .any(|b| b.enabled && needs_browser(&b.kind));
-
-    if wants_browser {
+    if drives_a_page(project) {
         if !crate::is_profile_running(profile_id) {
             return Err(refuse(
                 RunRefusal::ProfileNotRunning,
@@ -2018,6 +2116,149 @@ mod tests {
             secrets: Vec::new(),
             on_fail: Branch::Stop,
         }
+    }
+
+    #[test]
+    fn a_profile_takes_one_run_at_a_time() {
+        let first = take_turn("busy-profile").expect("nothing runs yet");
+        let refused = take_turn("busy-profile").expect_err("one is running");
+        assert_eq!(run_refusal(&refused), Some(RunRefusal::Busy));
+        assert!(take_turn("another-profile").is_ok());
+        drop(first);
+        assert!(take_turn("busy-profile").is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_next_run_waits_for_a_closing_browser_and_no_other() {
+        let _shared = crate::process::SHARED_TRACKER_TEST_LOCK.lock().await;
+        let tracker = crate::process::Tracker::shared();
+        let id = "closing-profile";
+        let _stop = tracker.set_running_instance_for_test(id, 7, "opened-for-a-run");
+        tracker
+            .kill_if_instance(id, 7, "opened-for-a-run")
+            .await
+            .unwrap();
+        // It ends after a while, and the operator opens the profile at once.
+        let reopened = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tracker.set_running_for_test(id, true);
+        });
+        let started = Instant::now();
+        let opened = tokio::time::timeout(Duration::from_secs(20), open_if_closed(id))
+            .await
+            .expect("waits for the closing browser only");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(opened.unwrap().is_none(), "theirs is used as it is");
+
+        // A stop meant for the browser that has gone leaves theirs alone.
+        tracker
+            .kill_if_instance(id, 7, "opened-for-a-run")
+            .await
+            .unwrap();
+        assert!(!tracker.is_closing(id));
+        reopened.await.unwrap();
+        tracker.set_running_for_test(id, false);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_scheduled_run_that_waited_uses_the_project_as_it_is_now() {
+        let _root = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        let save = |id: &str, enabled: bool, value: &str| {
+            crate::automation::save(
+                serde_json::from_value(json!({
+                    "id": id, "name": "n", "created_at": 0, "updated_at": 0,
+                    "blocks": [{ "id": "v", "kind": "setVariable",
+                        "params": { "name": "who", "value": value } }],
+                    "run": { "schedule": { "enabled": enabled, "profile_id": "queued-profile",
+                        "at": "09:00" } },
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+            .id
+        };
+        let (edited, off) = (save("edited", true, "old"), save("off", true, "old"));
+
+        let busy = take_turn("queued-profile").unwrap();
+        let both = tokio::spawn({
+            let (edited, off) = (edited.clone(), off.clone());
+            async move {
+                tokio::join!(
+                    run_scheduled(&edited, "queued-profile"),
+                    run_scheduled(&off, "queued-profile")
+                )
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        save(&edited, true, "new");
+        save(&off, false, "old");
+        drop(busy);
+        let (ran, skipped) = both.await.unwrap();
+        crate::store::set_config_root(None);
+
+        assert_eq!(ran.unwrap().unwrap().variables["who"], "new");
+        assert!(skipped.unwrap().is_none(), "its schedule was switched off");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts the installed engine"]
+    #[allow(clippy::await_holding_lock)]
+    async fn two_projects_due_together_each_get_the_closed_profile() {
+        let _root = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        let page = dir.path().join("page.html");
+        std::fs::write(&page, "<title>Due</title><h1 id=t>ready</h1>").unwrap();
+        let url = format!("file:///{}", page.display().to_string().replace('\\', "/"));
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"extra_args":"--window-position=-32000,-32000"}"#,
+        )
+        .unwrap();
+        let mut profile: crate::profile::StoredProfile = serde_json::from_value(json!({
+            "_meta": { "id": "due-profile", "name": "Due" }
+        }))
+        .unwrap();
+        crate::profile::save_raw(&mut profile).unwrap();
+        let id = profile.meta.id.clone();
+        for project in ["first", "second"] {
+            crate::automation::save(
+                serde_json::from_value(json!({
+                    "id": project, "name": project, "created_at": 0, "updated_at": 0,
+                    "blocks": [
+                        { "id": "go", "kind": "navigate", "params": { "url": url } },
+                        { "id": "read", "kind": "readText",
+                          "params": { "selector": "#t", "into": "seen" } },
+                    ],
+                    "run": { "schedule": { "enabled": true, "profile_id": id, "at": "09:00" } },
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
+        let (first, second) =
+            tokio::join!(run_scheduled("first", &id), run_scheduled("second", &id));
+        let left_open = crate::is_profile_running(&id);
+        crate::store::set_config_root(None);
+
+        let both = format!("{first:?}\n{second:?}");
+        for report in [first, second] {
+            let report = report.expect(&both).expect(&both);
+            assert!(report.ok, "{report:?}");
+            assert_eq!(report.variables["seen"], "ready");
+        }
+        assert!(
+            !left_open,
+            "a browser opened for a schedule is closed after"
+        );
     }
 
     #[test]

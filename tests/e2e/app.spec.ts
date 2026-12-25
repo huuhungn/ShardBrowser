@@ -1220,3 +1220,26 @@ test("client rects noise explains itself and warns only while it is on", async (
   await realTab.click();
   await expect(icon).toHaveCount(0);
 });
+
+test("an automation can be put on a schedule", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("shardx.lang", "vi"));
+  await gotoMocked(page);
+  await page.getByRole("button", { name: "Tự động hoá", exact: true }).click();
+  await page.getByRole("button", { name: "Dự án mới" }).first().click();
+
+  await page.getByRole("checkbox", { name: "Tự chạy theo lịch" }).check();
+  await page.getByLabel("Bắt đầu lúc").fill("07:30");
+  await page.getByRole("combobox", { name: "Hồ sơ cho các lần chạy theo lịch" }).click();
+  await page.getByRole("option", { name: "Beta Research" }).click();
+  const days = page.getByRole("group", { name: "Các ngày" });
+  // Leaving out the weekend.
+  await days.getByRole("button", { name: "Thứ Bảy" }).click();
+  await days.getByRole("button", { name: "Chủ Nhật" }).click();
+  await expect(days.getByRole("button", { name: "Thứ Bảy" })).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "Lưu", exact: true }).click();
+
+  await expect
+    .poll(async () => JSON.parse((await page.locator("html").getAttribute("data-e2e-saved-automation")) ?? "{}").run?.schedule)
+    .toMatchObject({ enabled: true, profile_id: "profile-beta", at: "07:30", every_minutes: 0, days: [1, 2, 3, 4, 5] });
+  await expect(page.getByText("hồ sơ này đang có một lần tự động hoá khác chạy")).toBeVisible();
+});

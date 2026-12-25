@@ -340,6 +340,8 @@ type MockUpdateChannel = {
   onmessage?: (event: unknown) => void;
 };
 
+const automations: { id: string }[] = [];
+
 function updateChannel(payload?: InvokeArgs) {
   return (payload as { onEvent?: MockUpdateChannel } | undefined)?.onEvent;
 }
@@ -947,6 +949,16 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return entry;
     }
     case "automation_list":
+      return automations;
+    case "automation_last_runs":
+      return Object.fromEntries(automations.map((a) => [a.id, { at: 1_766_628_000, ok: false, error: "[[shardx:runner.profileBusy]]" }]));
+    case "automation_save": {
+      const project = (payload as { project: { id: string } }).project;
+      const saved = { ...project, id: project.id || "automation-1" };
+      automations.splice(0, automations.length, saved);
+      document.documentElement.dataset.e2eSavedAutomation = JSON.stringify(saved);
+      return saved;
+    }
     case "extension_list":
     case "trash_list":
     case "helper_profiles":

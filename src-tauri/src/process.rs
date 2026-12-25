@@ -2,26 +2,58 @@
 
 use anyhow::Result;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::process::Child;
 
-#[cfg(windows)]
-fn taskkill_profile_process(pid: u32, force_tree: bool) {
-    use std::os::windows::process::CommandExt;
+/// How long a browser that was asked to close may take to write its session
+/// before it is killed. A busy computer needs well over five seconds; the MCP
+/// server gives a stop fifteen in all.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
-    let pid_arg = pid.to_string();
-    let mut args = vec!["/PID", pid_arg.as_str()];
-    if force_tree {
-        args.extend(["/T", "/F"]);
+/// Ask the browser at `pid` to close, as clicking its X does. False when it has
+/// no window to ask, as in a headless run. Not `taskkill`: that goes through
+/// WMI, which took half a minute per call on a busy computer.
+#[cfg(windows)]
+fn ask_to_close(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+
+    struct Search {
+        pid: u32,
+        asked: bool,
     }
-    // 0x08000000 = CREATE_NO_WINDOW — suppress the console flash.
-    let _ = std::process::Command::new("taskkill")
-        .args(args)
-        .creation_flags(0x08000000)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    unsafe extern "system" fn each(hwnd: HWND, search: LPARAM) -> BOOL {
+        let search = &mut *(search as *mut Search);
+        let mut owner = 0;
+        GetWindowThreadProcessId(hwnd, &mut owner);
+        if owner == search.pid && IsWindowVisible(hwnd) != 0 {
+            search.asked |= PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0;
+        }
+        1
+    }
+    let mut search = Search { pid, asked: false };
+    // SAFETY: `search` outlives the call, which runs `each` on this thread only.
+    unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+    search.asked
+}
+
+/// Kill a browser that is not our child. Its helper processes go with it.
+#[cfg(windows)]
+fn kill_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    // SAFETY: the handle is checked, used and closed here.
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !process.is_null() {
+            TerminateProcess(process, 1);
+            CloseHandle(process);
+        }
+    }
 }
 
 /// Whether a browser holds `udd`, read the way Chromium reads it. Windows:
@@ -80,9 +112,9 @@ async fn stop_lock_holder(udd: &std::path::Path) {
     }
     #[cfg(windows)]
     for pid in browser_pids_for(udd) {
-        taskkill_profile_process(pid, false);
+        ask_to_close(pid);
     }
-    for _ in 0..10 {
+    for _ in 0..CLOSE_GRACE.as_millis() / 500 {
         if !lock_is_live(udd) {
             return;
         }
@@ -90,7 +122,7 @@ async fn stop_lock_holder(udd: &std::path::Path) {
     }
     #[cfg(windows)]
     for pid in browser_pids_for(udd) {
-        taskkill_profile_process(pid, true);
+        kill_pid(pid);
     }
 }
 
@@ -137,6 +169,8 @@ struct ChildEntry {
     pid: u32,
     launch_instance_token: String,
     killer: tokio::sync::mpsc::Sender<()>,
+    /// Set as soon as a stop is asked for, and cleared if that stop fails.
+    closing: Arc<AtomicBool>,
     /// Set once DevToolsActivePort is read; None for UI launches.
     cdp: Option<CdpInfo>,
     /// Safe, ephemeral human-verification handoff reported by MCP.
@@ -195,6 +229,7 @@ impl Tracker {
         let pid = child.id().unwrap_or(0);
         let launch_instance_token = uuid::Uuid::new_v4().to_string();
         let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let closing = Arc::new(AtomicBool::new(false));
 
         {
             let mut g = self.inner.lock().unwrap();
@@ -204,6 +239,7 @@ impl Tracker {
                     pid,
                     launch_instance_token: launch_instance_token.clone(),
                     killer: tx,
+                    closing: closing.clone(),
                     cdp: None,
                     verification: None,
                     started_at: Instant::now(),
@@ -211,7 +247,7 @@ impl Tracker {
             );
         }
 
-        // Graceful shutdown (SIGTERM / taskkill WM_CLOSE) → 5s → hard kill.
+        // Graceful shutdown (SIGTERM / WM_CLOSE) → grace → hard kill.
         // Graceful path flushes session state so next launch skips the restore prompt.
         let started_at = Instant::now();
         let tracked_launch_instance_token = launch_instance_token.clone();
@@ -221,6 +257,8 @@ impl Tracker {
                 _ = child.wait() => {}
                 _ = rx.recv() => {
                     stopped = true;
+                    // A further Stop must not wait on a full channel.
+                    rx.close();
                     #[cfg(unix)]
                     {
                         if let Some(p) = child.id() {
@@ -229,23 +267,18 @@ impl Tracker {
                         }
                     }
                     #[cfg(windows)]
-                    {
-                        if let Some(p) = child.id() {
-                            // taskkill /PID without /F posts WM_CLOSE for clean shutdown.
-                            taskkill_profile_process(p, false);
-                        }
-                    }
+                    let grace = if child.id().is_some_and(ask_to_close) {
+                        CLOSE_GRACE
+                    } else {
+                        std::time::Duration::from_secs(5)
+                    };
+                    #[cfg(not(windows))]
+                    let grace = CLOSE_GRACE;
                     let graceful = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
+                        grace,
                         child.wait(),
                     ).await;
                     if graceful.is_err() {
-                        #[cfg(windows)]
-                        {
-                            if let Some(p) = child.id() {
-                                taskkill_profile_process(p, true);
-                            }
-                        }
                         let _ = child.kill().await;
                         let _ = child.wait().await;
                     }
@@ -269,7 +302,10 @@ impl Tracker {
                     while lock_is_live(udd) && waited < std::time::Duration::from_secs(12 * 3600) {
                         tokio::select! {
                             _ = tokio::time::sleep(step) => waited += step,
-                            Some(()) = rx.recv() => stop_lock_holder(udd).await,
+                            Some(()) = rx.recv() => {
+                                stop_lock_holder(udd).await;
+                                closing.store(lock_is_live(udd), Ordering::Relaxed);
+                            }
                         }
                     }
                 }
@@ -340,6 +376,15 @@ impl Tracker {
         self.inner.lock().ok()?.get(profile_id)?.cdp.clone()
     }
 
+    /// Whether the profile's browser was told to stop and is on its way out.
+    pub fn is_closing(&self, profile_id: &str) -> bool {
+        self.inner.lock().is_ok_and(|entries| {
+            entries
+                .get(profile_id)
+                .is_some_and(|e| e.closing.load(Ordering::Relaxed))
+        })
+    }
+
     pub fn is_running(&self, profile_id: &str) -> bool {
         self.inner
             .lock()
@@ -358,6 +403,7 @@ impl Tracker {
                     pid: 0,
                     launch_instance_token: "test-instance".into(),
                     killer,
+                    closing: Default::default(),
                     cdp: None,
                     verification: None,
                     started_at: Instant::now(),
@@ -369,7 +415,7 @@ impl Tracker {
     }
 
     #[cfg(test)]
-    fn set_running_instance_for_test(
+    pub(crate) fn set_running_instance_for_test(
         &self,
         profile_id: &str,
         pid: u32,
@@ -383,6 +429,7 @@ impl Tracker {
                 pid,
                 launch_instance_token: launch_instance_token.into(),
                 killer,
+                closing: Default::default(),
                 cdp: None,
                 verification: None,
                 started_at: Instant::now(),
@@ -440,6 +487,7 @@ impl Tracker {
             if entry.launch_instance_token != expected_launch_instance_token {
                 return Ok(KillOutcome::LaunchInstanceMismatch { pid: entry.pid });
             }
+            entry.closing.store(true, Ordering::Relaxed);
             (entry.killer.clone(), entry.pid)
         };
         let (killer, pid) = target;
@@ -467,6 +515,7 @@ impl Tracker {
             let Some(entry) = entries.get(profile_id) else {
                 return Ok(false);
             };
+            entry.closing.store(true, Ordering::Relaxed);
             entry.killer.clone()
         };
         // The tracking task owns the Child handle and performs graceful stop

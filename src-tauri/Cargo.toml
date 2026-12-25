@@ -92,7 +92,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Recovery",       # RegisterApplicationRestart
     "Win32_System_Registry",       # The user and machine PATH for the MCP client CLIs
     "Win32_System_SystemInformation", # The physical memory of this computer
-    "Win32_UI_WindowsAndMessaging", # The refused-start dialog
+    "Win32_System_Threading",      # Kill a browser that is not our child
+    "Win32_UI_WindowsAndMessaging", # The refused-start dialog; asking a browser to close
 ] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]

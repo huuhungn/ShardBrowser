@@ -102,6 +102,10 @@ pub struct RunSettings {
     /// Which block the run starts at. Empty means the first in the list.
     #[serde(default)]
     pub start: String,
+    /// When the project runs by itself. Names a profile of this machine, so it
+    /// never travels in an export either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::schedule::Schedule>,
 }
 
 impl Default for RunSettings {
@@ -112,6 +116,7 @@ impl Default for RunSettings {
             hours: 0.0,
             profiles: Vec::new(),
             start: String::new(),
+            schedule: None,
         }
     }
 }
@@ -209,6 +214,9 @@ pub fn create(name: &str) -> Result<Project> {
 }
 
 pub fn save(mut project: Project) -> Result<Project> {
+    if let Some(schedule) = &project.run.schedule {
+        schedule.check()?;
+    }
     let _g = lock().lock().unwrap();
     let mut db = read_db()?;
     project.updated_at = now();
@@ -237,13 +245,15 @@ pub fn duplicate(id: &str) -> Result<Project> {
         .cloned()
         .context(crate::errcode::code("automation.noSuchProject"))?;
     let t = now();
-    let copy = Project {
+    let mut copy = Project {
         id: uuid::Uuid::new_v4().to_string(),
         name: format!("{} copy", src.name),
         created_at: t,
         updated_at: t,
         ..src
     };
+    // Two copies running at the same minute is nobody's intention.
+    copy.run.schedule = None;
     db.projects.push(copy.clone());
     write_db(&db)?;
     Ok(copy)
@@ -309,8 +319,9 @@ pub fn export(project_id: &str) -> Result<Bundle> {
     }
 
     // The run's profile list is this machine's ids and means nothing anywhere
-    // else, so it does not travel.
+    // else, so it does not travel. Nor does the schedule, which names one too.
     project.run.profiles.clear();
+    project.run.schedule = None;
 
     Ok(Bundle {
         format: BUNDLE_FORMAT,
@@ -342,8 +353,10 @@ pub fn import(bundle: Bundle) -> Result<Project> {
     project.created_at = t;
     project.updated_at = t;
     // Profile ids from another machine would name profiles that do not exist
-    // here, or worse, different ones that happen to share an id.
+    // here, or worse, different ones that happen to share an id. And a project
+    // from someone else must not start by itself.
     project.run.profiles.clear();
+    project.run.schedule = None;
 
     db.projects.push(project.clone());
     write_db(&db)?;
@@ -440,6 +453,33 @@ mod tests {
             "local profile ids must not travel in an export"
         );
         assert_eq!(needs, vec![vec!["text".to_string()]]);
+    }
+
+    #[test]
+    fn a_copy_an_export_and_an_import_never_start_by_themselves() {
+        let _root = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        let project: Project = serde_json::from_value(serde_json::json!({
+            "id": "p1", "name": "n", "created_at": 0, "updated_at": 0,
+            "run": { "schedule": { "enabled": true, "profile_id": "p", "at": "09:00" } },
+        }))
+        .unwrap();
+        let saved = save(project).unwrap();
+        let copy = duplicate(&saved.id).unwrap();
+        let mut bundle = export(&saved.id).unwrap();
+        let exported = bundle.project.run.schedule.take();
+        // A file somebody else wrote may still carry one.
+        bundle.project.run.schedule = saved.run.schedule.clone();
+        let imported = import(bundle).unwrap();
+        crate::store::set_config_root(None);
+
+        assert!(saved.run.schedule.is_some());
+        assert_eq!(copy.run.schedule, None);
+        assert_eq!(exported, None);
+        assert_eq!(imported.run.schedule, None);
     }
 
     #[test]
