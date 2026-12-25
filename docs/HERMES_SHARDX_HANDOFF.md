@@ -548,7 +548,8 @@ not open when the run began and that no step has taken yet; `switchTab` waits fo
 an address or a title, never a number, because the browser does not report tabs
 in the order the operator sees. `closeTab` goes back to the tab the run left last
 and refuses the only tab: closing it closes the browser. A click carries a user
-gesture, or the popup blocker would stop the tab it opens.
+gesture, or the popup blocker would stop the tab it opens. Recording follows the run into a
+tab, but misses what a popup requested before `waitForNewTab` took it.
 
 **HTTP (`httpOpen`, `httpRequest`, `httpClose`).** Calls go out through the
 profile's own proxy. This is the one to be careful with: a client built with a
