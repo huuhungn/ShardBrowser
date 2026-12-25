@@ -82,7 +82,8 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
               ...folders.map((f) => ({ value: f, label: f })),
             ]}
           />
-          <label className="flex flex-col gap-1">
+          {/* Not a label: that would pass a click on the caption to the first button. */}
+          <div className="flex flex-col gap-1">
             <span className="text-label-base font-medium text-text-strong-900">{t("proxy.applyTo")}</span>
             <SegmentControl
               size="small"
@@ -94,7 +95,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
               ]}
               onChange={(v) => { if (v !== scope) { setScope(v as "unbound" | "all"); setSkipped(new Set()); } }}
             />
-          </label>
+          </div>
         </div>
 
         {scope === "all" && boundCount > 0 && (
