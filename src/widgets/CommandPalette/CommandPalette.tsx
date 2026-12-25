@@ -137,7 +137,7 @@ function Palette({ onClose }: { onClose: () => void }) {
         store.setFolder("all");
         store.setSearch("");
         store.clearFilters();
-        if (useProfile.getState().expanded !== p.id) void store.expand(p.id);
+        void store.showEditor(p.id);
       },
     });
     // Running first, then the last started, as they were on opening: a row must
