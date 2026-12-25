@@ -170,7 +170,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
             onChange={setCountry}
             placeholder={t("common.any")}
             isSearchable
-            searchPlaceholder="Search countries…"
+            searchPlaceholder={t("profile.searchCountries")}
             options={[{ value: "", label: t("common.any") }, ...countries.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))]}
           />
           <label className="flex flex-col gap-1">
@@ -190,7 +190,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
             onChange={setRegion}
             placeholder={country ? t("ps.any") : t("ps.pickCountryFirst")}
             isSearchable
-            searchPlaceholder="Search regions…"
+            searchPlaceholder={t("ps.searchRegions")}
             options={[{ value: "", label: t("common.any") }, ...regions.map((r) => ({ value: r.code, label: r.name }))]}
           />
 
@@ -200,7 +200,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
             onChange={setCity}
             placeholder={region ? t("ps.any") : t("ps.pickRegionFirst")}
             isSearchable
-            searchPlaceholder="Search cities…"
+            searchPlaceholder={t("ps.searchCities")}
             options={[{ value: "", label: t("common.any") }, ...cities.map((c) => ({ value: c.code, label: c.name }))]}
           />
           {

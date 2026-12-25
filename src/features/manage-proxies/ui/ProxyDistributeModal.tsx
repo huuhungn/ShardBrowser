@@ -49,6 +49,8 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
   }, [candidates]);
 
   const targets = candidates.filter((p) => chosen.has(p.id));
+  // The number on a row is the proxy it gets, so a row that gets none has none.
+  const place = new Map(targets.map((p, i) => [p.id, i + 1]));
   const boundCount = targets.filter((p) => p.proxy_id).length;
   const willBind = Math.min(targets.length, picked.length);
 
@@ -64,7 +66,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       title={t(picked.length === 1 ? "proxy.distributeOne" : "proxy.distributeMany", { n: picked.length })}
       maxWidthClassName="max-w-[760px]"
-      confirmLabel={willBind === 0 ? t("proxy.nothingToBind") : `Bind ${willBind}`}
+      confirmLabel={willBind === 0 ? t("proxy.nothingToBind") : t("proxy.bindCount", { n: willBind })}
       onConfirm={run}
       isLoading={busy}
       isDisabled={busy || willBind === 0}
@@ -107,7 +109,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
             <span className="text-subheading-2xs text-text-soft-400">
-              Proxies · {picked.length}
+              {t("proxy.listedProxies", { n: picked.length })}
             </span>
             <div className="max-h-[240px] overflow-auto rounded-8 ring-1 ring-inset ring-stroke-soft-200">
               {picked.map((p, i) => (
@@ -134,12 +136,13 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
 
           <div className="flex flex-col gap-1.5">
             <span className="text-subheading-2xs text-text-soft-400">
-              Profiles · {targets.length} of {candidates.length}
+              {t("proxy.listedProfiles", { n: targets.length, total: candidates.length })}
             </span>
             <div className="max-h-[240px] overflow-auto rounded-8 ring-1 ring-inset ring-stroke-soft-200">
-              {candidates.map((p, i) => {
-                const on = chosen.has(p.id);
-                const beyond = on && i >= picked.length;
+              {candidates.map((p) => {
+                const at = place.get(p.id);
+                const on = at !== undefined;
+                const beyond = on && at > picked.length;
                 return (
                   <label
                     key={p.id}
@@ -156,7 +159,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
                         setChosen(next);
                       }}
                     />
-                    <span className="mono w-5 shrink-0 text-[10.5px] text-text-disabled-300">{i + 1}</span>
+                    <span className="mono w-5 shrink-0 text-[10.5px] text-text-disabled-300">{beyond ? "" : at}</span>
                     <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-sub-600">
                       {p.name}
                     </span>

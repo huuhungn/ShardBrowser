@@ -152,7 +152,7 @@ export function UpdaterPill() {
       >
         <div className="flex flex-col gap-3 px-5 py-4" aria-busy={busy}>
           <div className="text-paragraph-sm text-text-sub-600">
-            Installed v{info?.current ?? "…"}
+            {t("updater.installed", { v: info?.current ?? "…" })}
             {info?.latest ? t("updater.latestSuffix", { v: info.latest }) : ""}
           </div>
 
@@ -183,7 +183,7 @@ export function UpdaterPill() {
 
           {phase === "error" && error && (
             <Alert status="error" variant="light">
-              Update could not be completed: {error}
+              {t("updater.failed", { error })}
             </Alert>
           )}
         </div>

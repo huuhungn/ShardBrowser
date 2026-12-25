@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import ts from "typescript";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = join(here, "..", "src", "shared", "i18n", "locales");
@@ -971,4 +972,38 @@ test("no conditional label or toast call holds English prose", () => {
     [],
     `these conditional labels and toasts are English text rather than t("…") keys:\n  ${offenders.join("\n  ")}`,
   );
+});
+
+// The scans above read lines, so they miss a word that shares its element with a
+// value: `Import {count}`, `Installed v{version}`. The compiler's own tree does not.
+test("no word beside a value in an element, or in a label, is still English", () => {
+  // Names, protocols and key caps: the same in every language.
+  const NAMES = /\b(ShardX|ProxyShard|Launcher|Chrome|TCP|UDP|Enter|Ctrl)\b/g;
+  const LABELS = new Set(["title", "label", "aria-label", "hint", "confirmLabel", "cancelLabel", "description", "error", "placeholder", "searchPlaceholder"]);
+  // An address, a flag or JSON to copy, not a sentence.
+  const SAMPLE = /[{}/@\n]|--/;
+  const isWord = (text) => /[A-Za-z]{3,}/.test(text.replace(NAMES, ""));
+  const offenders = [];
+  for (const file of uiRoots.flatMap(tsxFilesUnder)) {
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const report = (node, text) =>
+      offenders.push(`${relative(join(here, "..", "src"), file)}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${text.trim()}`);
+    const inLabel = (node) => {
+      // Reached by `visit` on its own; its class names are not text.
+      if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return;
+      // What a call is given, or a value is compared with, is not what is shown.
+      if (ts.isCallExpression(node)) return;
+      if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) return;
+      if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) && isWord(node.text) && !SAMPLE.test(node.text)) report(node, node.text);
+      ts.forEachChild(node, inLabel);
+    };
+    const visit = (node) => {
+      if (ts.isJsxText(node) && isWord(node.text)) report(node, node.text);
+      if (ts.isJsxAttribute(node) && node.initializer && LABELS.has(node.name.getText())) inLabel(node.initializer);
+      if (ts.isJsxExpression(node) && !ts.isJsxAttribute(node.parent)) inLabel(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  assert.deepEqual(offenders, [], `these reach the screen as English:\n  ${offenders.join("\n  ")}`);
 });

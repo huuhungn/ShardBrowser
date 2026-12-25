@@ -34,6 +34,8 @@ const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Checkbox(
           ref={ref}
           id={boxId}
           type="checkbox"
+          // The empty label around it hides a title from screen readers.
+          aria-label={label ? undefined : rest.title}
           checked={checked}
           disabled={disabled}
           className={cn(

@@ -114,7 +114,7 @@ export function FirstRunGate({ children }: { children: ReactNode }) {
               {prog.label} —{" "}
               {prog.phase === "download"
                 ? `${fmt(prog.received)} / ${fmt(prog.total)}  (${prog.percent}%)`
-                : "extracting…"}
+                : t("firstRun.extracting")}
             </div>
             <ProgressBar value={prog.percent} color="primary" />
           </>
@@ -125,7 +125,7 @@ export function FirstRunGate({ children }: { children: ReactNode }) {
         {err && (
           <div className="mt-3">
             <Alert status="error" variant="light" className="text-left">
-              Setup failed. {err}
+              {t("firstRun.setupFailed", { error: err })}
             </Alert>
             <Button
               variant="neutral"

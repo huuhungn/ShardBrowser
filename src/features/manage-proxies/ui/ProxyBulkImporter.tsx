@@ -91,7 +91,7 @@ export function ProxyBulkImporter({ onClose }: { onClose: () => void }) {
             <Button variant="primary" mode="filled" size="small" onClick={parse}>{t("proxies.bulk.parse")}</Button>
           ) : (
             <Button variant="primary" mode="filled" size="small" onClick={saveSelected}>
-              Import {selCount}
+              {t("proxies.bulk.importCount", { n: selCount })}
             </Button>
           )}
         </div>
@@ -124,7 +124,7 @@ host:8080               # no auth
 # lines starting with # are ignored`}
             />
             <p className="m-0 text-paragraph-xs text-text-soft-400">
-              Duplicates (same host:port:user) are skipped on save.
+              {t("proxies.bulk.duplicatesSkipped")}
             </p>
           </>
         ) : (
@@ -161,7 +161,7 @@ host:8080               # no auth
                   }
                   title={t("proxy.tickOnlyProxiesWhoseLatestTestSuccee")}
                 >
-                  ✓ Keep working only
+                  {t("proxies.bulk.keepWorking")}
                 </Button>
               </div>
             </div>
@@ -172,6 +172,7 @@ host:8080               # no auth
                   className={`import-cols border-b border-stroke-soft-200 px-2.5 py-1.5 text-paragraph-xs last:border-b-0${r.status === "ok" ? " bg-success-alpha-16/20" : r.status === "fail" ? " bg-error-alpha-16/20 opacity-85" : ""}`}
                 >
                   <Checkbox
+                    aria-label={t("proxyTable.selectProxy", { name: `${r.entry.host}:${r.entry.port}` })}
                     checked={r.selected}
                     onChange={() =>
                       setRows((rs) => rs.map((x, j) => j === i ? { ...x, selected: !x.selected } : x))

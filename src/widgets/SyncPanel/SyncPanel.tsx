@@ -55,7 +55,7 @@ export function SyncPanel({ group }: { group: string }) {
       <div className="flex shrink-0 select-none items-center gap-2 px-3 pt-2.5 pb-1.5">
         <SyncIcon className="size-4 shrink-0 text-primary-base" />
         <div className="flex-1 truncate text-label-xs text-text-strong-950">
-          {members.length} in sync
+          {t("sync.membersInSync", { n: members.length })}
         </div>
         <button type="button" onMouseDown={(e) => e.stopPropagation()} disabled={busy}
                 onClick={() => run(() => syncSetPaused(group, !paused))}
@@ -94,7 +94,7 @@ export function SyncPanel({ group }: { group: string }) {
                 type="button"
                 disabled={busy}
                 onClick={() => run(() => syncSetExcluded(group, m.profile, !m.excluded))}
-                title={`${m.profile}${m.driving ? " — driving" : ""}\n${
+                title={`${m.profile}${m.driving ? t("sync.drivingSuffix") : ""}\n${
                   m.excluded ? t("sync.clickToBringBackIntoTheGroup") : t("sync.clickToHoldOut")}`}
                 className={`flex max-w-[9rem] items-center gap-1 rounded-6 px-1.5 py-0.5 text-paragraph-xs ring-1 ring-inset disabled:opacity-50 ${
                   m.excluded

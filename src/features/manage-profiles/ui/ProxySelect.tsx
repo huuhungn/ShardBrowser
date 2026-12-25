@@ -311,7 +311,7 @@ function CreatePanel({ onCancel, onCreated }: {
           <span className="text-text-soft-400">
             {line.trim()
               ? t("profile.notAProxyLineCheckTheHostAndPort")
-              : "Paste a line: host:port, host:port:user:pass, user:pass@host:port, or a socks5:// URL."}
+              : t("profile.pasteAProxyLine")}
           </span>
         )}
       </div>

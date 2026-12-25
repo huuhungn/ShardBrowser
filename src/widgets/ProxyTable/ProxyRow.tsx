@@ -57,6 +57,7 @@ export function ProxyRow({ proxy, profileCount, onMenu }: {
       <div className="p-cols transition-colors hover:bg-bg-weak-50">
         <div>
           <Checkbox
+            aria-label={t("proxyTable.selectProxy", { name: proxy.name || `${proxy.host}:${proxy.port}` })}
             checked={isSel}
             onChange={() => { if (!shiftPress.current) selectProxy(!isSel, [proxy]); }}
           />
