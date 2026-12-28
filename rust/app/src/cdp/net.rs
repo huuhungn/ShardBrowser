@@ -686,8 +686,13 @@ pub async fn wait_for_download(
     start: Option<impl Future<Output = Result<(), String>>>,
 ) -> Result<Value, String> {
     let artifacts = artifacts_dir(b).map_err(|e| format!("page.waitForEvent: {e}"))?;
+    let w = Waiter::new(timeout);
     let turn = match start {
-        Some(_) => Some(b.downloading.lock().await),
+        Some(_) => Some(
+            tokio::time::timeout(w.left(), b.downloading.lock())
+                .await
+                .map_err(|_| "page.waitForEvent: another browser_wait_for_download call is still waiting for its download to start")?,
+        ),
         None => None,
     };
     let since = b.with(|s| {
@@ -705,14 +710,20 @@ pub async fn wait_for_download(
         .map_err(|e| format!("page.waitForEvent: {e}"));
     let found = async {
         named?;
-        let w = Waiter::new(timeout);
         if let Some(start) = start {
-            start.await?;
+            let clicked = start.await;
+            // A click can fail after it did its work, as when it closes the page.
+            if !b.with(|s| s.downloads[since..].iter().any(|d| d.page == page)) {
+                clicked?;
+            }
         }
         find_download(b, page, w, since).await
     }
     .await;
-    drop(turn);
+    // After a failure the next call waits until the browser has its own behaviour back.
+    if found.is_ok() {
+        drop(turn);
+    }
     let r = match found {
         Ok(i) => save_download(b, dir, i, &artifacts).await,
         Err(e) => Err(e),
