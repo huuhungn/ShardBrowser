@@ -7,8 +7,9 @@
 <button id="late" onclick="setTimeout(() => make('late').click(), 300)">Late</button>
 <button id="none">None</button>
 <p id="out">ready</p>
+<p id="log"></p>
 <script>
-const show = (what, input) => { out.textContent = what + ' ' + [...input.files].map(f => f.name + ':' + f.size).join(','); };
+const show = (what, input) => { out.textContent = what + ' ' + [...input.files].map(f => f.name + ':' + f.size).join(','); log.textContent += out.textContent + ';'; };
 own.onchange = () => show('hidden', own);
 const make = (what) => {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true });

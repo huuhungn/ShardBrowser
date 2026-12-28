@@ -107,9 +107,16 @@ export const cases = [
 
     fails(await call("browser_set_files", { selector: "#hidden", paths: ["{TMP}/a.txt", "{TMP}/b.txt"] }), /can only accept single file/, "two files for one");
     fails(await call("browser_set_files", { selector: "#none", paths: ["{TMP}/a.txt"] }), /opened no file picker/, "a button without a picker");
-    // The picker is the page's own again after a failure too: this upload needs a new interception.
+    // A failure leaves the tool usable, and calls sent together each answer their own picker.
     ok(await call("browser_set_files", { selector: "#made", paths: ["{TMP}/a.txt"] }), "after a failure");
     assert.equal(await status(), "made a.txt:5");
+    const together = await Promise.all([
+      call("browser_set_files", { selector: "#late", paths: ["{TMP}/b.txt"] }),
+      call("browser_set_files", { selector: "#hidden", paths: ["{TMP}/a.txt"] }),
+    ]);
+    for (const r of together) ok(r, "calls sent together");
+    const log = ok(await call("browser_get_text", { selector: "#log" }), "log").split(";").slice(-3).sort();
+    assert.deepEqual(log, ["", "hidden a.txt:5", "late b.txt:3"]);
   }, { files: { "a.txt": "hello", "b.txt": "abc" } }),
 
   t("ref-errors-say-what-to-do", async (call) => {

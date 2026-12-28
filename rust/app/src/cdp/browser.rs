@@ -132,6 +132,8 @@ pub struct Browser {
     /// The browser target session `human_*` attach their page sessions from (motion.rs),
     /// made once per connection as patchright's `_clientRootSession`.
     pub motion_root: tokio::sync::OnceCell<String>,
+    /// Held by the `browser_set_files` call that has the file picker intercepted.
+    pub choosing: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// The `load`/`domcontentloaded` events a frame and all of its descendants fired
@@ -302,6 +304,7 @@ impl Browser {
             conn,
             shared,
             motion_root: Default::default(),
+            choosing: Arc::default(),
         });
         // Existing targets attach before this returns.
         browser

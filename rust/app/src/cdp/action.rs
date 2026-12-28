@@ -942,17 +942,37 @@ impl Target<'_> {
     ) -> Result<Option<()>, String> {
         const INTERCEPT: &str = "Page.setInterceptFileChooserDialog";
         p.log("  not a file input, clicking it to open its file picker");
-        let (conn, session) = (self.browser.conn.clone(), el.session.clone());
+        // One call at a time: another one's picker must not get these files.
+        let turn = self.browser.choosing.clone().lock_owned().await;
+        // A button in an iframe can have a frame of another process open the picker.
+        let mut sessions = self.browser.with(|s| s.sessions_of(self.page));
+        if !sessions.contains(&el.session) {
+            sessions.push(el.session.clone());
+        }
+        let (conn, on) = (self.browser.conn.clone(), sessions.clone());
         // Runs on a timeout too: left on, the picker would never open for the person using the
-        // profile.
+        // profile. The next call gets its turn once this is done.
         let _off = Defer(Some(move || {
-            conn.spawn_send(Some(&session), INTERCEPT, json!({ "enabled": false }))
+            tokio::spawn(async move {
+                for session in &on {
+                    let off = json!({ "enabled": false });
+                    let _ = conn.send(Some(session), INTERCEPT, off).await;
+                }
+                drop(turn);
+            });
         }));
         self.browser.with(|s| s.file_chooser = None);
-        self.browser
-            .conn
-            .send(Some(&el.session), INTERCEPT, json!({ "enabled": true }))
-            .await?;
+        for session in &sessions {
+            let r = self
+                .browser
+                .conn
+                .send(Some(session), INTERCEPT, json!({ "enabled": true }))
+                .await;
+            // Another frame may be gone by now; the element's own must take it.
+            if *session == el.session {
+                r?;
+            }
+        }
         if self
             .pointer(p, el, Pointer::Click("left", 1), false)
             .await?
@@ -965,15 +985,30 @@ impl Target<'_> {
             .wait(CHOOSER_WAIT, |s| {
                 s.file_chooser
                     .as_ref()
-                    .filter(|(session, _)| *session == el.session)
+                    .filter(|(session, _)| sessions.contains(session))
                     .map(|(_, chooser)| chooser.clone())
             })
             .await
             .ok_or("Clicking the element opened no file picker; point at the file input itself (input[type=file], hidden ones work too) or at the button that opens the picker")?;
+        // `act` retries a lost element, which here would click the button again.
+        match self.answer_chooser(&chooser, paths, directory).await {
+            Ok(Some(())) => Ok(Some(())),
+            Err(e) if !retriable(&e) && e != NOT_ATTACHED => Err(e),
+            _ => Err("The page dropped its file input before the files were set; take a new snapshot and check whether the upload started".to_owned()),
+        }
+    }
+
+    /// Sets the files on the input a `Page.fileChooserOpened` names.
+    async fn answer_chooser(
+        &self,
+        chooser: &Value,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
         let Some(node) = chooser["backendNodeId"].as_i64() else {
             return Err("The page opened its picker with showOpenFilePicker, which cannot be answered with files; look for an input[type=file] on the page".to_owned());
         };
-        let frame = chooser["frameId"].as_str().unwrap_or(&el.frame).to_owned();
+        let frame = chooser["frameId"].as_str().unwrap_or_default().to_owned();
         let (session, world) = self.at(&frame).world().await?;
         let resolved = self
             .browser
@@ -984,18 +1019,22 @@ impl Target<'_> {
                 json!({ "backendNodeId": node, "executionContextId": world.context }),
             )
             .await?;
+        let object = resolved["object"]["objectId"].as_str().unwrap_or_default();
+        let (conn, s, o) = (
+            self.browser.conn.clone(),
+            session.clone(),
+            object.to_owned(),
+        );
+        let _release = Defer(Some(move || {
+            conn.spawn_send(Some(&s), "Runtime.releaseObject", json!({ "objectId": o }))
+        }));
         let input = Element {
             frame,
             session,
-            object: resolved["object"]["objectId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
+            object: object.to_owned(),
             iframes: Vec::new(),
         };
-        let r = self.set_input_files(&input, paths, directory).await;
-        self.release(&input.session, &input.object).await;
-        r
+        self.set_input_files(&input, paths, directory).await
     }
 
     /// `_setInputFiles` with local paths (`DOM.setFileInputFiles`) or, for none, an empty file
