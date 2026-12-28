@@ -262,6 +262,15 @@ impl Page {
         }
     }
 
+    /// `Page.getFrameTree` of a new session, unless the page moved on before the reply was read.
+    fn first_frame_tree(&mut self, tree: &Value, session: &str) {
+        let id = tree["frame"]["id"].as_str().unwrap_or_default();
+        let moved_on = |f: &Frame| f.session == session && !f.loader.is_empty();
+        if !self.frame(id).is_some_and(moved_on) {
+            self.frame_tree(tree, session);
+        }
+    }
+
     fn frame_tree(&mut self, tree: &Value, session: &str) {
         self.navigated(&tree["frame"], session);
         for child in tree["childFrames"].as_array().into_iter().flatten() {
@@ -741,11 +750,12 @@ impl Shared {
         let shared = self.clone();
         tokio::spawn(async move {
             let s = Some(session.as_str());
-            let (_, tree) = tokio::join!(
-                conn.send(s, "Page.enable", json!({})),
-                conn.send(s, "Page.getFrameTree", json!({}))
-            );
-            if let Ok(tree) = tree {
+            let tree = async {
+                let (_, tree) = tokio::join!(
+                    conn.send(s, "Page.enable", json!({})),
+                    conn.send(s, "Page.getFrameTree", json!({}))
+                );
+                let Ok(tree) = tree else { return };
                 let mut state = shared.state.lock().unwrap();
                 let target = state.sessions.get(&session).cloned();
                 if let Some(page) = state
@@ -753,11 +763,11 @@ impl Shared {
                     .iter_mut()
                     .find(|p| Some(&p.target_id) == target.as_ref())
                 {
-                    page.frame_tree(&tree["frameTree"], &session);
+                    page.first_frame_tree(&tree["frameTree"], &session);
                 }
                 drop(state);
                 shared.changed.send_modify(|n| *n += 1);
-            }
+            };
             let world = shared.world_name.clone();
             let mut sends =
                 vec![
@@ -815,7 +825,9 @@ impl Shared {
             if waiting {
                 sends.push(conn.send(s, "Runtime.runIfWaitingForDebugger", json!({})));
             }
-            futures_util::future::join_all(sends).await;
+            // All go out in this order before any reply is awaited: a tab a link opened answers
+            // `Page` commands only once it runs, so waiting for them first would hang it for good.
+            tokio::join!(biased; tree, futures_util::future::join_all(sends));
             if oopif.is_none() {
                 let mut state = shared.state.lock().unwrap();
                 if let Some(page) = state.pages.iter_mut().find(|p| p.session == session) {
@@ -884,6 +896,62 @@ mod tests {
         p.add_frame(id, None, &format!("s-{id}"));
         p.frame_mut(id).unwrap().url = url.into();
         p
+    }
+
+    /// A new tab as ShardX (Chromium 159) has it: silent while it waits for the debugger, and
+    /// already navigating when it answers.
+    #[tokio::test]
+    async fn a_new_tab_that_answers_only_once_it_runs_gets_ready() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cdp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", http.local_addr().unwrap());
+        let ws = format!("ws://{}/devtools/browser/x", cdp.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut tcp, _) = http.accept().await.unwrap();
+            let _ = tcp.read(&mut [0; 4096]).await;
+            let body = json!({ "webSocketDebuggerUrl": ws }).to_string();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            tcp.write_all((head + &body).as_bytes()).await.unwrap();
+        });
+        tokio::spawn(async move {
+            let (tcp, _) = cdp.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let mut held = Vec::new();
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let msg: Value = serde_json::from_str(&text).unwrap();
+                let frame = |url: &str, loader: &str| json!({ "id": "tab", "url": url, "loaderId": loader });
+                let result = match msg["method"].as_str().unwrap() {
+                    "Page.getFrameTree" => json!({ "frameTree": { "frame": frame("", "") } }),
+                    _ => json!({}),
+                };
+                held.push(
+                    json!({ "id": msg["id"], "sessionId": msg["sessionId"], "result": result }),
+                );
+                if msg["method"] == "Runtime.runIfWaitingForDebugger" {
+                    held.push(json!({ "method": "Page.frameNavigated", "sessionId": "s", "params": { "frame": frame("http://a.test/", "L1") } }));
+                } else if msg["sessionId"] == "s" {
+                    continue;
+                } else {
+                    held.push(json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "s", "waitingForDebugger": true, "targetInfo": { "targetId": "tab", "type": "page" } } }));
+                }
+                for m in held.drain(..) {
+                    ws.send(Message::text(m.to_string())).await.unwrap();
+                }
+            }
+        });
+        let browser = Browser::connect(&url).await.unwrap();
+        let ready = |s: &State| {
+            let page = s.pages.first()?;
+            (page.ready && page.url() == "http://a.test/").then_some(())
+        };
+        let ready = browser.wait(Duration::from_secs(5), ready).await;
+        assert!(ready.is_some(), "the tab is stuck or shows its old address");
     }
 
     #[test]
