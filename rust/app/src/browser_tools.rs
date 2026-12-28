@@ -1288,8 +1288,33 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
                 .get("timeout_ms")
                 .and_then(Value::as_f64)
                 .unwrap_or(60000.0);
-            let (b, page, dir) = (c.browser.clone(), c.page.clone(), s("dir"));
-            detached(async move { net::wait_for_download(&b, &page, &dir, timeout).await }).await
+            let dir = s("dir");
+            let click = a
+                .get("selector")
+                .filter(|v| !v.is_null())
+                .map(|v| js::string(Some(v)));
+            if click.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                return Err("selector is empty: leave it out to only wait".to_owned());
+            }
+            let c = c.clone();
+            detached(async move {
+                let limit = match timeout {
+                    0.0 => TIMEOUT,
+                    ms => TIMEOUT.min(ms as u64),
+                };
+                let c = &c;
+                let start = click.map(|selector| async move {
+                    act_within(c, "locator.click", limit, async |t, p| {
+                        t.act(p, &first(&selector), async |el| {
+                            t.pointer(p, &el, Pointer::Click("left", 1), false).await
+                        })
+                        .await
+                    })
+                    .await
+                });
+                net::wait_for_download(&c.browser, &c.page, &dir, timeout, start).await
+            })
+            .await
         }
         "browser_set_network_conditions" => {
             // Owner decision QO3: on the page's own session, so it lasts until reset.
@@ -1802,9 +1827,18 @@ async fn act<T>(
     api: &str,
     body: impl AsyncFnOnce(&Target<'_>, &Progress) -> Result<T, String>,
 ) -> Result<T, String> {
+    act_within(c, api, TIMEOUT, body).await
+}
+
+async fn act_within<T>(
+    c: &Ctx,
+    api: &str,
+    timeout: u64,
+    body: impl AsyncFnOnce(&Target<'_>, &Progress) -> Result<T, String>,
+) -> Result<T, String> {
     let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
     let t = c.target(&frame);
-    let p = Progress::new(TIMEOUT);
+    let p = Progress::new(timeout);
     p.run(body(&t, &p)).await.map_err(|e| format!("{api}: {e}"))
 }
 

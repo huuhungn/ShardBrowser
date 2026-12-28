@@ -9,6 +9,7 @@ import fs from "node:fs";
 
 const AI = "{F}/ai.html";
 const UPLOAD = "{F}/upload.html";
+const DOWNLOAD = "{F}/download.html";
 const lines = (text) => text.split("\n");
 /** The ref on the first snapshot line that matches `pattern`. */
 const refOf = (snapshot, pattern) => {
@@ -118,6 +119,28 @@ export const cases = [
     const log = ok(await call("browser_get_text", { selector: "#log" }), "log").split(";").slice(-3).sort();
     assert.deepEqual(log, ["", "hidden a.txt:5", "late b.txt:3"]);
   }, { files: { "a.txt": "hello", "b.txt": "abc" } }),
+
+  t("download-by-its-link", async (call) => {
+    ok(await call("browser_navigate", { url: DOWNLOAD }), "navigate");
+    const save = (args) => call("browser_wait_for_download", { dir: "{TMP}/dl", ...args });
+    // One call clicks the link and saves the file, twice: by selector and by ref.
+    assert.match(ok(await save({ selector: "#dl-fast" }), "by selector"), /hello\.txt/);
+    const tree = await snapshot(call);
+    assert.match(ok(await save({ ref: refOf(tree, /link "Download now"/) }), "by ref"), /hello\.txt/);
+    // Sent together: each call saves the file of its own click.
+    const both = await Promise.all(["#dl", "#dl-fast"].map((selector) => save({ selector })));
+    assert.match(ok(both[0], "slow of two"), /hello\.txt\?delay=500/);
+    assert.doesNotMatch(ok(both[1], "fast of two"), /delay/);
+    // A link to a new tab: the tab never loads anything and closes.
+    ok(await call("browser_evaluate", { expression: "document.querySelector('#dl-fast').target = '_blank'" }), "new tab link");
+    assert.match(ok(await save({ selector: "#dl-fast" }), "through a new tab"), /hello\.txt/);
+    const started = Date.now();
+    fails(await save({ selector: "body", timeout_ms: 500 }), /Timeout 500ms exceeded/, "nothing to download");
+    fails(await save({ selector: "#nope", timeout_ms: 500 }), /locator\.click: Timeout 500ms/, "a link that is not there");
+    fails(await save({ selector: "" }), /selector is empty/, "an empty selector");
+    fails(await save({ selector: "a[", timeout_ms: 60000 }), /locator\.click/, "a click that fails");
+    assert.ok(Date.now() - started < 20000, "a failed click ends the wait");
+  }),
 
   t("ref-errors-say-what-to-do", async (call) => {
     await open(call);

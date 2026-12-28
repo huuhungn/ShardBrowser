@@ -84,7 +84,7 @@ impl State {
     /// never does).
     pub fn download_owner(&self, frame: &str) -> Option<String> {
         let initialized = |p: &Page| p.ready && p.url() != ":";
-        let owner = self.pages.iter().find(|p| p.frame(frame).is_some())?;
+        let owner = self.pages.iter().find(|p| p.owns_frame(frame))?;
         if initialized(owner) {
             return Some(owner.target_id.clone());
         }
@@ -134,6 +134,8 @@ pub struct Browser {
     pub motion_root: tokio::sync::OnceCell<String>,
     /// Held by the `browser_set_files` call that has the file picker intercepted.
     pub choosing: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the `browser_wait_for_download` call that clicked, until its download starts.
+    pub downloading: tokio::sync::Mutex<()>,
 }
 
 /// The `load`/`domcontentloaded` events a frame and all of its descendants fired
@@ -332,6 +334,7 @@ impl Browser {
             shared,
             motion_root: Default::default(),
             choosing: Arc::default(),
+            downloading: Default::default(),
         });
         // Existing targets attach before this returns.
         browser
@@ -1045,6 +1048,10 @@ mod tests {
         assert_eq!(state.download_owner("popup").as_deref(), Some("opener"));
         assert_eq!(state.download_owner("tab").as_deref(), Some("tab"));
         assert_eq!(state.download_owner("nope"), None);
+        // The download can come before the new tab has told its frames.
+        state.pages[1].frames.clear();
+        state.pages[1].ready = false;
+        assert_eq!(state.download_owner("popup").as_deref(), Some("opener"));
         state.pages[0].ready = false;
         assert_eq!(state.download_owner("popup"), None);
     }
