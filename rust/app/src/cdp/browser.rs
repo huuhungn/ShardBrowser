@@ -756,27 +756,35 @@ impl Shared {
                     conn.send(s, "Page.getFrameTree", json!({}))
                 );
                 let Ok(tree) = tree else { return };
-                let mut state = shared.state.lock().unwrap();
-                let target = state.sessions.get(&session).cloned();
-                if let Some(page) = state
-                    .pages
-                    .iter_mut()
-                    .find(|p| Some(&p.target_id) == target.as_ref())
                 {
-                    page.first_frame_tree(&tree["frameTree"], &session);
+                    let mut state = shared.state.lock().unwrap();
+                    let target = state.sessions.get(&session).cloned();
+                    if let Some(page) = state
+                        .pages
+                        .iter_mut()
+                        .find(|p| Some(&p.target_id) == target.as_ref())
+                    {
+                        page.first_frame_tree(&tree["frameTree"], &session);
+                    }
                 }
-                drop(state);
                 shared.changed.send_modify(|n| *n += 1);
+                // Chromium answers with the events its frames already fired: only now are the
+                // frames there to take them.
+                let _ = conn
+                    .send(
+                        s,
+                        "Page.setLifecycleEventsEnabled",
+                        json!({ "enabled": true }),
+                    )
+                    .await;
             };
             let world = shared.world_name.clone();
-            let mut sends =
-                vec![
+            let mut sends = vec![
                 conn.send(
                     s,
                     "Target.setAutoAttach",
                     json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
                 ),
-                conn.send(s, "Page.setLifecycleEventsEnabled", json!({ "enabled": true })),
                 conn.send(
                     s,
                     "Page.addScriptToEvaluateOnNewDocument",
@@ -898,10 +906,10 @@ mod tests {
         p
     }
 
-    /// A new tab as ShardX (Chromium 159) has it: silent while it waits for the debugger, and
-    /// already navigating when it answers.
-    #[tokio::test]
-    async fn a_new_tab_that_answers_only_once_it_runs_gets_ready() {
+    /// A browser with one tab, to connect to. A `waiting` tab is a new one as ShardX (Chromium
+    /// 159) has it: silent while it waits for the debugger, and already navigating when it
+    /// answers. Any other has loaded, and its frame tree comes late.
+    async fn stand_in(waiting: bool) -> String {
         use futures_util::{SinkExt, StreamExt};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio_tungstenite::tungstenite::Message;
@@ -922,36 +930,84 @@ mod tests {
         tokio::spawn(async move {
             let (tcp, _) = cdp.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
-            let mut held = Vec::new();
-            while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let mut held: Vec<Value> = Vec::new();
+            let mut running = false;
+            loop {
+                let quiet = Duration::from_millis(if waiting { 60_000 } else { 100 });
+                let Ok(next) = tokio::time::timeout(quiet, ws.next()).await else {
+                    for m in held.drain(..) {
+                        ws.send(Message::text(m.to_string())).await.unwrap();
+                    }
+                    continue;
+                };
+                let Some(Ok(Message::Text(text))) = next else {
+                    return;
+                };
                 let msg: Value = serde_json::from_str(&text).unwrap();
                 let frame = |url: &str, loader: &str| json!({ "id": "tab", "url": url, "loaderId": loader });
-                let result = match msg["method"].as_str().unwrap() {
-                    "Page.getFrameTree" => json!({ "frameTree": { "frame": frame("", "") } }),
+                let method = msg["method"].as_str().unwrap();
+                let on_tab = msg["sessionId"] == "s";
+                let result = match method {
+                    "Page.getFrameTree" if waiting => {
+                        json!({ "frameTree": { "frame": frame("", "") } })
+                    }
+                    "Page.getFrameTree" => {
+                        json!({ "frameTree": { "frame": frame("http://a.test/", "L1") } })
+                    }
                     _ => json!({}),
                 };
-                held.push(
+                let mut out = vec![
                     json!({ "id": msg["id"], "sessionId": msg["sessionId"], "result": result }),
-                );
-                if msg["method"] == "Runtime.runIfWaitingForDebugger" {
-                    held.push(json!({ "method": "Page.frameNavigated", "sessionId": "s", "params": { "frame": frame("http://a.test/", "L1") } }));
-                } else if msg["sessionId"] == "s" {
-                    continue;
-                } else {
-                    held.push(json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "s", "waitingForDebugger": true, "targetInfo": { "targetId": "tab", "type": "page" } } }));
+                ];
+                match method {
+                    "Page.setLifecycleEventsEnabled" => out.push(json!({ "method": "Page.lifecycleEvent", "sessionId": "s", "params": { "frameId": "tab", "loaderId": "L1", "name": "load" } })),
+                    "Runtime.runIfWaitingForDebugger" => out.push(json!({ "method": "Page.frameNavigated", "sessionId": "s", "params": { "frame": frame("http://a.test/", "L1") } })),
+                    _ if !on_tab => out.push(json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "s", "waitingForDebugger": waiting, "targetInfo": { "targetId": "tab", "type": "page" } } })),
+                    _ => {}
                 }
-                for m in held.drain(..) {
+                running |= method == "Runtime.runIfWaitingForDebugger";
+                let hold = if waiting {
+                    on_tab && !running
+                } else {
+                    method == "Page.getFrameTree"
+                };
+                if hold {
+                    held.append(&mut out);
+                    continue;
+                }
+                let ready = if waiting {
+                    std::mem::take(&mut held)
+                } else {
+                    Vec::new()
+                };
+                for m in ready.into_iter().chain(out) {
                     ws.send(Message::text(m.to_string())).await.unwrap();
                 }
             }
         });
-        let browser = Browser::connect(&url).await.unwrap();
+        url
+    }
+
+    #[tokio::test]
+    async fn a_new_tab_that_answers_only_once_it_runs_gets_ready() {
+        let browser = Browser::connect(&stand_in(true).await).await.unwrap();
         let ready = |s: &State| {
             let page = s.pages.first()?;
             (page.ready && page.url() == "http://a.test/").then_some(())
         };
         let ready = browser.wait(Duration::from_secs(5), ready).await;
         assert!(ready.is_some(), "the tab is stuck or shows its old address");
+    }
+
+    #[tokio::test]
+    async fn a_tab_loaded_before_the_connection_counts_as_loaded() {
+        let browser = Browser::connect(&stand_in(false).await).await.unwrap();
+        let loaded = |s: &State| {
+            let page = s.pages.first()?;
+            (page.ready && subtree_fired(page, "tab", "load")).then_some(())
+        };
+        let loaded = browser.wait(Duration::from_secs(5), loaded).await;
+        assert!(loaded.is_some(), "the load event came before the frame");
     }
 
     #[test]
