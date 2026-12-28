@@ -134,6 +134,8 @@ pub struct Browser {
     pub motion_root: tokio::sync::OnceCell<String>,
     /// Held by the `browser_set_files` call that has the file picker intercepted.
     pub choosing: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the `browser_wait_for_download` call that clicked, until its download starts.
+    pub downloading: tokio::sync::Mutex<()>,
 }
 
 /// The `load`/`domcontentloaded` events a frame and all of its descendants fired
@@ -332,6 +334,7 @@ impl Browser {
             shared,
             motion_root: Default::default(),
             choosing: Arc::default(),
+            downloading: Default::default(),
         });
         // Existing targets attach before this returns.
         browser

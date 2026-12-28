@@ -675,16 +675,21 @@ fn artifacts_dir(b: &Browser) -> Result<PathBuf, String> {
 
 /// `page.waitForEvent("download", { timeout })` + `download.saveAs(<dir>/<suggested name>)`.
 /// Owner decision QO2: downloads are named into the artifacts directory only while this waits;
-/// the browser's own behaviour comes back after. `start` (a click, or nothing) runs once the wait
-/// is on; its error ends the wait.
+/// the browser's own behaviour comes back after. `start` (a click) runs once the wait is on; its
+/// error ends the wait. Such calls go one at a time until their download starts, so that each gets
+/// the file of its own click.
 pub async fn wait_for_download(
     b: &Browser,
     page: &str,
     dir: &str,
     timeout: f64,
-    start: impl Future<Output = Result<(), String>>,
+    start: Option<impl Future<Output = Result<(), String>>>,
 ) -> Result<Value, String> {
     let artifacts = artifacts_dir(b).map_err(|e| format!("page.waitForEvent: {e}"))?;
+    let turn = match start {
+        Some(_) => Some(b.downloading.lock().await),
+        None => None,
+    };
     let since = b.with(|s| {
         s.download_waits += 1;
         s.downloads.len()
@@ -698,12 +703,18 @@ pub async fn wait_for_download(
         )
         .await
         .map_err(|e| format!("page.waitForEvent: {e}"));
-    let r = match named {
-        Ok(_) => tokio::try_join!(
-            start,
-            save_download(b, page, dir, timeout, since, &artifacts)
-        )
-        .map(|(_, saved)| saved),
+    let found = async {
+        named?;
+        let w = Waiter::new(timeout);
+        if let Some(start) = start {
+            start.await?;
+        }
+        find_download(b, page, w, since).await
+    }
+    .await;
+    drop(turn);
+    let r = match found {
+        Ok(i) => save_download(b, dir, i, &artifacts).await,
         Err(e) => Err(e),
     };
     // Only the last wait to end gives the browser its own behaviour back: another one still
@@ -721,42 +732,42 @@ pub async fn wait_for_download(
     r
 }
 
-async fn save_download(
+/// The first download of the page from `since` on, as its place in `State::downloads`.
+async fn find_download(
     b: &Browser,
     page: &str,
-    dir: &str,
-    timeout: f64,
+    mut w: Waiter,
     since: usize,
-    artifacts: &std::path::Path,
-) -> Result<Value, String> {
-    let mut w = Waiter::new(timeout);
+) -> Result<usize, String> {
     w.log.push("waiting for event \"download\"".to_owned());
     let found = b
         .wait(w.left(), |s| {
-            if let Some(gone) = page_gone(s, page) {
-                return Some(Err(gone));
-            }
-            let p = s.pages.iter().find(|p| p.target_id == page)?;
+            // First: the click may have closed the page once the download started.
             s.downloads[since..]
                 .iter()
-                .position(|d| d.page == p.target_id)
+                .position(|d| d.page == page)
                 .map(|i| Ok(since + i))
+                .or_else(|| page_gone(s, page).map(Err))
         })
         .await;
-    let i = match found {
-        Some(Ok(i)) => i,
-        Some(Err(e)) => return Err(format!("page.waitForEvent: {}", w.fail(e))),
-        None if !b.connected() => return Err(format!("page.waitForEvent: {}", w.fail(CLOSED))),
-        None => {
-            return Err(format!(
-                "page.waitForEvent: {}",
-                w.fail(&format!(
-                    "Timeout {}ms exceeded while waiting for event \"download\"",
-                    crate::js::string(Some(&json!(timeout)))
-                ))
-            ));
-        }
+    let why = match found {
+        Some(Ok(i)) => return Ok(i),
+        Some(Err(gone)) => gone.to_owned(),
+        None if !b.connected() => CLOSED.to_owned(),
+        None => format!(
+            "Timeout {}ms exceeded while waiting for event \"download\"",
+            crate::js::string(Some(&json!(w.timeout)))
+        ),
     };
+    Err(format!("page.waitForEvent: {}", w.fail(&why)))
+}
+
+async fn save_download(
+    b: &Browser,
+    dir: &str,
+    i: usize,
+    artifacts: &std::path::Path,
+) -> Result<Value, String> {
     // saveAs waits for the download to end, with no timeout.
     let ended = b
         .wait(Duration::from_secs(365 * 86400), |s| {

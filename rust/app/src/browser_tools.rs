@@ -1291,20 +1291,27 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
             let dir = s("dir");
             let click = a
                 .get("selector")
-                .filter(|v| truthy(Some(v)))
-                .map(|v| first(&js::string(Some(v))));
+                .filter(|v| !v.is_null())
+                .map(|v| js::string(Some(v)));
+            if click.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                return Err("selector is empty: leave it out to only wait".to_owned());
+            }
             let c = c.clone();
             detached(async move {
-                let start = async {
-                    let Some(selector) = click else { return Ok(()) };
-                    act(&c, "locator.click", async |t, p| {
-                        t.act(p, &selector, async |el| {
+                let limit = match timeout {
+                    0.0 => TIMEOUT,
+                    ms => TIMEOUT.min(ms as u64),
+                };
+                let c = &c;
+                let start = click.map(|selector| async move {
+                    act_within(c, "locator.click", limit, async |t, p| {
+                        t.act(p, &first(&selector), async |el| {
                             t.pointer(p, &el, Pointer::Click("left", 1), false).await
                         })
                         .await
                     })
                     .await
-                };
+                });
                 net::wait_for_download(&c.browser, &c.page, &dir, timeout, start).await
             })
             .await
@@ -1820,9 +1827,18 @@ async fn act<T>(
     api: &str,
     body: impl AsyncFnOnce(&Target<'_>, &Progress) -> Result<T, String>,
 ) -> Result<T, String> {
+    act_within(c, api, TIMEOUT, body).await
+}
+
+async fn act_within<T>(
+    c: &Ctx,
+    api: &str,
+    timeout: u64,
+    body: impl AsyncFnOnce(&Target<'_>, &Progress) -> Result<T, String>,
+) -> Result<T, String> {
     let frame = c.main().map_err(|e| format!("{api}: {e}"))?;
     let t = c.target(&frame);
-    let p = Progress::new(TIMEOUT);
+    let p = Progress::new(timeout);
     p.run(body(&t, &p)).await.map_err(|e| format!("{api}: {e}"))
 }
 
