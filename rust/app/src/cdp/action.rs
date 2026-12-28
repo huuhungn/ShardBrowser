@@ -6,6 +6,7 @@
 //! Corporation; see vendor/playwright/NOTICE). Every step is logged as Playwright logs it, for
 //! the "Call log:" of an error.
 
+use super::conn::Conn;
 use super::eval::Target;
 use super::input::Pad;
 use super::selector::{format_call_log, retriable};
@@ -157,6 +158,9 @@ const IS_FILE_INPUT: &str = r#"(injected, node) => {
 /// How long a click may take to open the file picker: Chromium lets a page open one only within
 /// 5 seconds of the click.
 const CHOOSER_WAIT: Duration = Duration::from_secs(5);
+/// How long the frames of a page get to answer that the picker is intercepted, or no longer is: one
+/// that hangs must not hold up the upload or the calls after it.
+const INTERCEPT_WAIT: Duration = Duration::from_secs(2);
 /// The first match of the injected script's own search, logged as patchright logs it.
 const PLAIN_LOG: &str = r#"function (selector) {
   let parsed;
@@ -940,7 +944,6 @@ impl Target<'_> {
         paths: &[String],
         directory: Option<&str>,
     ) -> Result<Option<()>, String> {
-        const INTERCEPT: &str = "Page.setInterceptFileChooserDialog";
         p.log("  not a file input, clicking it to open its file picker");
         // One call at a time: another one's picker must not get these files.
         let turn = self.browser.choosing.clone().lock_owned().await;
@@ -954,25 +957,12 @@ impl Target<'_> {
         // profile. The next call gets its turn once this is done.
         let _off = Defer(Some(move || {
             tokio::spawn(async move {
-                for session in &on {
-                    let off = json!({ "enabled": false });
-                    let _ = conn.send(Some(session), INTERCEPT, off).await;
-                }
+                intercept_picker(&conn, &on, false).await;
                 drop(turn);
             });
         }));
-        self.browser.with(|s| s.file_chooser = None);
-        for session in &sessions {
-            let r = self
-                .browser
-                .conn
-                .send(Some(session), INTERCEPT, json!({ "enabled": true }))
-                .await;
-            // Another frame may be gone by now; the element's own must take it.
-            if *session == el.session {
-                r?;
-            }
-        }
+        self.browser.with(|s| s.file_choosers.clear());
+        intercept_picker(&self.browser.conn, &sessions, true).await;
         if self
             .pointer(p, el, Pointer::Click("left", 1), false)
             .await?
@@ -983,10 +973,12 @@ impl Target<'_> {
         let chooser = self
             .browser
             .wait(CHOOSER_WAIT, |s| {
-                s.file_chooser
-                    .as_ref()
-                    .filter(|(session, _)| sessions.contains(session))
-                    .map(|(_, chooser)| chooser.clone())
+                let page = s.pages.iter().find(|p| p.target_id == self.page)?;
+                let ours = |c: &&Value| {
+                    let frame = c["frameId"].as_str().unwrap_or_default();
+                    page.click_reaches(&el.frame, frame)
+                };
+                s.file_choosers.iter().find(ours).cloned()
             })
             .await
             .ok_or("Clicking the element opened no file picker; point at the file input itself (input[type=file], hidden ones work too) or at the button that opens the picker")?;
@@ -1103,6 +1095,18 @@ impl Target<'_> {
         self.release(&el.session, &input).await;
         r.map(Some)
     }
+}
+
+/// `Page.setInterceptFileChooserDialog` on every session at once.
+async fn intercept_picker(conn: &Conn, sessions: &[String], enabled: bool) {
+    let sent = sessions.iter().map(|session| {
+        conn.send(
+            Some(session),
+            "Page.setInterceptFileChooserDialog",
+            json!({ "enabled": enabled }),
+        )
+    });
+    let _ = tokio::time::timeout(INTERCEPT_WAIT, futures_util::future::join_all(sent)).await;
 }
 
 /// `throwElementIsNotAttached`, which `retryWithProgressAndTimeouts` retries.

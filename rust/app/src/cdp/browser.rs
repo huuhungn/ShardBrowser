@@ -73,9 +73,9 @@ pub struct State {
     /// `browser_wait_for_download` calls in progress.
     pub download_waits: usize,
     pub artifacts: Option<PathBuf>,
-    /// The session and params of the last `Page.fileChooserOpened`, sent only while
-    /// `browser_set_files` intercepts the picker.
-    pub file_chooser: Option<(String, Value)>,
+    /// The params of every `Page.fileChooserOpened`, sent only while `browser_set_files`
+    /// intercepts the picker.
+    pub file_choosers: Vec<Value>,
 }
 
 impl State {
@@ -157,6 +157,24 @@ impl Page {
 
     pub fn frame(&self, id: &str) -> Option<&Frame> {
         self.frames.iter().find(|f| f.id == id)
+    }
+
+    /// Whether a click in the frame `from` can make the frame `to` open a file picker. Chromium
+    /// lets the clicked frame, its ancestors and frames of its origin; a picker of any other
+    /// frame (an ad) comes from something else.
+    pub fn click_reaches(&self, from: &str, to: &str) -> bool {
+        let mut up = self.frame(from);
+        while let Some(f) = up {
+            if f.id == to {
+                return true;
+            }
+            up = f.parent.as_deref().and_then(|id| self.frame(id));
+        }
+        let origin = |id| {
+            let url = reqwest::Url::parse(&self.frame(id)?.url).ok()?;
+            Some(url.origin()).filter(|o| o.is_tuple())
+        };
+        origin(from).is_some_and(|o| origin(to) == Some(o))
     }
 
     fn frame_mut(&mut self, id: &str) -> Option<&mut Frame> {
@@ -694,7 +712,7 @@ impl Shared {
                 }
             }
             "Page.fileChooserOpened" => {
-                state.file_chooser = session.map(|s| (s.to_owned(), p.clone()));
+                state.file_choosers.push(p.clone());
             }
             "Page.javascriptDialogOpening" => {
                 // The first `dialog` listener decides; with none Playwright accepts
@@ -866,6 +884,28 @@ mod tests {
         p.add_frame(id, None, &format!("s-{id}"));
         p.frame_mut(id).unwrap().url = url.into();
         p
+    }
+
+    #[test]
+    fn a_click_reaches_its_frame_the_ancestors_and_its_origin() {
+        let mut p = page("top", "https://shop.test/", None);
+        for (id, parent, url) in [
+            ("widget", "top", "https://upload.test/w"),
+            ("ad", "top", "https://ad.test/"),
+            ("inner", "ad", "https://shop.test/in-ad"),
+            ("blank", "top", "about:blank"),
+            ("blank2", "ad", "about:blank"),
+        ] {
+            p.add_frame(id, Some(parent), "s");
+            p.frame_mut(id).unwrap().url = url.into();
+        }
+        assert!(p.click_reaches("widget", "widget"));
+        assert!(p.click_reaches("widget", "top"));
+        assert!(p.click_reaches("top", "inner"));
+        assert!(!p.click_reaches("top", "ad"));
+        assert!(!p.click_reaches("widget", "ad"));
+        assert!(!p.click_reaches("blank", "blank2"));
+        assert!(!p.click_reaches("top", "gone"));
     }
 
     #[test]
