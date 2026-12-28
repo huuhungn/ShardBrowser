@@ -149,6 +149,14 @@ const INPUT_FOR_FILES: &str = r#"(injected, node, { multiple, directoryUpload })
   if (!directoryUpload && inputElement.webkitdirectory) throw injected.createStacklessError("[webkitdirectory] input requires passing a path to a directory");
   return inputElement;
 }"#;
+/// Whether `INPUT_FOR_FILES` lands on a file input; anything else has to be clicked for its picker.
+const IS_FILE_INPUT: &str = r#"(injected, node) => {
+  const element = injected.retarget(node, "follow-label");
+  return !!element && element.tagName === "INPUT" && element.type === "file";
+}"#;
+/// How long a click may take to open the file picker: Chromium lets a page open one only within
+/// 5 seconds of the click.
+const CHOOSER_WAIT: Duration = Duration::from_secs(5);
 /// The first match of the injected script's own search, logged as patchright logs it.
 const PLAIN_LOG: &str = r#"function (selector) {
   let parsed;
@@ -905,9 +913,94 @@ impl Target<'_> {
         Ok(Some(()))
     }
 
+    /// `_setInputFiles` on a file input. Any other element (an "Upload" button) is clicked, and the
+    /// file picker it opens is answered with the files instead of showing.
+    pub async fn set_files(
+        &self,
+        p: &Progress,
+        el: &Element,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
+        if paths.is_empty() && directory.is_none() {
+            return self.set_input_files(el, paths, directory).await;
+        }
+        match self.on(el, IS_FILE_INPUT, Value::Null).await?.as_bool() {
+            Some(true) => self.set_input_files(el, paths, directory).await,
+            Some(false) => self.choose_files(p, el, paths, directory).await,
+            None => Ok(None),
+        }
+    }
+
+    /// `waitForEvent('filechooser')` around a click, then `fileChooser.setFiles`.
+    async fn choose_files(
+        &self,
+        p: &Progress,
+        el: &Element,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
+        const INTERCEPT: &str = "Page.setInterceptFileChooserDialog";
+        p.log("  not a file input, clicking it to open its file picker");
+        let (conn, session) = (self.browser.conn.clone(), el.session.clone());
+        // Runs on a timeout too: left on, the picker would never open for the person using the
+        // profile.
+        let _off = Defer(Some(move || {
+            conn.spawn_send(Some(&session), INTERCEPT, json!({ "enabled": false }))
+        }));
+        self.browser.with(|s| s.file_chooser = None);
+        self.browser
+            .conn
+            .send(Some(&el.session), INTERCEPT, json!({ "enabled": true }))
+            .await?;
+        if self
+            .pointer(p, el, Pointer::Click("left", 1), false)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let chooser = self
+            .browser
+            .wait(CHOOSER_WAIT, |s| {
+                s.file_chooser
+                    .as_ref()
+                    .filter(|(session, _)| *session == el.session)
+                    .map(|(_, chooser)| chooser.clone())
+            })
+            .await
+            .ok_or("Clicking the element opened no file picker; point at the file input itself (input[type=file], hidden ones work too) or at the button that opens the picker")?;
+        let Some(node) = chooser["backendNodeId"].as_i64() else {
+            return Err("The page opened its picker with showOpenFilePicker, which cannot be answered with files; look for an input[type=file] on the page".to_owned());
+        };
+        let frame = chooser["frameId"].as_str().unwrap_or(&el.frame).to_owned();
+        let (session, world) = self.at(&frame).world().await?;
+        let resolved = self
+            .browser
+            .conn
+            .send(
+                Some(&session),
+                "DOM.resolveNode",
+                json!({ "backendNodeId": node, "executionContextId": world.context }),
+            )
+            .await?;
+        let input = Element {
+            frame,
+            session,
+            object: resolved["object"]["objectId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            iframes: Vec::new(),
+        };
+        let r = self.set_input_files(&input, paths, directory).await;
+        self.release(&input.session, &input.object).await;
+        r
+    }
+
     /// `_setInputFiles` with local paths (`DOM.setFileInputFiles`) or, for none, an empty file
     /// list set in the page.
-    pub async fn set_files(
+    async fn set_input_files(
         &self,
         el: &Element,
         paths: &[String],

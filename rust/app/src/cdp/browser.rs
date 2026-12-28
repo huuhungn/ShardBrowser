@@ -73,6 +73,9 @@ pub struct State {
     /// `browser_wait_for_download` calls in progress.
     pub download_waits: usize,
     pub artifacts: Option<PathBuf>,
+    /// The session and params of the last `Page.fileChooserOpened`, sent only while
+    /// `browser_set_files` intercepts the picker.
+    pub file_chooser: Option<(String, Value)>,
 }
 
 impl State {
@@ -686,6 +689,9 @@ impl Shared {
                 {
                     d.state = Some(s("state").to_owned());
                 }
+            }
+            "Page.fileChooserOpened" => {
+                state.file_chooser = session.map(|s| (s.to_owned(), p.clone()));
             }
             "Page.javascriptDialogOpening" => {
                 // The first `dialog` listener decides; with none Playwright accepts
