@@ -84,7 +84,7 @@ impl State {
     /// never does).
     pub fn download_owner(&self, frame: &str) -> Option<String> {
         let initialized = |p: &Page| p.ready && p.url() != ":";
-        let owner = self.pages.iter().find(|p| p.frame(frame).is_some())?;
+        let owner = self.pages.iter().find(|p| p.owns_frame(frame))?;
         if initialized(owner) {
             return Some(owner.target_id.clone());
         }
@@ -989,6 +989,10 @@ mod tests {
         assert_eq!(state.download_owner("popup").as_deref(), Some("opener"));
         assert_eq!(state.download_owner("tab").as_deref(), Some("tab"));
         assert_eq!(state.download_owner("nope"), None);
+        // The download can come before the new tab has told its frames.
+        state.pages[1].frames.clear();
+        state.pages[1].ready = false;
+        assert_eq!(state.download_owner("popup").as_deref(), Some("opener"));
         state.pages[0].ready = false;
         assert_eq!(state.download_owner("popup"), None);
     }

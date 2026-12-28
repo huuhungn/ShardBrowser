@@ -127,6 +127,9 @@ export const cases = [
     assert.match(ok(await save({ selector: "#dl-fast" }), "by selector"), /hello\.txt/);
     const tree = await snapshot(call);
     assert.match(ok(await save({ ref: refOf(tree, /link "Download now"/) }), "by ref"), /hello\.txt/);
+    // A link to a new tab: the tab never loads anything and closes.
+    ok(await call("browser_evaluate", { expression: "document.querySelector('#dl-fast').target = '_blank'" }), "new tab link");
+    assert.match(ok(await save({ selector: "#dl-fast" }), "through a new tab"), /hello\.txt/);
     const started = Date.now();
     fails(await save({ selector: "body", timeout_ms: 500 }), /Timeout 500ms exceeded/, "nothing to download");
     fails(await save({ selector: "a[", timeout_ms: 60000 }), /locator\.click/, "a click that fails");
