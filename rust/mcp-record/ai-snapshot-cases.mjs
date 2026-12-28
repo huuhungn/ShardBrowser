@@ -9,6 +9,7 @@ import fs from "node:fs";
 
 const AI = "{F}/ai.html";
 const UPLOAD = "{F}/upload.html";
+const DOWNLOAD = "{F}/download.html";
 const lines = (text) => text.split("\n");
 /** The ref on the first snapshot line that matches `pattern`. */
 const refOf = (snapshot, pattern) => {
@@ -118,6 +119,19 @@ export const cases = [
     const log = ok(await call("browser_get_text", { selector: "#log" }), "log").split(";").slice(-3).sort();
     assert.deepEqual(log, ["", "hidden a.txt:5", "late b.txt:3"]);
   }, { files: { "a.txt": "hello", "b.txt": "abc" } }),
+
+  t("download-by-its-link", async (call) => {
+    ok(await call("browser_navigate", { url: DOWNLOAD }), "navigate");
+    const save = (args) => call("browser_wait_for_download", { dir: "{TMP}/dl", ...args });
+    // One call clicks the link and saves the file, twice: by selector and by ref.
+    assert.match(ok(await save({ selector: "#dl-fast" }), "by selector"), /hello\.txt/);
+    const tree = await snapshot(call);
+    assert.match(ok(await save({ ref: refOf(tree, /link "Download now"/) }), "by ref"), /hello\.txt/);
+    const started = Date.now();
+    fails(await save({ selector: "body", timeout_ms: 500 }), /Timeout 500ms exceeded/, "nothing to download");
+    fails(await save({ selector: "a[", timeout_ms: 60000 }), /locator\.click/, "a click that fails");
+    assert.ok(Date.now() - started < 20000, "a failed click ends the wait");
+  }),
 
   t("ref-errors-say-what-to-do", async (call) => {
     await open(call);

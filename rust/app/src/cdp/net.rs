@@ -675,12 +675,14 @@ fn artifacts_dir(b: &Browser) -> Result<PathBuf, String> {
 
 /// `page.waitForEvent("download", { timeout })` + `download.saveAs(<dir>/<suggested name>)`.
 /// Owner decision QO2: downloads are named into the artifacts directory only while this waits;
-/// the browser's own behaviour comes back after.
+/// the browser's own behaviour comes back after. `start` (a click, or nothing) runs once the wait
+/// is on; its error ends the wait.
 pub async fn wait_for_download(
     b: &Browser,
     page: &str,
     dir: &str,
     timeout: f64,
+    start: impl Future<Output = Result<(), String>>,
 ) -> Result<Value, String> {
     let artifacts = artifacts_dir(b).map_err(|e| format!("page.waitForEvent: {e}"))?;
     let since = b.with(|s| {
@@ -697,7 +699,11 @@ pub async fn wait_for_download(
         .await
         .map_err(|e| format!("page.waitForEvent: {e}"));
     let r = match named {
-        Ok(_) => save_download(b, page, dir, timeout, since, &artifacts).await,
+        Ok(_) => tokio::try_join!(
+            start,
+            save_download(b, page, dir, timeout, since, &artifacts)
+        )
+        .map(|(_, saved)| saved),
         Err(e) => Err(e),
     };
     // Only the last wait to end gives the browser its own behaviour back: another one still

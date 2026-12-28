@@ -439,6 +439,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("profile_id", Str, REQ),
             ("dir", Str, REQ),
             ("timeout_ms", Num, OPT),
+            ("selector", Str, OPT),
         ],
         "browser_intercept" => &[
             ("profile_id", Str, REQ),

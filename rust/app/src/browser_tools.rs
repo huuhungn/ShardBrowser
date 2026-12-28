@@ -1288,8 +1288,26 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
                 .get("timeout_ms")
                 .and_then(Value::as_f64)
                 .unwrap_or(60000.0);
-            let (b, page, dir) = (c.browser.clone(), c.page.clone(), s("dir"));
-            detached(async move { net::wait_for_download(&b, &page, &dir, timeout).await }).await
+            let dir = s("dir");
+            let click = a
+                .get("selector")
+                .filter(|v| truthy(Some(v)))
+                .map(|v| first(&js::string(Some(v))));
+            let c = c.clone();
+            detached(async move {
+                let start = async {
+                    let Some(selector) = click else { return Ok(()) };
+                    act(&c, "locator.click", async |t, p| {
+                        t.act(p, &selector, async |el| {
+                            t.pointer(p, &el, Pointer::Click("left", 1), false).await
+                        })
+                        .await
+                    })
+                    .await
+                };
+                net::wait_for_download(&c.browser, &c.page, &dir, timeout, start).await
+            })
+            .await
         }
         "browser_set_network_conditions" => {
             // Owner decision QO3: on the page's own session, so it lasts until reset.

@@ -303,7 +303,8 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_intercept(url_pattern, headers?, post_data?, abort?)` (modify in flight),
   `browser_set_network_conditions(offline?, latency_ms?, download_kbps?, upload_kbps?)`
 - Keyboard: `browser_press_on(selector, key)`
-- Downloads: `browser_wait_for_download(dir, timeout_ms?)`
+- Downloads: `browser_wait_for_download(dir, selector?, timeout_ms?)` (clicks `selector`
+  to start the download)
 
 (All take `profile_id` as the first argument. Every tool above that takes a
 `selector` also takes `ref`, and `browser_drag` takes `from_ref` and `to_ref`:
