@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const AI = "{F}/ai.html";
+const UPLOAD = "{F}/upload.html";
 const lines = (text) => text.split("\n");
 /** The ref on the first snapshot line that matches `pattern`. */
 const refOf = (snapshot, pattern) => {
@@ -89,6 +90,34 @@ export const cases = [
     const list = ok(await call("browser_aria_snapshot", { mode: "ai", ref: refOf(tree, /button "Add item"/) }), "snapshot of a ref");
     assert.match(list, /Add item/);
   }, { files: { "a.txt": "hello" } }),
+
+  t("set-files-through-the-button", async (call) => {
+    ok(await call("browser_navigate", { url: UPLOAD }), "navigate");
+    const status = async () => ok(await call("browser_get_text", { selector: "#out" }), "status");
+    // A hidden input behind a button and one made on the click, never attached.
+    ok(await call("browser_set_files", { selector: "#hidden", paths: ["{TMP}/a.txt"] }), "button of a hidden input");
+    assert.equal(await status(), "hidden a.txt:5");
+    ok(await call("browser_set_files", { selector: "#made", paths: ["{TMP}/a.txt", "{TMP}/b.txt"] }), "button that makes its input");
+    assert.equal(await status(), "made a.txt:5,b.txt:3");
+    ok(await call("browser_set_files", { selector: "#late", paths: ["{TMP}/b.txt"] }), "button that opens the picker later");
+    assert.equal(await status(), "late b.txt:3");
+    const tree = await snapshot(call);
+    ok(await call("browser_set_files", { ref: refOf(tree, /button "Hidden"/), paths: ["{TMP}/b.txt"] }), "button by ref");
+    assert.equal(await status(), "hidden b.txt:3");
+
+    fails(await call("browser_set_files", { selector: "#hidden", paths: ["{TMP}/a.txt", "{TMP}/b.txt"] }), /can only accept single file/, "two files for one");
+    fails(await call("browser_set_files", { selector: "#none", paths: ["{TMP}/a.txt"] }), /opened no file picker/, "a button without a picker");
+    // A failure leaves the tool usable, and calls sent together each answer their own picker.
+    ok(await call("browser_set_files", { selector: "#made", paths: ["{TMP}/a.txt"] }), "after a failure");
+    assert.equal(await status(), "made a.txt:5");
+    const together = await Promise.all([
+      call("browser_set_files", { selector: "#late", paths: ["{TMP}/b.txt"] }),
+      call("browser_set_files", { selector: "#hidden", paths: ["{TMP}/a.txt"] }),
+    ]);
+    for (const r of together) ok(r, "calls sent together");
+    const log = ok(await call("browser_get_text", { selector: "#log" }), "log").split(";").slice(-3).sort();
+    assert.deepEqual(log, ["", "hidden a.txt:5", "late b.txt:3"]);
+  }, { files: { "a.txt": "hello", "b.txt": "abc" } }),
 
   t("ref-errors-say-what-to-do", async (call) => {
     await open(call);

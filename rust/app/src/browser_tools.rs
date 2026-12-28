@@ -1148,7 +1148,7 @@ pub async fn run(api: &Api, tool: &str, mut a: Map<String, Value>) -> Result<Val
             let (files, dir) = input_files(&paths)?;
             act(&c, "locator.setInputFiles", async |t, p| {
                 t.act(p, &first(&sel), async |el| {
-                    t.set_files(&el, &files, dir.as_deref()).await
+                    t.set_files(p, &el, &files, dir.as_deref()).await
                 })
                 .await
             })

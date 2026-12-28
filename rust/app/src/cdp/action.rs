@@ -6,6 +6,7 @@
 //! Corporation; see vendor/playwright/NOTICE). Every step is logged as Playwright logs it, for
 //! the "Call log:" of an error.
 
+use super::conn::Conn;
 use super::eval::Target;
 use super::input::Pad;
 use super::selector::{format_call_log, retriable};
@@ -149,6 +150,17 @@ const INPUT_FOR_FILES: &str = r#"(injected, node, { multiple, directoryUpload })
   if (!directoryUpload && inputElement.webkitdirectory) throw injected.createStacklessError("[webkitdirectory] input requires passing a path to a directory");
   return inputElement;
 }"#;
+/// Whether `INPUT_FOR_FILES` lands on a file input; anything else has to be clicked for its picker.
+const IS_FILE_INPUT: &str = r#"(injected, node) => {
+  const element = injected.retarget(node, "follow-label");
+  return !!element && element.tagName === "INPUT" && element.type === "file";
+}"#;
+/// How long a click may take to open the file picker: Chromium lets a page open one only within
+/// 5 seconds of the click.
+const CHOOSER_WAIT: Duration = Duration::from_secs(5);
+/// How long the frames of a page get to answer that the picker is intercepted, or no longer is: one
+/// that hangs must not hold up the upload or the calls after it.
+const INTERCEPT_WAIT: Duration = Duration::from_secs(2);
 /// The first match of the injected script's own search, logged as patchright logs it.
 const PLAIN_LOG: &str = r#"function (selector) {
   let parsed;
@@ -905,9 +917,121 @@ impl Target<'_> {
         Ok(Some(()))
     }
 
+    /// `_setInputFiles` on a file input. Any other element (an "Upload" button) is clicked, and the
+    /// file picker it opens is answered with the files instead of showing.
+    pub async fn set_files(
+        &self,
+        p: &Progress,
+        el: &Element,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
+        if paths.is_empty() && directory.is_none() {
+            return self.set_input_files(el, paths, directory).await;
+        }
+        match self.on(el, IS_FILE_INPUT, Value::Null).await?.as_bool() {
+            Some(true) => self.set_input_files(el, paths, directory).await,
+            Some(false) => self.choose_files(p, el, paths, directory).await,
+            None => Ok(None),
+        }
+    }
+
+    /// `waitForEvent('filechooser')` around a click, then `fileChooser.setFiles`.
+    async fn choose_files(
+        &self,
+        p: &Progress,
+        el: &Element,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
+        p.log("  not a file input, clicking it to open its file picker");
+        // One call at a time: another one's picker must not get these files.
+        let turn = self.browser.choosing.clone().lock_owned().await;
+        // A button in an iframe can have a frame of another process open the picker.
+        let mut sessions = self.browser.with(|s| s.sessions_of(self.page));
+        if !sessions.contains(&el.session) {
+            sessions.push(el.session.clone());
+        }
+        let (conn, on) = (self.browser.conn.clone(), sessions.clone());
+        // Runs on a timeout too: left on, the picker would never open for the person using the
+        // profile. The next call gets its turn once this is done.
+        let _off = Defer(Some(move || {
+            tokio::spawn(async move {
+                intercept_picker(&conn, &on, false).await;
+                drop(turn);
+            });
+        }));
+        self.browser.with(|s| s.file_choosers.clear());
+        intercept_picker(&self.browser.conn, &sessions, true).await;
+        if self
+            .pointer(p, el, Pointer::Click("left", 1), false)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let chooser = self
+            .browser
+            .wait(CHOOSER_WAIT, |s| {
+                let page = s.pages.iter().find(|p| p.target_id == self.page)?;
+                let ours = |c: &&Value| {
+                    let frame = c["frameId"].as_str().unwrap_or_default();
+                    page.click_reaches(&el.frame, frame)
+                };
+                s.file_choosers.iter().find(ours).cloned()
+            })
+            .await
+            .ok_or("Clicking the element opened no file picker; point at the file input itself (input[type=file], hidden ones work too) or at the button that opens the picker")?;
+        // `act` retries a lost element, which here would click the button again.
+        match self.answer_chooser(&chooser, paths, directory).await {
+            Ok(Some(())) => Ok(Some(())),
+            Err(e) if !retriable(&e) && e != NOT_ATTACHED => Err(e),
+            _ => Err("The page dropped its file input before the files were set; take a new snapshot and check whether the upload started".to_owned()),
+        }
+    }
+
+    /// Sets the files on the input a `Page.fileChooserOpened` names.
+    async fn answer_chooser(
+        &self,
+        chooser: &Value,
+        paths: &[String],
+        directory: Option<&str>,
+    ) -> Result<Option<()>, String> {
+        let Some(node) = chooser["backendNodeId"].as_i64() else {
+            return Err("The page opened its picker with showOpenFilePicker, which cannot be answered with files; look for an input[type=file] on the page".to_owned());
+        };
+        let frame = chooser["frameId"].as_str().unwrap_or_default().to_owned();
+        let (session, world) = self.at(&frame).world().await?;
+        let resolved = self
+            .browser
+            .conn
+            .send(
+                Some(&session),
+                "DOM.resolveNode",
+                json!({ "backendNodeId": node, "executionContextId": world.context }),
+            )
+            .await?;
+        let object = resolved["object"]["objectId"].as_str().unwrap_or_default();
+        let (conn, s, o) = (
+            self.browser.conn.clone(),
+            session.clone(),
+            object.to_owned(),
+        );
+        let _release = Defer(Some(move || {
+            conn.spawn_send(Some(&s), "Runtime.releaseObject", json!({ "objectId": o }))
+        }));
+        let input = Element {
+            frame,
+            session,
+            object: object.to_owned(),
+            iframes: Vec::new(),
+        };
+        self.set_input_files(&input, paths, directory).await
+    }
+
     /// `_setInputFiles` with local paths (`DOM.setFileInputFiles`) or, for none, an empty file
     /// list set in the page.
-    pub async fn set_files(
+    async fn set_input_files(
         &self,
         el: &Element,
         paths: &[String],
@@ -971,6 +1095,18 @@ impl Target<'_> {
         self.release(&el.session, &input).await;
         r.map(Some)
     }
+}
+
+/// `Page.setInterceptFileChooserDialog` on every session at once.
+async fn intercept_picker(conn: &Conn, sessions: &[String], enabled: bool) {
+    let sent = sessions.iter().map(|session| {
+        conn.send(
+            Some(session),
+            "Page.setInterceptFileChooserDialog",
+            json!({ "enabled": enabled }),
+        )
+    });
+    let _ = tokio::time::timeout(INTERCEPT_WAIT, futures_util::future::join_all(sent)).await;
 }
 
 /// `throwElementIsNotAttached`, which `retryWithProgressAndTimeouts` retries.

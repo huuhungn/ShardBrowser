@@ -277,7 +277,8 @@ headless) if it isn't running; actions target the profile's *active* tab:
   `browser_set_checkbox(selector, checked)`, `browser_focus(selector)`,
   `browser_drag(from, to)`, `browser_mouse_click(x, y)`,
   `browser_scroll(selector? | dx/dy)`, `browser_scroll_to_bottom`,
-  `browser_set_files(selector, paths)`, `browser_fill_form(fields, human?)`
+  `browser_set_files(selector, paths)` (the file input, or the button that opens the file
+  picker), `browser_fill_form(fields, human?)`
 - Human input (patched `Motion` domain — real pointer trajectories and
   key-by-key typing, produced inside the browser process):
   `human_click(selector | x,y)`, `human_move(selector | x,y)`,
