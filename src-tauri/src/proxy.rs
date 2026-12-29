@@ -394,58 +394,161 @@ async fn probe_inner(entry: &ProxyEntry) -> Result<u128> {
 
 /// Parse a single proxy line for inline (unsaved) use by the API.
 pub fn parse_single(line: &str) -> Option<ProxyEntry> {
-    parse_one(line.trim(), &ProxyKind::Socks5)
+    let (entry, last_port) = parse_one(line.trim(), &ProxyKind::Socks5)?;
+    (last_port == entry.port).then_some(entry)
 }
+
+/// The most ports one `host:10001-10010` line may stand for.
+const MAX_PORT_RANGE: usize = 1000;
 
 pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
     let mut out = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
+    let mut lines = text.lines();
+    while let Some(raw) = lines.next() {
+        let mut line = raw.trim().to_string();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some(p) = parse_one(line, &default_kind) {
-            out.push(p);
+        // Providers print their test command over several lines, each ending in `\`.
+        while is_curl(&line) && line.ends_with('\\') {
+            line.pop();
+            let Some(next) = lines.next() else { break };
+            line.push_str(next.trim());
         }
+        let Some((first, last_port)) = parse_one(&line, &default_kind) else {
+            continue;
+        };
+        if last_port == first.port {
+            out.push(first);
+            continue;
+        }
+        let ports = first.port..=last_port;
+        if ports.len() > MAX_PORT_RANGE {
+            continue;
+        }
+        let unnamed = first.name == format!("{}:{}", first.host, first.port);
+        out.extend(ports.map(|port| ProxyEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: if unnamed {
+                format!("{}:{port}", first.host)
+            } else {
+                format!("{} {port}", first.name)
+            },
+            port,
+            ..first.clone()
+        }));
     }
     out
 }
 
-fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<ProxyEntry> {
+fn is_curl(line: &str) -> bool {
+    matches!(line.split_whitespace().next(), Some("curl" | "curl.exe"))
+}
+
+/// Read the proxy out of the `curl` test command providers hand out:
+/// `curl -x host:port -U "user:pass" https://...`.
+fn parse_curl(line: &str) -> Option<(ProxyEntry, u16)> {
+    let mut words: Vec<String> = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote: Option<char> = None;
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+
+    let (mut address, mut login) = (None, None);
+    // curl reads a proxy without a scheme as HTTP.
+    let mut kind = ProxyKind::Http;
+    let mut words = words.into_iter();
+    while let Some(flag) = words.next() {
+        match flag.as_str() {
+            "-x" | "--proxy" => address = words.next(),
+            "--socks5" | "--socks5-hostname" => {
+                kind = ProxyKind::Socks5;
+                address = words.next();
+            }
+            "-U" | "--proxy-user" => login = words.next(),
+            _ => {}
+        }
+    }
+    let (mut entry, last_port) = parse_one(&address?, &kind)?;
+    if let Some(login) = login {
+        let (user, pass) = login.split_once(':').unwrap_or((&login, ""));
+        entry.username = user.to_string();
+        entry.password = pass.to_string();
+    }
+    Some((entry, last_port))
+}
+
+/// `8080` is one port, `10001-10010` a range: its first and last port.
+fn parse_ports(text: &str) -> Option<(u16, u16)> {
+    let (first, last) = text.split_once('-').unwrap_or((text, text));
+    let (first, last) = (first.parse().ok()?, last.parse().ok()?);
+    (first <= last).then_some((first, last))
+}
+
+/// One pasted line, and the last port when the line names a range of them.
+fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> {
+    if is_curl(line) {
+        return parse_curl(line);
+    }
     // Optional trailing `# country=US name=foo note=bar`.
     let (main, comment) = match line.find('#') {
         Some(i) => (line[..i].trim(), Some(line[i + 1..].trim())),
         None => (line, None),
     };
-    let (kind, rest) = if let Some(r) = main.strip_prefix("socks5://") {
-        (ProxyKind::Socks5, r)
-    } else if let Some(r) = main.strip_prefix("https://") {
-        (ProxyKind::Https, r)
-    } else if let Some(r) = main.strip_prefix("http://") {
-        (ProxyKind::Http, r)
-    } else {
-        (default_kind.clone(), main)
+    let (kind, rest) = match main.split_once("://") {
+        Some((scheme, rest)) => {
+            let kind = match scheme.to_ascii_lowercase().as_str() {
+                "socks5" | "socks5h" => ProxyKind::Socks5,
+                "https" => ProxyKind::Https,
+                "http" => ProxyKind::Http,
+                _ => return None,
+            };
+            (kind, rest.trim_end_matches('/'))
+        }
+        None => (default_kind.clone(), main),
     };
 
-    let (host_part, user, pass) = if let Some((u, hp)) = rest.split_once('@') {
-        let (un, pw) = u.split_once(':').unwrap_or((u, ""));
-        (hp.to_string(), un.to_string(), pw.to_string())
+    let address = |text: &str| {
+        let (host, ports) = text.rsplit_once(':')?;
+        Some((host.to_string(), parse_ports(ports)?))
+    };
+    let login = |text: &str| {
+        let (user, pass) = text.split_once(':').unwrap_or((text, ""));
+        (user.to_string(), pass.to_string())
+    };
+    let ((host, (port, last_port)), (user, pass)) = if rest.contains('@') {
+        // user:pass@host:port, or host:port@user:pass. The password may hold an `@`.
+        let (left, right) = rest.rsplit_once('@')?;
+        match address(right) {
+            Some(address) => (address, login(left)),
+            None => {
+                let (left, right) = rest.split_once('@')?;
+                (address(left)?, login(right))
+            }
+        }
     } else {
         // host:port or host:port:user:pass
         let parts: Vec<&str> = rest.split(':').collect();
-        match parts.len() {
-            2 => (rest.to_string(), String::new(), String::new()),
-            4 => (
-                format!("{}:{}", parts[0], parts[1]),
-                parts[2].to_string(),
-                parts[3].to_string(),
+        match parts.as_slice() {
+            [_, _] => (address(rest)?, Default::default()),
+            [host, port, user, pass] => (
+                (host.to_string(), parse_ports(port)?),
+                (user.to_string(), pass.to_string()),
             ),
             _ => return None,
         }
     };
-
-    let (host, port_s) = host_part.rsplit_once(':')?;
-    let port: u16 = port_s.parse().ok()?;
     let mut country = String::new();
     let mut name = String::new();
     let mut notes = String::new();
@@ -471,7 +574,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<ProxyEntry> {
     } else {
         name_parts.join(" ")
     };
-    Some(ProxyEntry {
+    let entry = ProxyEntry {
         // ID assigned now so pre-save test snapshots key under the kept uuid.
         id: uuid::Uuid::new_v4().to_string(),
         name: if name.is_empty() {
@@ -480,13 +583,14 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<ProxyEntry> {
             name
         },
         kind,
-        host: host.to_string(),
+        host,
         port,
         username: user,
         password: pass,
         country,
         notes,
-    })
+    };
+    Some((entry, last_port))
 }
 
 /// Append the entries that are not already present; returns how many landed.
@@ -2070,6 +2174,91 @@ mod tests {
         assert_eq!(parsed[0].name, "proxy-PL-1");
         assert_eq!(parsed[0].country, "PL");
         assert_eq!(parsed[0].notes, "keep");
+    }
+
+    /// kind, host, port, user, password of every proxy the text gives.
+    fn pasted(text: &str) -> Vec<(ProxyKind, String, u16, String, String)> {
+        parse_bulk(text, ProxyKind::Socks5)
+            .into_iter()
+            .map(|p| (p.kind, p.host, p.port, p.username, p.password))
+            .collect()
+    }
+
+    #[test]
+    fn a_pasted_scheme_is_read_whatever_its_case() {
+        let want = |kind| vec![(kind, "h.example".into(), 1080, "u".into(), "p".into())];
+        assert_eq!(
+            pasted("socks5h://u:p@h.example:1080"),
+            want(ProxyKind::Socks5)
+        );
+        assert_eq!(
+            pasted("SOCKS5://u:p@h.example:1080"),
+            want(ProxyKind::Socks5)
+        );
+        assert_eq!(pasted("HTTP://u:p@h.example:1080/"), want(ProxyKind::Http));
+        assert_eq!(
+            pasted("socks5h://h.example:1080:u:p"),
+            want(ProxyKind::Socks5)
+        );
+        // Not a kind the engine speaks: no entry beats one with a broken login.
+        assert!(pasted("socks4://u:p@h.example:1080").is_empty());
+    }
+
+    #[test]
+    fn a_pasted_login_may_come_last_or_hold_an_at_sign() {
+        let want = |pass: &str| {
+            let user = "u".to_string();
+            vec![(
+                ProxyKind::Socks5,
+                "h.example".into(),
+                1080,
+                user,
+                pass.to_string(),
+            )]
+        };
+        assert_eq!(pasted("h.example:1080@u:p"), want("p"));
+        assert_eq!(pasted("u:p@ss@h.example:1080"), want("p@ss"));
+    }
+
+    #[test]
+    fn a_pasted_curl_command_gives_its_proxy() {
+        let want = |kind| {
+            vec![(
+                kind,
+                "gate.example".into(),
+                10001,
+                "u-1".into(),
+                "p:#2".into(),
+            )]
+        };
+        assert_eq!(
+            pasted(r#"curl -U "u-1:p:#2" -x "gate.example:10001" "https://ip.example/json?a=b""#),
+            want(ProxyKind::Http)
+        );
+        assert_eq!(
+            pasted("curl --proxy socks5h://gate.example:10001 \\\n  --proxy-user 'u-1:p:#2' \\\n  https://ip.example"),
+            want(ProxyKind::Socks5)
+        );
+        assert_eq!(
+            pasted("curl --socks5-hostname gate.example:10001 -U 'u-1:p:#2' https://ip.example"),
+            want(ProxyKind::Socks5)
+        );
+        assert!(pasted("curl https://ip.example").is_empty());
+    }
+
+    #[test]
+    fn a_pasted_port_range_gives_one_proxy_per_port() {
+        let ports = |text: &str| -> Vec<u16> { pasted(text).iter().map(|p| p.2).collect() };
+        assert_eq!(ports("h.example:10001-10003:u:p"), [10001, 10002, 10003]);
+        assert_eq!(ports("http://u:p@h.example:65534-65535"), [65534, 65535]);
+        assert!(ports("h.example:10003-10001").is_empty());
+        assert!(ports("h.example:1-65535").is_empty());
+
+        let named = parse_bulk("h.example:1-2:u:p # shop", ProxyKind::Http);
+        assert_eq!([&named[0].name, &named[1].name], ["shop 1", "shop 2"]);
+        assert_ne!(named[0].id, named[1].id);
+        // The API takes one proxy, so a range there is an error, not its first port.
+        assert!(parse_single("h.example:1-2:u:p").is_none());
     }
 
     // ---- Geo providers ----

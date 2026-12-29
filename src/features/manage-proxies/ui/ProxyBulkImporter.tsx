@@ -121,6 +121,8 @@ export function ProxyBulkImporter({ onClose }: { onClose: () => void }) {
 user:pass@host:1080
 host:1080:user:pass     # country=PL
 host:8080               # no auth
+host:10001-10010:user:pass  # one proxy per port
+curl -x host:port -U user:pass https://...
 # lines starting with # are ignored`}
             />
             <p className="m-0 text-paragraph-xs text-text-soft-400">
