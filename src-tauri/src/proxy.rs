@@ -614,13 +614,20 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         (Some(found), None) | (None, Some(found)) => found,
         // host:port or host:port:user:pass
         (None, None) => {
-            let parts: Vec<&str> = rest.splitn(4, ':').collect();
-            match parts.as_slice() {
-                [_, _] => (address(rest)?, Default::default()),
+            // The colons inside `[...]` belong to an IPv6 address.
+            let bracket = if rest.starts_with('[') {
+                rest.find(']')?
+            } else {
+                0
+            };
+            let host = bracket + rest[bracket..].find(':')?;
+            let fields: Vec<&str> = rest[host + 1..].splitn(3, ':').collect();
+            match fields.as_slice() {
+                [_] => (address(rest)?, Default::default()),
                 // One more `:` may as well be a bare IPv6 address: not a guess to save.
-                [_, _, _, pass] if pass.contains(':') => return None,
-                [host, port, user, pass] => (
-                    (host.to_string(), parse_ports(port)?),
+                [_, _, pass] if bracket == 0 && pass.contains(':') => return None,
+                [port, user, pass] => (
+                    address(&rest[..host + 1 + port.len()])?,
                     (user.to_string(), pass.to_string()),
                 ),
                 _ => return None,
@@ -2311,6 +2318,41 @@ mod tests {
         // What reads like the end or the start of a URL is still the password.
         assert_eq!(pasted("socks5://h.example:1080:u:p/"), want("p/"));
         assert_eq!(pasted("u:a://b@h.example:1080"), want("a://b"));
+    }
+
+    #[test]
+    fn a_pasted_ipv6_address_in_brackets_needs_no_login() {
+        let want = |kind, user: &str, pass: &str| {
+            [(
+                kind,
+                "[2001:db8::1]".to_string(),
+                3128,
+                user.to_string(),
+                pass.to_string(),
+            )]
+        };
+        let (http, socks5) = (ProxyKind::Http, ProxyKind::Socks5);
+        assert_eq!(pasted("[2001:db8::1]:3128"), want(socks5.clone(), "", ""));
+        assert_eq!(
+            pasted("http://[2001:db8::1]:3128/"),
+            want(http.clone(), "", "")
+        );
+        assert_eq!(pasted("[2001:db8::1]:3128:u:p:1"), want(socks5, "u", "p:1"));
+        assert_eq!(
+            pasted("curl -x '[2001:db8::1]:3128' -U u:p https://ip.example"),
+            want(http, "u", "p")
+        );
+        assert_eq!(pasted("[2001:db8::1]:10001-10003").len(), 3);
+        for line in [
+            "[2001:db8::1]",
+            "[2001:db8::1",
+            "[2001:db8::1]3128",
+            "[2001:db8::1]:u:p",
+        ] {
+            assert!(pasted(line).is_empty(), "{line}");
+        }
+        // Without brackets the last group and the port look the same.
+        assert!(pasted("2001:db8::1:3128").is_empty());
     }
 
     #[test]
