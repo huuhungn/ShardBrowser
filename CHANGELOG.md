@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.18.0
+
+Proxies can be pasted the way providers hand them out, and an AI agent connected through MCP can
+now upload and download files and follow links that open a new tab.
+
+- Added: pasting proxies reads the `curl` test command of a provider, on one line or several. It
+  also reads a port range such as `host:10001-10010:user:pass`, one proxy per port and up to 1000
+  per paste, and addresses that start with `socks5h://`. (#437)
+- Fixed: a pasted proxy no longer loses part of its login or has its login and address swapped,
+  for example when the password contains `@` or the line reads `host:port@user:pass`. A type the
+  launcher cannot use, such as `socks4://`, is refused instead of saved wrong. (#437)
+- Fixed: a proxy with an IPv6 address works with or without brackets around the address. (#437)
+- Added: the MCP tool `browser_set_files` can be pointed at the upload button of a page, not only
+  at a file field. It answers the file picker the button opens. (#433)
+- Added: the MCP tool `browser_wait_for_download` can click the link that starts the download, and
+  returns the file of that click. Downloads that open a new tab are caught too. (#436)
+- Fixed: a tab opened by a link no longer stays blank while the MCP server is connected. (#435)
+
 ## v2.17.0
 
 Automations can run on a schedule and in several tabs, a command palette finds everything from
