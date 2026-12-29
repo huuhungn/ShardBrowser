@@ -139,8 +139,10 @@ try {
       "socks5h://user:pass@192.0.2.3:1080",
       "http://user:pass@[2001:db8::1]:3128",
       "[2001:db8::2]:3129",
+      "not a proxy",
     ].join("\n"));
     await dialog.getByRole("button", { name: "Parse" }).click();
+    equal("note on skipped lines", await dialog.getByRole("status").textContent(), "Lines left out: 7");
     await dialog.getByRole("button", { name: "Import 7" }).click();
     await dialog.waitFor({ state: "hidden" });
     const saved = (await invoke("proxy_list")).map((p) => [p.kind, p.host, p.port, p.username, p.password].join(" "));

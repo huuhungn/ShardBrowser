@@ -5,7 +5,7 @@ import { RefreshIcon } from "../../../shared/icons";
 import { CountryFlag } from "../../../shared/ui/CountryFlag";
 import { toast } from "../../../shared/model/toast";
 import type { ProxyEntry, BulkRowState } from "../../../entities/proxy";
-import { proxyBulkParse, proxyBulkSave, proxyFullTest } from "../../../entities/proxy";
+import { lineList, proxyBulkParse, proxyBulkSave, proxyFullTest } from "../../../entities/proxy";
 import { useT } from "../../../shared/i18n";
 import { safeUiError } from "../../../shared/lib/utils";
 
@@ -14,13 +14,15 @@ export function ProxyBulkImporter({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState("");
   const [kind, setKind] = useState<ProxyEntry["kind"]>("socks5");
   const [rows, setRows] = useState<BulkRowState[]>([]);
+  const [skipped, setSkipped] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
 
   const parse = async () => {
     if (!text.trim()) { toast.err(t("proxy.nothingToParse")); return; }
     try {
-      const parsed = await proxyBulkParse(text, kind);
+      const [parsed, unread] = await proxyBulkParse(text, kind);
       if (parsed.length === 0) { toast.err(t("proxy.noValidProxyLinesFound")); return; }
+      setSkipped(unread);
       setRows(parsed.map((e) => ({ entry: e, selected: true, status: "idle" })));
     } catch (e) { toast.err(safeUiError(e)); }
   };
@@ -167,6 +169,11 @@ curl -x host:port -U user:pass https://...
                 </Button>
               </div>
             </div>
+            {skipped.length > 0 && (
+              <p role="status" className="m-0 text-paragraph-xs text-error-base">
+                {t("proxies.bulk.skippedLines", { lines: lineList(skipped) })}
+              </p>
+            )}
             <div className="max-h-[380px] overflow-y-auto py-2  overflow-x-hidden rounded-lg bg-bg-white-0 ring-1 ring-inset ring-stroke-soft-200">
               {rows.map((r, i) => (
                 <div

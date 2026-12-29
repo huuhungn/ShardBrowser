@@ -31,6 +31,10 @@ export const proxyDelete = (id: string) => inOrder<void>("proxy_delete", { id })
 export const proxyFullTest = (entry: ProxyEntry) => invoke<ProxyTestSnapshot>("proxy_full_test", { entry });
 export const proxyLastTest = (id: string) => invoke<ProxyTestSnapshot | null>("proxy_last_test", { id });
 export const proxyHistory = (id: string) => invoke<ProxyTestSnapshot[]>("proxy_history", { id });
-export const proxyBulkParse = (text: string, kind: ProxyEntry["kind"]) => invoke<ProxyEntry[]>("proxy_bulk_parse", { text, kind });
+/// The second item holds the numbers of the lines that gave no proxy.
+export const proxyBulkParse = (text: string, kind: ProxyEntry["kind"]) => invoke<[ProxyEntry[], number[]]>("proxy_bulk_parse", { text, kind });
 export const proxyBulkSave = (entries: any[]) => inOrder<number>("proxy_bulk_save", { entries });
-export const proxyBulkImport = (text: string, kind: string) => inOrder<number>("proxy_bulk_import", { text, kind });
+export const proxyBulkImport = (text: string, kind: string) => inOrder<[number, number[]]>("proxy_bulk_import", { text, kind });
+
+/// "3, 7", cut after ten: a wrong file can hold thousands of lines.
+export const lineList = (lines: number[]) => lines.slice(0, 10).join(", ") + (lines.length > 10 ? ", …" : "");

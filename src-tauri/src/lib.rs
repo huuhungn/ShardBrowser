@@ -1737,19 +1737,20 @@ fn proxy_last_test(id: String) -> Option<proxy::TestSnapshot> {
 }
 
 #[tauri::command(async)]
-fn proxy_bulk_import(text: String, kind: String) -> Result<usize, String> {
+fn proxy_bulk_import(text: String, kind: String) -> Result<(usize, Vec<usize>), String> {
     let default_kind = match kind.as_str() {
         "http" => proxy::ProxyKind::Http,
         "https" => proxy::ProxyKind::Https,
         _ => proxy::ProxyKind::Socks5,
     };
-    let parsed = proxy::parse_bulk(&text, default_kind);
-    proxy::bulk_save(parsed).map_err(|e| e.to_string())
+    let (parsed, skipped) = proxy::parse_bulk(&text, default_kind);
+    let added = proxy::bulk_save(parsed).map_err(|e| e.to_string())?;
+    Ok((added, skipped))
 }
 
 /// Parse bulk-import text without saving (preview list with per-row test).
 #[tauri::command]
-fn proxy_bulk_parse(text: String, kind: String) -> Vec<proxy::ProxyEntry> {
+fn proxy_bulk_parse(text: String, kind: String) -> (Vec<proxy::ProxyEntry>, Vec<usize>) {
     let default_kind = match kind.as_str() {
         "http" => proxy::ProxyKind::Http,
         "https" => proxy::ProxyKind::Https,

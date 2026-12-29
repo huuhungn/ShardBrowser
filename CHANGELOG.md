@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added: pasting proxies now lists the lines it left out instead of dropping them without a
+  word. (#440)
+- Fixed: a password such as `p@ss:99` or `p:1` at the end of `host:port:user:pass` is now read
+  whole when the host is an IP address or a domain. The first one was saved with `ss` as the
+  address of the proxy. (#440)
+
 ## v2.18.0
 
 Proxies can be pasted the way providers hand them out, and an AI agent connected through MCP can

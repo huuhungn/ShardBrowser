@@ -411,11 +411,13 @@ pub fn parse_single(line: &str) -> Option<ProxyEntry> {
 /// The most proxies the `host:10001-10010` lines of one paste may add up to.
 const MAX_PORT_RANGE: usize = 1000;
 
-pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
+/// The proxies of a pasted text, and the numbers of the lines that gave none.
+pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> (Vec<ProxyEntry>, Vec<usize>) {
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     let mut from_ranges = 0;
-    let mut lines = text.lines();
-    while let Some(raw) = lines.next() {
+    let mut lines = text.lines().zip(1..);
+    while let Some((raw, number)) = lines.next() {
         let mut line = raw.trim().to_string();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -423,11 +425,14 @@ pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
         // Test commands span several lines: `\` in bash, `^` in cmd, a backtick in PowerShell.
         while is_curl(&line) && line.ends_with(['\\', '^', '`']) {
             line.pop();
-            let Some(next) = lines.next() else { break };
+            let Some((next, _)) = lines.next() else {
+                break;
+            };
             // The indent stays: it parts the words.
             line.push_str(next.trim_end());
         }
         let Some((first, last_port)) = parse_one(&line, &default_kind) else {
+            skipped.push(number);
             continue;
         };
         if last_port == first.port {
@@ -436,6 +441,7 @@ pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
         }
         let ports = first.port..=last_port;
         if from_ranges + ports.len() > MAX_PORT_RANGE {
+            skipped.push(number);
             continue;
         }
         from_ranges += ports.len();
@@ -451,7 +457,7 @@ pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
             ..first.clone()
         }));
     }
-    out
+    (out, skipped)
 }
 
 fn is_curl(line: &str) -> bool {
@@ -583,7 +589,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         let (host, ports) = text.trim_end_matches('/').rsplit_once(':')?;
         let ipv6 = (host.starts_with('[') && host.ends_with(']'))
             || host.parse::<std::net::Ipv6Addr>().is_ok();
-        if host.is_empty() || (host.contains(':') && !ipv6) {
+        if host.is_empty() || host.contains('@') || (host.contains(':') && !ipv6) {
             return None;
         }
         Some((host.to_string(), parse_ports(ports)?))
@@ -600,39 +606,47 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
     let swapped = rest
         .split_once('@')
         .and_then(|(left, right)| Some((address(left)?, login(right))));
-    let ((host, (port, last_port)), (user, pass)) = match (usual, swapped) {
-        // A password of digits reads as a port. A URL has one order; without a scheme
-        // the side whose host looks like one is the address.
-        (Some(usual), Some(swapped)) => {
+    // host:port or host:port:user:pass
+    let login_last = || {
+        // The colons inside `[...]` belong to an IPv6 address.
+        let bracket = if rest.starts_with('[') {
+            rest.find(']')?
+        } else {
+            0
+        };
+        let host = bracket + rest[bracket..].find(':')?;
+        let fields: Vec<&str> = rest[host + 1..].splitn(3, ':').collect();
+        match fields.as_slice() {
+            [_] => Some((address(rest)?, Default::default())),
+            // One more `:` may as well be a bare IPv6 address, or a second proxy after a
+            // space: not a guess to save.
+            [_, _, pass]
+                if pass.contains(':')
+                    && (!rest[..host].contains([':', '.'])
+                        || pass.contains(char::is_whitespace)) =>
+            {
+                None
+            }
+            [port, user, pass] => Some((
+                address(&rest[..host + 1 + port.len()])?,
+                (user.to_string(), pass.to_string()),
+            )),
+            _ => None,
+        }
+    };
+    let ((host, (port, last_port)), (user, pass)) = match (usual, swapped.or_else(login_last)) {
+        // A password that ends in digits reads as a port. A URL has one order; without a
+        // scheme the side whose host looks like one is the address.
+        (Some(usual), Some(other)) => {
             let known = |host: &str| host.contains(['.', ':']) || host == "localhost";
-            if !has_scheme && known(&swapped.0 .0) && !known(&usual.0 .0) {
-                swapped
+            if !has_scheme && known(&other.0 .0) && !known(&usual.0 .0) {
+                other
             } else {
                 usual
             }
         }
         (Some(found), None) | (None, Some(found)) => found,
-        // host:port or host:port:user:pass
-        (None, None) => {
-            // The colons inside `[...]` belong to an IPv6 address.
-            let bracket = if rest.starts_with('[') {
-                rest.find(']')?
-            } else {
-                0
-            };
-            let host = bracket + rest[bracket..].find(':')?;
-            let fields: Vec<&str> = rest[host + 1..].splitn(3, ':').collect();
-            match fields.as_slice() {
-                [_] => (address(rest)?, Default::default()),
-                // One more `:` may as well be a bare IPv6 address: not a guess to save.
-                [_, _, pass] if bracket == 0 && pass.contains(':') => return None,
-                [port, user, pass] => (
-                    address(&rest[..host + 1 + port.len()])?,
-                    (user.to_string(), pass.to_string()),
-                ),
-                _ => return None,
-            }
-        }
+        (None, None) => return None,
     };
     let mut country = String::new();
     let mut name = String::new();
@@ -2250,7 +2264,7 @@ mod tests {
 
     #[test]
     fn bulk_import_accepts_name_tag() {
-        let parsed = parse_bulk(
+        let (parsed, _) = parse_bulk(
             "host.example:1080:user:pass # name=proxy-PL-1 country=PL note=keep",
             ProxyKind::Socks5,
         );
@@ -2264,6 +2278,7 @@ mod tests {
     /// kind, host, port, user, password of every proxy the text gives.
     fn pasted(text: &str) -> Vec<(ProxyKind, String, u16, String, String)> {
         parse_bulk(text, ProxyKind::Socks5)
+            .0
             .into_iter()
             .map(|p| (p.kind, p.host, p.port, p.username, p.password))
             .collect()
@@ -2321,6 +2336,38 @@ mod tests {
     }
 
     #[test]
+    fn a_password_with_an_at_sign_may_end_in_digits() {
+        for host in ["192.0.2.1", "h.example", "[2001:db8::1]"] {
+            for pass in ["p@ss:99", "p:1", "p:1@x"] {
+                let want = ("u".to_string(), pass.to_string());
+                let read = pasted(&format!("{host}:3128:u:{pass}"));
+                assert_eq!(
+                    read,
+                    [(ProxyKind::Socks5, host.into(), 3128, want.0, want.1)]
+                );
+            }
+        }
+        // The address after the `@` still wins when it looks like one.
+        let read = &pasted("u.x:12:ab@h.example:1080")[0];
+        assert_eq!(
+            (&*read.1, &*read.3, &*read.4),
+            ("h.example", "u.x", "12:ab")
+        );
+        let read = &pasted("user.name@proxy-gw:1080")[0];
+        assert_eq!((&*read.1, &*read.3), ("proxy-gw", "user.name"));
+    }
+
+    #[test]
+    fn a_paste_names_the_lines_it_could_not_read() {
+        let text = "h.example:1:u:p\n\n# note\nnonsense\ncurl -x h.example:2 \\\n  -U u:p\n\
+                    curl https://ip.example\nh.example:1-65535\nh.example:3\n\
+                    h.example:4:u:p h.example:5:u:p";
+        let (read, skipped) = parse_bulk(text, ProxyKind::Socks5);
+        assert_eq!(read.iter().map(|p| p.port).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(skipped, [4, 7, 8, 10]);
+    }
+
+    #[test]
     fn a_pasted_ipv6_address_in_brackets_needs_no_login() {
         let want = |kind, user: &str, pass: &str| {
             [(
@@ -2358,7 +2405,7 @@ mod tests {
     #[test]
     fn an_ipv6_proxy_gives_a_readable_url_with_or_without_brackets() {
         for host in ["2001:db8::1", "[2001:db8::1]"] {
-            let entry = &parse_bulk(&format!("http://u:p@{host}:1080"), ProxyKind::Socks5)[0];
+            let entry = &parse_bulk(&format!("http://u:p@{host}:1080"), ProxyKind::Socks5).0[0];
             for url in [
                 entry.to_proxy_server_arg(),
                 entry.reqwest_proxy_url("socks5h"),
@@ -2418,7 +2465,7 @@ mod tests {
         assert!(ports("h.example:1-65535").is_empty());
         assert_eq!(ports(&"h.example:1-600:u:p\n".repeat(50)).len(), 600);
 
-        let named = parse_bulk("h.example:1-2:u:p # shop", ProxyKind::Http);
+        let named = parse_bulk("h.example:1-2:u:p # shop", ProxyKind::Http).0;
         assert_eq!([&named[0].name, &named[1].name], ["shop 1", "shop 2"]);
         assert_ne!(named[0].id, named[1].id);
         // The API takes one proxy, so a range there is an error, not its first port.

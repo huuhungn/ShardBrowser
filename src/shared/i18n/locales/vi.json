@@ -850,6 +850,7 @@
   "proxies.bulk.importCount": "Nhập {n}",
   "proxies.bulk.keepWorking": "✓ Chỉ giữ proxy hoạt động",
   "proxies.bulk.parse": "Phân tích →",
+  "proxies.bulk.skippedLines": "Các dòng bị bỏ qua: {lines}",
   "proxies.info.ipHistory": "LỊCH SỬ IP",
   "proxies.info.notTested": "Chưa kiểm tra — bấm ↻ ở dòng đó.",
   "proxies.loadFailed": "Không tải được proxy",

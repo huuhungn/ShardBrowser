@@ -266,7 +266,7 @@ function CreatePanel({ onCancel, onCreated }: {
     const t = setTimeout(() => {
       proxyBulkParse(text, "socks5")
         // A port range is several proxies and this field binds one.
-        .then((rows) => { if (alive) setParsed(rows.length === 1 ? rows[0] : null); })
+        .then(([rows]) => { if (alive) setParsed(rows.length === 1 ? rows[0] : null); })
         .catch(() => { if (alive) setParsed(null); });
     }, 180);
     return () => { alive = false; clearTimeout(t); };
