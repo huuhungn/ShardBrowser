@@ -414,7 +414,8 @@ pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
         while is_curl(&line) && line.ends_with(['\\', '^', '`']) {
             line.pop();
             let Some(next) = lines.next() else { break };
-            line.push_str(next.trim());
+            // The indent stays: it parts the words.
+            line.push_str(next.trim_end());
         }
         let Some((first, last_port)) = parse_one(&line, &default_kind) else {
             continue;
@@ -553,6 +554,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         text.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     };
+    let mut has_scheme = false;
     let (kind, rest) = match main.split_once("://") {
         Some((scheme, rest)) if is_scheme(scheme) => {
             let kind = match scheme.to_ascii_lowercase().as_str() {
@@ -561,6 +563,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
                 "http" => ProxyKind::Http,
                 _ => return None,
             };
+            has_scheme = true;
             (kind, rest)
         }
         _ => (default_kind.clone(), main),
@@ -568,7 +571,8 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
 
     let address = |text: &str| {
         let (host, ports) = text.trim_end_matches('/').rsplit_once(':')?;
-        let ipv6 = host.starts_with('[') && host.ends_with(']');
+        let ipv6 = (host.starts_with('[') && host.ends_with(']'))
+            || host.parse::<std::net::Ipv6Addr>().is_ok();
         if host.is_empty() || (host.contains(':') && !ipv6) {
             return None;
         }
@@ -587,9 +591,11 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         .split_once('@')
         .and_then(|(left, right)| Some((address(left)?, login(right))));
     let ((host, (port, last_port)), (user, pass)) = match (usual, swapped) {
-        // A password of digits reads as a port, so the side with a dotted host is the address.
+        // A password of digits reads as a port. A URL has one order; without a scheme
+        // the side whose host looks like one is the address.
         (Some(usual), Some(swapped)) => {
-            if swapped.0 .0.contains('.') && !usual.0 .0.contains('.') {
+            let known = |host: &str| host.contains(['.', ':']) || host == "localhost";
+            if !has_scheme && known(&swapped.0 .0) && !known(&usual.0 .0) {
                 swapped
             } else {
                 usual
@@ -2285,6 +2291,13 @@ mod tests {
         assert_eq!(pasted("h.example:1080@u:12345"), want("12345"));
         assert_eq!(pasted("h.example:1080:u:12@x"), want("12@x"));
         assert_eq!(pasted("u:12@h.example:1080"), want("12"));
+        // The launcher exports this form, so it must come back as it left.
+        for host in ["localhost", "proxy-gw", "[2001:db8::1]", "2001:db8::1"] {
+            let read = pasted(&format!("socks5://user.name:12345@{host}:1080"));
+            let (user, pass) = ("user.name".to_string(), "12345".to_string());
+            assert_eq!(read, [(ProxyKind::Socks5, host.into(), 1080, user, pass)]);
+        }
+        assert_eq!(pasted("user.name:12345@localhost:1080")[0].1, "localhost");
         // What reads like the end or the start of a URL is still the password.
         assert_eq!(pasted("socks5://h.example:1080:u:p/"), want("p/"));
         assert_eq!(pasted("u:a://b@h.example:1080"), want("a://b"));
@@ -2317,6 +2330,7 @@ mod tests {
             "curl.exe -x gate.example:10001 ^\n -U u-1:p:#2 ^\n https://ip.example",
             "curl.exe -x gate.example:10001 `\n -U u-1:p:#2 `\n https://ip.example",
             "curl -x gate.example:10001 -Uu-1:p:#2 https://ip.example",
+            "curl -x gate.example:10001 -U u-1:p:#2\\\n  https://ip.example",
             "curl -sU u-1:p:#2 -xgate.example:10001 https://ip.example",
             "curl --proxy=gate.example:10001 --proxy-user=u-1:p:#2 https://ip.example",
             "curl -x http://u-1:p:%232@gate.example:10001 https://ip.example",
