@@ -398,19 +398,20 @@ pub fn parse_single(line: &str) -> Option<ProxyEntry> {
     (last_port == entry.port).then_some(entry)
 }
 
-/// The most ports one `host:10001-10010` line may stand for.
+/// The most proxies the `host:10001-10010` lines of one paste may add up to.
 const MAX_PORT_RANGE: usize = 1000;
 
 pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
     let mut out = Vec::new();
+    let mut from_ranges = 0;
     let mut lines = text.lines();
     while let Some(raw) = lines.next() {
         let mut line = raw.trim().to_string();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        // Providers print their test command over several lines, each ending in `\`.
-        while is_curl(&line) && line.ends_with('\\') {
+        // Test commands span several lines: `\` in bash, `^` in cmd, a backtick in PowerShell.
+        while is_curl(&line) && line.ends_with(['\\', '^', '`']) {
             line.pop();
             let Some(next) = lines.next() else { break };
             line.push_str(next.trim());
@@ -423,9 +424,10 @@ pub fn parse_bulk(text: &str, default_kind: ProxyKind) -> Vec<ProxyEntry> {
             continue;
         }
         let ports = first.port..=last_port;
-        if ports.len() > MAX_PORT_RANGE {
+        if from_ranges + ports.len() > MAX_PORT_RANGE {
             continue;
         }
+        from_ranges += ports.len();
         let unnamed = first.name == format!("{}:{}", first.host, first.port);
         out.extend(ports.map(|port| ProxyEntry {
             id: uuid::Uuid::new_v4().to_string(),
@@ -445,42 +447,83 @@ fn is_curl(line: &str) -> bool {
     matches!(line.split_whitespace().next(), Some("curl" | "curl.exe"))
 }
 
-/// Read the proxy out of the `curl` test command providers hand out:
-/// `curl -x host:port -U "user:pass" https://...`.
-fn parse_curl(line: &str) -> Option<(ProxyEntry, u16)> {
-    let mut words: Vec<String> = Vec::new();
+/// Split a command line into words the way a shell does.
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
-    for c in line.chars() {
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
         match quote {
             Some(q) if c == q => quote = None,
-            Some(_) => word.get_or_insert_default().push(c),
             None if c == '"' || c == '\'' => {
                 quote = Some(c);
                 word.get_or_insert_default();
             }
             None if c.is_whitespace() => words.extend(word.take()),
-            None => word.get_or_insert_default().push(c),
+            // Before any other character bash keeps the backslash, and so does Windows.
+            _ if c == '\\' && quote != Some('\'') => {
+                let escaped = chars.next_if(|next| matches!(next, '$' | '`' | '"' | '\\'));
+                word.get_or_insert_default().push(escaped.unwrap_or(c));
+            }
+            _ => word.get_or_insert_default().push(c),
         }
     }
     words.extend(word);
+    words
+}
 
+/// curl's one-letter options that take a value, as `-U login` or `-Ulogin`.
+const CURL_SHORT_WITH_VALUE: &str = "AbcCdDeEFhHKmoPQrtTuUwxXyYz";
+
+/// Read the proxy out of the `curl` test command providers hand out:
+/// `curl -x host:port -U "user:pass" https://...`.
+fn parse_curl(line: &str) -> Option<(ProxyEntry, u16)> {
     let (mut address, mut login) = (None, None);
     // curl reads a proxy without a scheme as HTTP.
     let mut kind = ProxyKind::Http;
-    let mut words = words.into_iter();
-    while let Some(flag) = words.next() {
-        match flag.as_str() {
-            "-x" | "--proxy" => address = words.next(),
-            "--socks5" | "--socks5-hostname" => {
-                kind = ProxyKind::Socks5;
-                address = words.next();
+    let mut words = shell_words(line).into_iter();
+    while let Some(word) = words.next() {
+        if word.starts_with("--") {
+            let (flag, value) = match word.split_once('=') {
+                Some((flag, value)) => (flag, Some(value.to_string())),
+                None => (word.as_str(), None),
+            };
+            match flag {
+                "--proxy" => address = value.or_else(|| words.next()),
+                "--socks5" | "--socks5-hostname" => {
+                    kind = ProxyKind::Socks5;
+                    address = value.or_else(|| words.next());
+                }
+                "--proxy-user" => login = value.or_else(|| words.next()),
+                _ => {}
             }
-            "-U" | "--proxy-user" => login = words.next(),
-            _ => {}
+        } else if let Some(letters) = word.strip_prefix('-') {
+            // `-sU login`: letters without a value may stand before the one that has it.
+            let Some(at) = letters.find(|c| CURL_SHORT_WITH_VALUE.contains(c)) else {
+                continue;
+            };
+            let (flag, value) = letters[at..].split_at(1);
+            let value = if value.is_empty() {
+                words.next()
+            } else {
+                Some(value.to_string())
+            };
+            match flag {
+                "x" => address = value,
+                "U" => login = value,
+                _ => {}
+            }
         }
     }
     let (mut entry, last_port) = parse_one(&address?, &kind)?;
+    // curl reads the login inside the proxy address as part of a URL.
+    for text in [&mut entry.username, &mut entry.password] {
+        *text = percent_encoding::percent_decode_str(text)
+            .decode_utf8()
+            .ok()?
+            .into_owned();
+    }
     if let Some(login) = login {
         let (user, pass) = login.split_once(':').unwrap_or((&login, ""));
         entry.username = user.to_string();
@@ -506,47 +549,66 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         Some(i) => (line[..i].trim(), Some(line[i + 1..].trim())),
         None => (line, None),
     };
+    let is_scheme = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    };
     let (kind, rest) = match main.split_once("://") {
-        Some((scheme, rest)) => {
+        Some((scheme, rest)) if is_scheme(scheme) => {
             let kind = match scheme.to_ascii_lowercase().as_str() {
                 "socks5" | "socks5h" => ProxyKind::Socks5,
                 "https" => ProxyKind::Https,
                 "http" => ProxyKind::Http,
                 _ => return None,
             };
-            (kind, rest.trim_end_matches('/'))
+            (kind, rest)
         }
-        None => (default_kind.clone(), main),
+        _ => (default_kind.clone(), main),
     };
 
     let address = |text: &str| {
-        let (host, ports) = text.rsplit_once(':')?;
+        let (host, ports) = text.trim_end_matches('/').rsplit_once(':')?;
+        let ipv6 = host.starts_with('[') && host.ends_with(']');
+        if host.is_empty() || (host.contains(':') && !ipv6) {
+            return None;
+        }
         Some((host.to_string(), parse_ports(ports)?))
     };
     let login = |text: &str| {
         let (user, pass) = text.split_once(':').unwrap_or((text, ""));
         (user.to_string(), pass.to_string())
     };
-    let ((host, (port, last_port)), (user, pass)) = if rest.contains('@') {
-        // user:pass@host:port, or host:port@user:pass. The password may hold an `@`.
-        let (left, right) = rest.rsplit_once('@')?;
-        match address(right) {
-            Some(address) => (address, login(left)),
-            None => {
-                let (left, right) = rest.split_once('@')?;
-                (address(left)?, login(right))
+    // user:pass@host:port, where the password may hold an `@`.
+    let usual = rest
+        .rsplit_once('@')
+        .and_then(|(left, right)| Some((address(right)?, login(left))));
+    // host:port@user:pass
+    let swapped = rest
+        .split_once('@')
+        .and_then(|(left, right)| Some((address(left)?, login(right))));
+    let ((host, (port, last_port)), (user, pass)) = match (usual, swapped) {
+        // A password of digits reads as a port, so the side with a dotted host is the address.
+        (Some(usual), Some(swapped)) => {
+            if swapped.0 .0.contains('.') && !usual.0 .0.contains('.') {
+                swapped
+            } else {
+                usual
             }
         }
-    } else {
+        (Some(found), None) | (None, Some(found)) => found,
         // host:port or host:port:user:pass
-        let parts: Vec<&str> = rest.split(':').collect();
-        match parts.as_slice() {
-            [_, _] => (address(rest)?, Default::default()),
-            [host, port, user, pass] => (
-                (host.to_string(), parse_ports(port)?),
-                (user.to_string(), pass.to_string()),
-            ),
-            _ => return None,
+        (None, None) => {
+            let parts: Vec<&str> = rest.splitn(4, ':').collect();
+            match parts.as_slice() {
+                [_, _] => (address(rest)?, Default::default()),
+                // One more `:` may as well be a bare IPv6 address: not a guess to save.
+                [_, _, _, pass] if pass.contains(':') => return None,
+                [host, port, user, pass] => (
+                    (host.to_string(), parse_ports(port)?),
+                    (user.to_string(), pass.to_string()),
+                ),
+                _ => return None,
+            }
         }
     };
     let mut country = String::new();
@@ -2218,6 +2280,14 @@ mod tests {
         };
         assert_eq!(pasted("h.example:1080@u:p"), want("p"));
         assert_eq!(pasted("u:p@ss@h.example:1080"), want("p@ss"));
+        assert_eq!(pasted("h.example:1080:u:p@ss"), want("p@ss"));
+        // Digits after the login's `:` are a password here, not a port.
+        assert_eq!(pasted("h.example:1080@u:12345"), want("12345"));
+        assert_eq!(pasted("h.example:1080:u:12@x"), want("12@x"));
+        assert_eq!(pasted("u:12@h.example:1080"), want("12"));
+        // What reads like the end or the start of a URL is still the password.
+        assert_eq!(pasted("socks5://h.example:1080:u:p/"), want("p/"));
+        assert_eq!(pasted("u:a://b@h.example:1080"), want("a://b"));
     }
 
     #[test]
@@ -2243,6 +2313,20 @@ mod tests {
             pasted("curl --socks5-hostname gate.example:10001 -U 'u-1:p:#2' https://ip.example"),
             want(ProxyKind::Socks5)
         );
+        for command in [
+            "curl.exe -x gate.example:10001 ^\n -U u-1:p:#2 ^\n https://ip.example",
+            "curl.exe -x gate.example:10001 `\n -U u-1:p:#2 `\n https://ip.example",
+            "curl -x gate.example:10001 -Uu-1:p:#2 https://ip.example",
+            "curl -sU u-1:p:#2 -xgate.example:10001 https://ip.example",
+            "curl --proxy=gate.example:10001 --proxy-user=u-1:p:#2 https://ip.example",
+            "curl -x http://u-1:p:%232@gate.example:10001 https://ip.example",
+        ] {
+            assert_eq!(pasted(command), want(ProxyKind::Http), "{command}");
+        }
+        assert_eq!(
+            pasted(r#"curl -U "u:a\$b\c" -x h.example:1"#)[0].4,
+            r"a$b\c"
+        );
         assert!(pasted("curl https://ip.example").is_empty());
     }
 
@@ -2253,6 +2337,7 @@ mod tests {
         assert_eq!(ports("http://u:p@h.example:65534-65535"), [65534, 65535]);
         assert!(ports("h.example:10003-10001").is_empty());
         assert!(ports("h.example:1-65535").is_empty());
+        assert_eq!(ports(&"h.example:1-600:u:p\n".repeat(50)).len(), 600);
 
         let named = parse_bulk("h.example:1-2:u:p # shop", ProxyKind::Http);
         assert_eq!([&named[0].name, &named[1].name], ["shop 1", "shop 2"]);
