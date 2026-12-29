@@ -8,10 +8,11 @@ now upload and download files and follow links that open a new tab.
 - Added: pasting proxies reads the `curl` test command of a provider, on one line or several. It
   also reads a port range such as `host:10001-10010:user:pass`, one proxy per port and up to 1000
   per paste, and addresses that start with `socks5h://`. (#437)
-- Fixed: a pasted proxy no longer loses part of its login or has its login and address swapped,
-  for example when the password contains `@` or the line reads `host:port@user:pass`. A type the
-  launcher cannot use, such as `socks4://`, is refused instead of saved wrong. (#437)
-- Fixed: a proxy with an IPv6 address works with or without brackets around the address. (#437)
+- Fixed: a pasted proxy whose password contains `@`, or that reads `host:port@user:pass`, is no
+  longer cut, dropped or saved with its login and address swapped. A type the launcher cannot use,
+  such as `socks4://`, is refused instead of saved wrong. (#437)
+- Fixed: a saved proxy with an IPv6 address connects with or without brackets around the
+  address. (#437)
 - Added: the MCP tool `browser_set_files` can be pointed at the upload button of a page, not only
   at a file field. It answers the file picker the button opens. (#433)
 - Added: the MCP tool `browser_wait_for_download` can click the link that starts the download, and
