@@ -233,7 +233,9 @@ async fn read_head<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Vec<Vec<u8
 
 impl Relay {
     async fn connect_upstream(&self) -> Result<(Box<dyn Io>, IpAddr)> {
-        let addr = (self.upstream.host.as_str(), self.upstream.port);
+        // A lookup and a TLS name take an IPv6 address without its brackets.
+        let host = self.upstream.host.trim_matches(['[', ']']);
+        let addr = (host, self.upstream.port);
         let tcp = timeout(UPSTREAM_TIMEOUT, TcpStream::connect(addr))
             .await
             .context("upstream connect timed out")??;
@@ -242,9 +244,7 @@ impl Relay {
         match &self.tls {
             None => Ok((Box::new(tcp), peer)),
             Some(tls) => {
-                let name = tokio_rustls::rustls::pki_types::ServerName::try_from(
-                    self.upstream.host.clone(),
-                )?;
+                let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.to_string())?;
                 let stream = timeout(UPSTREAM_TIMEOUT, tls.connect(name, tcp))
                     .await
                     .context("upstream TLS handshake timed out")??;

@@ -58,6 +58,16 @@ impl ProxyEntry {
         (host, self.port, &self.username, &self.password)
     }
 
+    /// `host:port` for a URL or a lookup. An IPv6 host may be stored without its
+    /// brackets, and `::1:1080` is not an address anything can read back.
+    fn host_port(&self) -> String {
+        if self.host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
     /// Build `--proxy-server=<scheme>://[user:pass@]host:port` for ShardX.
     pub fn to_proxy_server_arg(&self) -> String {
         let scheme = match self.kind {
@@ -65,7 +75,7 @@ impl ProxyEntry {
             ProxyKind::Http => "http",
             ProxyKind::Https => "https",
         };
-        let host_port = format!("{}:{}", self.host, self.port);
+        let host_port = self.host_port();
         if self.username.is_empty() && self.password.is_empty() {
             format!("{scheme}://{host_port}")
         } else {
@@ -88,7 +98,7 @@ impl ProxyEntry {
             ProxyKind::Http => "http",
             ProxyKind::Https => "https",
         };
-        let host_port = format!("{}:{}", self.host, self.port);
+        let host_port = self.host_port();
         if self.username.is_empty() && self.password.is_empty() {
             return format!("{scheme}://{host_port}");
         }
@@ -276,7 +286,7 @@ async fn probe_inner(entry: &ProxyEntry) -> Result<u128> {
     use tokio::time::{timeout, Duration, Instant};
 
     let started = Instant::now();
-    let addr = format!("{}:{}", entry.host, entry.port);
+    let addr = entry.host_port();
     // Resolve apart from connecting so a name that does not resolve is told
     // from a host that refuses.
     let mut stream = timeout(Duration::from_secs(8), async {
@@ -720,7 +730,7 @@ pub async fn probe_udp(entry: &ProxyEntry) -> Result<u128> {
     let started = Instant::now();
     let mut tcp = timeout(
         Duration::from_secs(8),
-        TcpStream::connect(format!("{}:{}", entry.host, entry.port)),
+        TcpStream::connect(entry.host_port()),
     )
     .await
     .context(errcode::code("proxy.connectTimeout"))??;
@@ -2301,6 +2311,19 @@ mod tests {
         // What reads like the end or the start of a URL is still the password.
         assert_eq!(pasted("socks5://h.example:1080:u:p/"), want("p/"));
         assert_eq!(pasted("u:a://b@h.example:1080"), want("a://b"));
+    }
+
+    #[test]
+    fn an_ipv6_proxy_gives_a_readable_url_with_or_without_brackets() {
+        for host in ["2001:db8::1", "[2001:db8::1]"] {
+            let entry = &parse_bulk(&format!("http://u:p@{host}:1080"), ProxyKind::Socks5)[0];
+            for url in [
+                entry.to_proxy_server_arg(),
+                entry.reqwest_proxy_url("socks5h"),
+            ] {
+                assert_eq!(url, "http://u:p@[2001:db8::1]:1080");
+            }
+        }
     }
 
     #[test]
