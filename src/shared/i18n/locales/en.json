@@ -850,6 +850,7 @@
   "proxies.bulk.importCount": "Import {n}",
   "proxies.bulk.keepWorking": "✓ Keep working only",
   "proxies.bulk.parse": "Parse →",
+  "proxies.bulk.skippedLines": "Lines left out: {lines}",
   "proxies.info.ipHistory": "IP HISTORY",
   "proxies.info.notTested": "Not tested yet — click ↻ on the row.",
   "proxies.loadFailed": "Proxies could not be loaded",

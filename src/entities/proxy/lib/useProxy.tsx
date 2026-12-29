@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { ProxyEntry, ProxyTestSnapshot } from '../model/types'
-import { proxyFullTest, proxyLastTest, proxyList, proxyDelete, proxySave, proxyBulkImport } from '../model/api';
+import { proxyFullTest, proxyLastTest, proxyList, proxyDelete, proxySave, proxyBulkImport, lineList } from '../model/api';
 import { profileBindProxy, profileList } from '../../profile/model/api';
 import { toast } from '../../../shared/lib/toast';
 import { clip } from '../../../shared/lib/clipboard';
@@ -349,10 +349,11 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         try {
             const text = await clip.read();
             if (!text.trim()) { toast.err(t("proxy.clipboardIsEmpty")); return; }
-            const n = await proxyBulkImport(text, "socks5");
+            const [n, skipped] = await proxyBulkImport(text, "socks5");
             get().reload();
             storeBus.emit('proxies');
-            toast.ok(t(n === 1 ? "proxy.importedOne" : "proxy.importedMany", { n }));
+            if (n || !skipped.length) toast.ok(t(n === 1 ? "proxy.importedOne" : "proxy.importedMany", { n }));
+            if (skipped.length) toast.err(t("proxies.bulk.skippedLines", { lines: lineList(skipped) }));
         } catch (e) { toast.err(t("proxy.importFailed") + safeUiError(e)); }
     },
 }))
