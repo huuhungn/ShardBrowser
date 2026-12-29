@@ -127,6 +127,33 @@ try {
     return `${count} pages`;
   });
 
+  // The addresses are reserved for documentation: nothing here connects to them.
+  await check("pasted proxies are read and saved", async () => {
+    await nav.filter({ hasText: "Proxies" }).click();
+    await page.getByRole("button", { name: "New proxy" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Bulk import proxies" });
+    await dialog.getByRole("textbox", { name: "Paste one proxy per line" }).fill([
+      "curl -x 192.0.2.1:8080 \\",
+      "  -U \"user:p@ss:1\" https://example.com",
+      "192.0.2.2:10001-10003:user:pass",
+      "socks5h://user:pass@192.0.2.3:1080",
+      "http://user:pass@[2001:db8::1]:3128",
+    ].join("\n"));
+    await dialog.getByRole("button", { name: "Parse" }).click();
+    await dialog.getByRole("button", { name: "Import 6" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const saved = (await invoke("proxy_list")).map((p) => [p.kind, p.host, p.port, p.username, p.password].join(" "));
+    equal("saved proxies", saved.sort(), [
+      "http 192.0.2.1 8080 user p@ss:1",
+      "http [2001:db8::1] 3128 user pass",
+      "socks5 192.0.2.2 10001 user pass",
+      "socks5 192.0.2.2 10002 user pass",
+      "socks5 192.0.2.2 10003 user pass",
+      "socks5 192.0.2.3 1080 user pass",
+    ]);
+    return "6 proxies";
+  });
+
   await check("the helper window loads", async () => {
     // It closes itself at once: no browser has a form to fill.
     await invoke("helper_show", { profile: "none" });
