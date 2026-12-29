@@ -13,6 +13,8 @@ now upload and download files and follow links that open a new tab.
   such as `socks4://`, is refused instead of saved wrong. (#437)
 - Fixed: a saved proxy with an IPv6 address connects with or without brackets around the
   address. (#437)
+- Fixed: a pasted IPv6 proxy in brackets is no longer skipped when it has no login or its login
+  comes last: `[2001:db8::1]:3128` and `[2001:db8::1]:3128:user:pass`. (#439)
 - Added: the MCP tool `browser_set_files` can be pointed at the upload button of a page, not only
   at a file field. It answers the file picker the button opens. (#433)
 - Added: the MCP tool `browser_wait_for_download` can click the link that starts the download, and

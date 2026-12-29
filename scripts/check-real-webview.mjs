@@ -138,9 +138,10 @@ try {
       "192.0.2.2:10001-10003:user:pass",
       "socks5h://user:pass@192.0.2.3:1080",
       "http://user:pass@[2001:db8::1]:3128",
+      "[2001:db8::2]:3129",
     ].join("\n"));
     await dialog.getByRole("button", { name: "Parse" }).click();
-    await dialog.getByRole("button", { name: "Import 6" }).click();
+    await dialog.getByRole("button", { name: "Import 7" }).click();
     await dialog.waitFor({ state: "hidden" });
     const saved = (await invoke("proxy_list")).map((p) => [p.kind, p.host, p.port, p.username, p.password].join(" "));
     equal("saved proxies", saved.sort(), [
@@ -150,8 +151,9 @@ try {
       "socks5 192.0.2.2 10002 user pass",
       "socks5 192.0.2.2 10003 user pass",
       "socks5 192.0.2.3 1080 user pass",
+      "socks5 [2001:db8::2] 3129  ",
     ]);
-    return "6 proxies";
+    return "7 proxies";
   });
 
   await check("the helper window loads", async () => {
