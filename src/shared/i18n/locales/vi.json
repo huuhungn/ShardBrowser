@@ -1392,7 +1392,7 @@
   "ui.confirm": "Xác nhận",
   "ui.copied": "Đã sao chép",
   "ui.nothingMatchesQuery": "Không có gì khớp “{query}”.",
-  "ui.pageSelected": "Đã chọn {n} dòng ở trang này.",
+  "ui.pageSelected": "Đã chọn cả trang này.",
   "ui.real": "Thật",
   "ui.search": "Tìm kiếm...",
   "ui.searchSection": "Tìm trong {section}",

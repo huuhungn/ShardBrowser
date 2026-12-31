@@ -24,6 +24,8 @@ const dark = { ...light, ...block('[data-theme="dark"]') };
 const theme = Object.fromEntries([...css.matchAll(/(--color-[\w-]+|--text-color-[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 
 function rgba(hex) {
+  const parts = hex.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/)?.slice(1).map(Number);
+  if (parts) return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] };
   const h = hex.replace("#", "");
   assert.match(h, /^[0-9a-f]{6}([0-9a-f]{2})?$/i, `not a hex colour: ${hex}`);
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -62,6 +64,10 @@ test("the WCAG ratio matches known reference pairs", () => {
 for (const [name, vars] of [["light", light], ["dark", dark]]) {
   test(`${name}: soft text reaches AA on the page surfaces and stays softer than sub text`, () => {
     for (const bg of ["--bg-white-0", "--bg-weak-50"]) {
+      // Warning, error and success boxes: only the sub text is dark enough there.
+      for (const tint of ["warning", "error", "success"]) {
+        expectAA(vars["--text-sub-600"], over(theme[`--color-${tint}-background`], vars[bg]), `${name} --text-sub-600 on ${tint} over ${bg}`);
+      }
       expectAA(vars["--text-soft-400"], vars[bg], `${name} --text-soft-400 on ${bg}`);
       assert.ok(
         ratio(vars["--text-soft-400"], vars[bg]) < ratio(vars["--text-sub-600"], vars[bg]),

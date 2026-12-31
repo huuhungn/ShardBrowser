@@ -1392,7 +1392,7 @@
   "ui.confirm": "Confirm",
   "ui.copied": "Copied",
   "ui.nothingMatchesQuery": "Nothing matches “{query}”.",
-  "ui.pageSelected": "{n} rows on this page are selected.",
+  "ui.pageSelected": "This page is selected.",
   "ui.real": "Real",
   "ui.search": "Search...",
   "ui.searchSection": "Search {section}",

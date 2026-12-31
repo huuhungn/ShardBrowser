@@ -879,6 +879,10 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         }
         return 4242;
       }
+      if (scenario === "many-profiles") {
+        await wait(150);
+        return 4242;
+      }
       if (scenario === "slow-launch") {
         await new Promise<void>((resolve) => { cancelPendingLaunch = resolve; });
         throw new Error("launch.cancelled");

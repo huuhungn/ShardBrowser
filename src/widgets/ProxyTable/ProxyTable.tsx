@@ -39,6 +39,7 @@ export function ProxyTable() {
 
   const allPageSelected = pagedProxies.length > 0 && pagedProxies.every((p) => proxySel.has(p.id));
   const anyPageSelected = pagedProxies.some((p) => proxySel.has(p.id));
+  const offerAll = allPageSelected && visible.some((p) => !proxySel.has(p.id));
 
   const heading = (key: ProxySortKey, label: string, className?: string) => (
     <div className={className}>
@@ -54,7 +55,10 @@ export function ProxyTable() {
   return (
     <>
       <div className="overflow-x-auto overflow-y-hidden rounded-12 bg-bg-white-0 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
-        <div className="p-cols w-full justify-between border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400">
+        <div
+          data-table-head
+          className={`p-cols relative w-full justify-between border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400${offerAll ? " [&>:nth-child(n+2)]:invisible" : ""}`}
+        >
           <div>
             <Checkbox
               title={t("proxyTable.selectAllOnThisPage")}
@@ -70,10 +74,10 @@ export function ProxyTable() {
           {heading("profiles", t("proxyTable.profiles"), "head-profiles")}
           {heading("test", t("proxyTable.testResult"))}
           <div></div>
+          {offerAll && (
+            <SelectAllStrip className="left-[54px]" total={visible.length} onSelectAll={() => selectProxy(true, visible)} />
+          )}
         </div>
-        {allPageSelected && visible.some((p) => !proxySel.has(p.id)) && (
-          <SelectAllStrip onPage={pagedProxies.length} total={visible.length} onSelectAll={() => selectProxy(true, visible)} />
-        )}
         {pagedProxies.map((p) => (
           <ProxyRow
             key={p.id}
