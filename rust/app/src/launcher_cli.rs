@@ -80,11 +80,11 @@ pub async fn run(args: &[String]) -> i32 {
     }
 }
 
-async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, String> {
+/// Where the launcher listens, and the token for it when `auth` asks for one: from the
+/// environment, else from the launcher's settings.json. A minted token lives `ttl` seconds.
+pub fn connection(auth: bool, ttl: u64) -> Result<(String, Option<String>), String> {
     let env = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (api, env_token) = (env("SHARDX_API"), env("SHARDX_TOKEN"));
-    let auth = command != "health";
-
     // settings.json is read only for what the environment does not already give.
     let settings = if api.is_none() || (auth && env_token.is_none()) {
         let path = format!(
@@ -116,11 +116,18 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
     let token = match (auth, env_token, &settings) {
         (false, ..) => None,
         (true, Some(token), _) => Some(token),
-        (true, None, Some(s)) if !s.secret.is_empty() => Some(mint(&s.secret, now())),
+        (true, None, Some(s)) if !s.secret.is_empty() => Some(mint(&s.secret, now(), ttl)),
         _ => {
             return Err("settings.json has no api_secret yet (start the Launcher once so it generates one, or set SHARDX_TOKEN)".to_owned());
         }
     };
+
+    Ok((base, token))
+}
+
+async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, String> {
+    // Good for one minute: one token per request.
+    let (base, token) = connection(command != "health", 60)?;
 
     // URL parsing resolves an id of "." or ".." away, which would name another route.
     if matches!(id, "." | "..") {
@@ -223,7 +230,7 @@ fn summary(command: &str, id: &str, reply: &Value) -> String {
 }
 
 /// Control characters out, so a crafted profile name cannot drive the terminal.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.replace(char::is_control, "?")
 }
 
@@ -271,13 +278,13 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The launcher's HS256 token, good for one minute: one token per request.
-fn mint(secret: &str, now: u64) -> String {
+/// The launcher's HS256 token.
+fn mint(secret: &str, now: u64, ttl: u64) -> String {
     let part = |v: Value| URL_SAFE_NO_PAD.encode(v.to_string());
     let signed = format!(
         "{}.{}",
         part(json!({ "alg": "HS256", "typ": "JWT" })),
-        part(json!({ "sub": "shardx-api", "iat": now, "exp": now + 60 }))
+        part(json!({ "sub": "shardx-api", "iat": now, "exp": now + ttl }))
     );
     let signature = hmac_sha256(secret.as_bytes(), signed.as_bytes());
     format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))

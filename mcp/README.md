@@ -126,7 +126,7 @@ start in this mode without `SHARDX_TOKEN`.
 
 ### Offering fewer tools
 
-All 120 tools cost about 18k tokens of tool descriptions in every conversation. A client that
+All 124 tools cost about 18k tokens of tool descriptions in every conversation. A client that
 needs a few of them can say so, and `tools/list` and `tools/call` then agree: a tool that is not
 offered is not listed, and calling it fails with an error naming `SHARDX_MCP_TOOLSETS` /
 `SHARDX_MCP_TOOLS`. With neither variable set, all tools are offered. An unknown toolset or tool name
@@ -134,9 +134,9 @@ stops the server at start with a message on stderr.
 
 | Toolset        | Tools |
 | -------------- | ----- |
-| `profiles`     | health, startup, create/edit/start/stop/delete profiles, `list_running`, `safe_open_url`, fingerprints, trash (22) |
+| `profiles`     | health, startup, create/edit/clone/start/stop/delete profiles, `list_running`, `safe_open_url`, fingerprints, trash (23) |
 | `verification` | `challenge_status`, `verification_checkpoint`, `wait_for_human_verification` (3) |
-| `resources`    | tags, folders, proxies, extensions, bookmarks (16) |
+| `resources`    | tags, folders, proxies, extensions, bookmarks (19) |
 | `core`         | navigate, back/forward/reload, snapshot, click, fill, type, press, hover, select, scroll, waits, `browser_evaluate`, `browser_content`, `browser_text`, `browser_find`, `browser_fill_form`, dialogs (26) |
 | `dom`          | `browser_get_*`, exists, count, links, element state, bounding box, input value, frames (12) |
 | `input`        | double/right click, drag, mouse click, press on, focus, insert text, set files (8) |
@@ -151,7 +151,7 @@ stops the server at start with a message on stderr.
 and `-name` removes one. Naming only tools, with no toolsets, offers exactly those:
 
 ```bash
-# Open a profile, read and act on pages, nothing else (66 tools)
+# Open a profile, read and act on pages, nothing else (69 tools)
 SHARDX_MCP_TOOLSETS=profiles,core,dom,tabs,media
 # Everything except the destructive cleanup tools
 SHARDX_MCP_TOOLS=-purge_profile,-delete_profile
@@ -190,6 +190,24 @@ shardx-mcp launcher stop <id>
 
 `--json` prints the raw answer. Exit code: 0 done, 1 failed or refused, 2 wrong
 usage. `SHARDX_API` and `SHARDX_TOKEN` override the settings.
+
+Every tool below runs from a terminal the same way:
+
+```
+shardx-mcp tools                  # all of them, one per line
+shardx-mcp tools proxy            # those that mention a word
+shardx-mcp tools clone_profile    # what one does and takes
+shardx-mcp call import_proxies --json - < proxies.json
+shardx-mcp call clone_profile id=<id> names="Shop 1,Shop 2"
+shardx-mcp call browser_navigate profile_id=<id> url=https://example.com
+shardx-mcp call browser_screenshot profile_id=<id> --out page.png
+```
+
+A call prints what an MCP client would get. `--json <object|->` takes the
+arguments as JSON (`-` is stdin) and `--out <file>` writes the result to a file.
+An argument the tool does not have is refused. Each call is a session of its
+own: name elements by `selector`, since a `ref` belongs to the session whose
+snapshot gave it.
 
 ## Tools
 
@@ -239,10 +257,17 @@ usage. `SHARDX_API` and `SHARDX_TOKEN` override the settings.
   - `create_profile` / `create_temporary_profile` accept optional `launch`
     (`args`, `extension_dirs`); Launcher validates paths and safe switches at
     browser launch time.
+- `clone_profile(id, names?, proxy_ids?)` → one copy, or one per name (up to
+  100, all or none), each with its own hardware and noise seeds and without
+  the cookies of the original
 - `new_fingerprint(platform?)`
 - `start_profile(id, headless?)` → returns the CDP endpoint,
   `stop_profile(id)`, `list_running`
-- `list_proxies`, `add_proxy`, `delete_proxy`
+- `list_proxies` (with the last test of each), `add_proxy`, `edit_proxy`,
+  `delete_proxy`
+- `import_proxies(text, kind?)` → a pasted list in the formats of the paste
+  dialog; returns the ids and the lines it left out
+- `test_proxy(id)` → whether it works, its speed and where it exits
 - `list_extensions`, `add_extension(url | path)`, `delete_extension` — a Web
   Store link or a bare extension id is enough; the launcher downloads the
   `.crx`. Pass the ids to `create_profile` / `edit_profile` as `extensions`.

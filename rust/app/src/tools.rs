@@ -8,7 +8,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-pub const RUST_TOOLS: [&str; 42] = [
+pub const RUST_TOOLS: [&str; 46] = [
     "health_check",
     "startup_status",
     "configure_startup",
@@ -51,6 +51,10 @@ pub const RUST_TOOLS: [&str; 42] = [
     "import_cookies",
     "run_automation_project",
     "record_profile_traffic",
+    "clone_profile",
+    "edit_proxy",
+    "test_proxy",
+    "import_proxies",
 ];
 
 // ---------- argument validation ----------
@@ -104,7 +108,24 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("exact", Bool, OPT),
             ("headless", Bool, OPT),
         ],
-        "get_profile" | "delete_profile" | "delete_proxy" | "delete_extension"
+        "clone_profile" => &[
+            ("id", Str, REQ),
+            ("names", Strings, OPT),
+            ("proxy_ids", Strings, OPT),
+        ],
+        "edit_proxy" => &[
+            ("id", Str, REQ),
+            ("kind", ProxyKind, OPT),
+            ("host", Str, OPT),
+            ("port", Num, OPT),
+            ("username", Str, OPT),
+            ("password", Str, OPT),
+            ("name", Str, OPT),
+            ("country", Str, OPT),
+            ("notes", Str, OPT),
+        ],
+        "import_proxies" => &[("text", Str, REQ), ("kind", ProxyKind, OPT)],
+        "test_proxy" | "get_profile" | "delete_profile" | "delete_proxy" | "delete_extension"
         | "delete_bookmark" | "restore_profile" | "purge_profile" | "export_cookies" => {
             &[("id", Str, REQ)]
         }
@@ -793,9 +814,13 @@ impl Api {
         } else {
             &base
         };
+        Self::new(base, env_or_user("SHARDX_TOKEN"))
+    }
+
+    pub fn new(base: &str, token: String) -> Self {
         Api {
             base: base.trim_end_matches('/').to_owned(),
-            token: env_or_user("SHARDX_TOKEN"),
+            token,
             http: client(NODE_FETCH_TIMEOUT),
             lifecycles: std::sync::Arc::default(),
         }
@@ -924,6 +949,13 @@ impl Api {
         let s = |k: &str| js::string(a.get(k));
         let pick = |keys: &[&'static str]| js::object(keys.iter().map(|&k| (k, a.get(k).cloned())));
         let body = Some(Value::Object(a.clone()));
+        // The body of the tools whose `id` goes into the path.
+        let without_id = || {
+            let fields = a.iter().filter(|(k, _)| *k != "id");
+            Some(Value::Object(
+                fields.map(|(k, v)| (k.clone(), v.clone())).collect(),
+            ))
+        };
         match tool {
             "health_check" => self.health().await,
             "startup_status" => self.get("/startup").await,
@@ -953,17 +985,12 @@ impl Api {
                 self.call(Method::POST, "/profiles/temporary", body).await
             }
             "edit_profile" => {
-                let fields = a
-                    .iter()
-                    .filter(|(k, _)| *k != "id")
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                self.call(
-                    Method::PATCH,
-                    &format!("/profiles/{}", encode(&s("id"))),
-                    Some(Value::Object(fields)),
-                )
-                .await
+                let path = format!("/profiles/{}", encode(&s("id")));
+                self.call(Method::PATCH, &path, without_id()).await
+            }
+            "clone_profile" => {
+                let path = format!("/profiles/{}/clone", encode(&s("id")));
+                self.call(Method::POST, &path, without_id()).await
             }
             "delete_profile" => {
                 self.call(
@@ -1012,6 +1039,15 @@ impl Api {
             }
             "list_proxies" => self.get("/proxies").await,
             "add_proxy" => self.call(Method::POST, "/proxies", body).await,
+            "import_proxies" => self.call(Method::POST, "/proxies/import", body).await,
+            "edit_proxy" => {
+                let path = format!("/proxies/{}", encode(&s("id")));
+                self.call(Method::PATCH, &path, without_id()).await
+            }
+            "test_proxy" => {
+                let path = format!("/proxies/{}/test", encode(&s("id")));
+                self.call(Method::POST, &path, None).await
+            }
             "delete_proxy" => {
                 self.call(
                     Method::DELETE,
