@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added: the API and MCP can copy a profile (`clone_profile`, one copy or one per name), change a
+  stored proxy (`edit_proxy`), test one (`test_proxy`) and add a pasted list of them
+  (`import_proxies`). `list_proxies` now shows the last test of each proxy.
+- Added: every MCP tool runs from a terminal without an MCP client and without a token:
+  `shardx-mcp tools` lists them and `shardx-mcp call <tool> key=value` runs one.
+- Fixed: `openapi.yaml` was missing the automation and verification endpoints. A test now keeps it
+  equal to the API.
 - Added: pasting proxies now lists the lines it left out instead of dropping them without a
   word. (#440)
 - Fixed: a password such as `p@ss:99` or `p:1` at the end of `host:port:user:pass` is now read
