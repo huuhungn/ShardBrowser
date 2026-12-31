@@ -1944,7 +1944,7 @@ const CLOSING_LIMIT: Duration = Duration::from_secs(120);
 /// Stopping a browser only asks it to close. The turn is kept until it has, or
 /// the next run would start in a browser that is going away. One that the
 /// operator opened in its place is not closing, so nothing waits for that.
-async fn wait_until_closed(profile_id: &str, limit: Duration) {
+pub(crate) async fn wait_until_closed(profile_id: &str, limit: Duration) {
     let deadline = Instant::now() + limit;
     while crate::process::Tracker::shared().is_closing(profile_id) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;

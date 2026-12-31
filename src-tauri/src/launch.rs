@@ -412,7 +412,9 @@ pub async fn launch_profile_synced(
 
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.arg(format!("--fingerprint-profile={}", fp_file.display()));
-    cmd.arg(format!("--user-data-dir={}", engine_data_dir(&udd)));
+    // Never in the long `\\?\` form, also for a deep folder: the engine then keeps
+    // no cookies, extensions or service workers on disk.
+    cmd.arg(format!("--user-data-dir={}", udd.display()));
 
     // Per-profile window icon. A failure here is cosmetic, never fatal.
     let color = stored.meta.color.clone().filter(|c| !c.trim().is_empty());
@@ -678,7 +680,7 @@ pub async fn launch_profile_synced(
     }
 
     let cdp = if enable_cdp {
-        match read_devtools_endpoint(&udd).await {
+        match read_devtools_endpoint(profile_id, &udd).await {
             Some(c) => {
                 eprintln!(
                     "[launcher] CDP ready for {profile_id}: {}",
@@ -907,18 +909,6 @@ impl Drop for CancelScope {
     }
 }
 
-/// The profile folder as the engine gets it. Windows ends a plain path at 260
-/// characters and a site's CacheStorage needs up to 139 of them below this
-/// folder, so a deep one goes in the long form, which has no such end.
-/// (Limit and form measured in upstream PR #264.)
-fn engine_data_dir(udd: &std::path::Path) -> String {
-    let plain = udd.display().to_string();
-    if cfg!(windows) && plain.encode_utf16().count() > 120 && !plain.starts_with(r"\\") {
-        return format!(r"\\?\{}", plain.replace('/', r"\"));
-    }
-    plain
-}
-
 /// The engine switches for the profile-name pill: hidden, or tinted with the
 /// profile's colour when it has one.
 fn profile_name_args(show: bool, color: Option<&str>) -> Vec<String> {
@@ -944,10 +934,13 @@ fn names_a_proxy(extra_args: &str) -> bool {
 /// 6c3f65a, "start-cdp-wait").
 const CDP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-async fn read_devtools_endpoint(udd: &Path) -> Option<process::CdpInfo> {
+/// None also as soon as the browser has gone or was told to stop.
+async fn read_devtools_endpoint(profile_id: &str, udd: &Path) -> Option<process::CdpInfo> {
     let file = udd.join("DevToolsActivePort");
     let deadline = std::time::Instant::now() + CDP_WAIT;
-    while std::time::Instant::now() < deadline {
+    let up =
+        || Tracker::shared().is_running(profile_id) && !Tracker::shared().is_closing(profile_id);
+    while std::time::Instant::now() < deadline && up() {
         if let Ok(txt) = std::fs::read_to_string(&file) {
             let mut lines = txt.lines();
             if let (Some(port_s), Some(path)) = (lines.next(), lines.next()) {
@@ -1696,8 +1689,6 @@ mod window_from_screen_tests {
 
 #[cfg(test)]
 mod launch_option_tests {
-    #[cfg(windows)]
-    use super::engine_data_dir;
     use super::{parse_launch_options, remove_unavailable_custom_fonts};
     use serde_json::json;
 
@@ -1747,21 +1738,6 @@ mod launch_option_tests {
 
         // A non-boolean is a profile authoring mistake, not a silent default.
         assert!(parse_launch_options(Some(json!({"restore_session": "no"}))).is_err());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn only_a_deep_profile_folder_goes_to_the_engine_in_the_long_form() {
-        use std::path::Path;
-        let at = |chars: usize| format!(r"C:\{}", "d".repeat(chars - 3));
-        assert_eq!(engine_data_dir(Path::new(&at(120))), at(120));
-        assert_eq!(
-            engine_data_dir(Path::new(&at(121))),
-            format!(r"\\?\{}", at(121))
-        );
-        // Already long, or a share: left as it is.
-        let long = format!(r"\\?\{}", at(150));
-        assert_eq!(engine_data_dir(Path::new(&long)), long);
     }
 
     #[test]

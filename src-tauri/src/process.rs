@@ -13,7 +13,7 @@ use tokio::process::Child;
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Ask the browser at `pid` to close, as clicking its X does. False when it has
-/// no window to ask, as in a headless run. Not `taskkill`: that goes through
+/// no window to ask, as in a headless run: see [`ask_over_cdp`]. Not `taskkill`: that goes through
 /// WMI, which took half a minute per call on a busy computer.
 #[cfg(windows)]
 fn ask_to_close(pid: u32) -> bool {
@@ -39,6 +39,16 @@ fn ask_to_close(pid: u32) -> bool {
     // SAFETY: `search` outlives the call, which runs `each` on this thread only.
     unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
     search.asked
+}
+
+/// Ask a browser without a window to close. Killed instead, it loses the cookies
+/// of its last half minute, which Chromium had not written to disk yet.
+#[cfg(windows)]
+async fn ask_over_cdp(profile_id: &str) -> bool {
+    match Tracker::shared().cdp(profile_id) {
+        Some(cdp) => crate::cdp::close_browser(&cdp.web_socket_debugger_url).await,
+        None => false,
+    }
 }
 
 /// Kill a browser that is not our child. Its helper processes go with it.
@@ -104,15 +114,22 @@ pub(crate) fn lock_is_live(_udd: &std::path::Path) -> bool {
 
 /// Stop a browser that holds `udd` but is not the child we started, so Stop
 /// still works on a profile whose launch was handed over.
-async fn stop_lock_holder(udd: &std::path::Path) {
+#[cfg_attr(not(windows), allow(unused_variables))]
+async fn stop_lock_holder(profile_id: &str, udd: &std::path::Path) {
     #[cfg(unix)]
     if let Some(pid) = lock_pid(udd) {
         // SAFETY: a pid read from the profile's own lock; SIGTERM lets it flush.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
     }
     #[cfg(windows)]
-    for pid in browser_pids_for(udd) {
-        ask_to_close(pid);
+    {
+        let mut asked = false;
+        for pid in browser_pids_for(udd) {
+            asked |= ask_to_close(pid);
+        }
+        if !asked {
+            ask_over_cdp(profile_id).await;
+        }
     }
     for _ in 0..CLOSE_GRACE.as_millis() / 500 {
         if !lock_is_live(udd) {
@@ -135,7 +152,7 @@ fn browser_pids_for(udd: &std::path::Path) -> Vec<u32> {
     let script = "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" |         Where-Object { $_.CommandLine -and $_.CommandLine.Replace('/', '\\').Contains($env:SHARDX_UDD)         -and -not $_.CommandLine.Contains('--type=') } | ForEach-Object { $_.ProcessId }";
     let out = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        // A deep folder reaches the engine with backslashes only (`engine_data_dir`).
+        // Backslashes only, as the script turns the command line's.
         .env("SHARDX_UDD", udd.to_string_lossy().replace('/', "\\"))
         .creation_flags(0x08000000)
         .output();
@@ -266,11 +283,18 @@ impl Tracker {
                             unsafe { libc::kill(p as libc::pid_t, libc::SIGTERM); }
                         }
                     }
+                    // One with nothing to ask yet has nothing new to save either,
+                    // and asked that early it takes over ten seconds to close, so
+                    // it is ended at once. An older one may be closing already.
                     #[cfg(windows)]
-                    let grace = if child.id().is_some_and(ask_to_close) {
+                    let grace = if child.id().is_some_and(ask_to_close)
+                        || ask_over_cdp(&profile_id).await
+                        || Self::shared().cdp(&profile_id).is_some()
+                        || started_at.elapsed().as_secs() >= 5
+                    {
                         CLOSE_GRACE
                     } else {
-                        std::time::Duration::from_secs(5)
+                        std::time::Duration::ZERO
                     };
                     #[cfg(not(windows))]
                     let grace = CLOSE_GRACE;
@@ -293,8 +317,13 @@ impl Tracker {
             // then showed the open profile as Idle, offered no Stop, and closed
             // the proxy relay under it. The profile's lock is the answer
             // Chromium itself reads, so wait on it, and still honour Stop.
-            if !stopped {
-                if let Some(udd) = udd.as_deref() {
+            if let Some(udd) = udd.as_deref() {
+                if stopped {
+                    // Stop can come just as the child hands the profile over.
+                    if lock_is_live(udd) {
+                        stop_lock_holder(&profile_id, udd).await;
+                    }
+                } else {
                     let step = std::time::Duration::from_secs(2);
                     let mut waited = std::time::Duration::ZERO;
                     // A lock nobody releases must not pin a profile to Running
@@ -303,8 +332,10 @@ impl Tracker {
                         tokio::select! {
                             _ = tokio::time::sleep(step) => waited += step,
                             Some(()) = rx.recv() => {
-                                stop_lock_holder(udd).await;
-                                closing.store(lock_is_live(udd), Ordering::Relaxed);
+                                stop_lock_holder(&profile_id, udd).await;
+                                if lock_is_live(udd) {
+                                    closing.store(false, Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -491,7 +522,7 @@ impl Tracker {
             (entry.killer.clone(), entry.pid)
         };
         let (killer, pid) = target;
-        let _ = killer.send(()).await;
+        let _ = killer.try_send(());
         Ok(KillOutcome::Stopped { pid })
     }
 
@@ -520,7 +551,8 @@ impl Tracker {
         };
         // The tracking task owns the Child handle and performs graceful stop
         // plus its hard-kill fallback without reacquiring the process by PID.
-        let _ = killer.send(()).await;
+        // Full: a stop is waiting there already.
+        let _ = killer.try_send(());
         Ok(true)
     }
 
@@ -701,6 +733,94 @@ mod tests {
 
         drop(held);
         assert!(!super::lock_is_live(udd.path()));
+    }
+
+    /// A headless browser has no window to ask, so Stop asks over CDP. Killed
+    /// instead, it lost the cookies it had not written to disk yet.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_browser_without_a_window_is_asked_to_close_over_cdp() {
+        use futures_util::{SinkExt, StreamExt};
+        let _shared = super::SHARED_TRACKER_TEST_LOCK.lock().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (profile_id, pid) = track_without_a_window(Some(port));
+        // Stands in for the engine: answers the command, then exits.
+        let asked_id = profile_id.clone();
+        let engine = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let asked = socket.next().await.unwrap().unwrap().into_text().unwrap();
+            let reply = r#"{"id":1,"result":{}}"#.to_string();
+            let _ = socket
+                .send(tokio_tungstenite::tungstenite::Message::Text(reply))
+                .await;
+            // Saving takes a while, and must not be cut short.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let still_there = Tracker::shared().is_running(&asked_id);
+            super::kill_pid(pid);
+            (asked, still_there)
+        });
+
+        assert!(Tracker::shared().kill(&profile_id).await.unwrap());
+        let (asked, still_there) = tokio::time::timeout(Duration::from_secs(8), engine)
+            .await
+            .expect("Stop never asked the browser over CDP")
+            .unwrap();
+        assert!(asked.contains("Browser.close"), "{asked}");
+        assert!(still_there, "killed while it was closing");
+        crate::runner::wait_until_closed(&profile_id, Duration::from_secs(8)).await;
+        assert!(!Tracker::shared().is_running(&profile_id));
+    }
+
+    /// A child with no window, tracked with CDP on `port` when there is one.
+    #[cfg(windows)]
+    fn track_without_a_window(port: Option<u16>) -> (String, u32) {
+        let profile_id = format!("process-headless-{}", uuid::Uuid::new_v4());
+        let child = Command::new("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .creation_flags(0x08000000)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a child without a window");
+        let tracked = Tracker::shared().track(profile_id.clone(), child, false);
+        if let Some(port) = port {
+            assert!(Tracker::shared().set_cdp_if_instance(
+                &profile_id,
+                &tracked.launch_instance_token,
+                super::CdpInfo {
+                    port,
+                    http_url: format!("http://127.0.0.1:{port}"),
+                    web_socket_debugger_url: format!("ws://127.0.0.1:{port}/devtools/browser/x"),
+                },
+            ));
+        }
+        (profile_id, tracked.pid)
+    }
+
+    /// No window and no CDP: a browser that is only starting is ended at once,
+    /// but one whose CDP has gone is closing, and may still be saving.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn only_a_browser_that_is_still_starting_is_ended_at_once() {
+        let _shared = super::SHARED_TRACKER_TEST_LOCK.lock().await;
+        let (starting, _) = track_without_a_window(None);
+        // A port nothing listens on any more.
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = gone.local_addr().unwrap().port();
+        drop(gone);
+        let (closing, pid) = track_without_a_window(Some(port));
+
+        assert!(Tracker::shared().kill(&starting).await.unwrap());
+        assert!(Tracker::shared().kill(&closing).await.unwrap());
+        crate::runner::wait_until_closed(&starting, Duration::from_secs(4)).await;
+        assert!(!Tracker::shared().is_running(&starting));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(Tracker::shared().is_running(&closing), "cut short");
+
+        super::kill_pid(pid);
+        crate::runner::wait_until_closed(&closing, Duration::from_secs(8)).await;
+        assert!(!Tracker::shared().is_running(&closing));
     }
 
     /// #109: the child exits at once (a handed-over launch) while a browser

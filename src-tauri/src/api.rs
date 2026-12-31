@@ -1236,7 +1236,13 @@ async fn stop_profile(Path(id): Path<String>) -> ApiResult {
         .kill(&id)
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(json!({ "profile_id": id, "stopped": stopped })))
+    // Answered once the browser is gone, so that a start, clone or edit sent next
+    // is not refused. Older command lines give this call ten seconds in all.
+    crate::runner::wait_until_closed(&id, std::time::Duration::from_secs(8)).await;
+    let closing = crate::process::Tracker::shared().is_closing(&id);
+    Ok(Json(
+        json!({ "profile_id": id, "stopped": stopped, "closing": closing }),
+    ))
 }
 
 async fn stop_profile_if_pid(Path((_id, _expected_pid)): Path<(String, u32)>) -> ApiResult {
