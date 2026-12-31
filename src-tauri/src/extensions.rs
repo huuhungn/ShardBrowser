@@ -24,6 +24,8 @@ pub struct ExtensionEntry {
     pub size_bytes: u64,
     /// "@<unix_secs>", same marker profiles use.
     pub added_at: String,
+    /// Asks for the `proxy` permission, so it can change the profile's exit.
+    pub controls_proxy: bool,
 }
 
 fn dir_for(id: &str) -> Result<PathBuf> {
@@ -108,7 +110,18 @@ fn read_entry(id: &str) -> Result<ExtensionEntry> {
         path: root.display().to_string(),
         size_bytes: dir_size(&dir),
         added_at,
+        controls_proxy: asks_for_proxy(&manifest),
     })
+}
+
+/// The `proxy` permission lets an extension send the browser's traffic past the
+/// profile's proxy.
+fn asks_for_proxy(manifest: &serde_json::Value) -> bool {
+    ["permissions", "optional_permissions"]
+        .iter()
+        .filter_map(|key| manifest.get(key)?.as_array())
+        .flatten()
+        .any(|p| p == "proxy")
 }
 
 /// `__MSG_key__` placeholders, resolved against the default locale's
@@ -427,6 +440,19 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_extension_that_can_change_the_proxy_is_told_apart() {
+        let asks = |m: serde_json::Value| super::asks_for_proxy(&m);
+        assert!(asks(
+            serde_json::json!({"permissions": ["storage", "proxy"]})
+        ));
+        assert!(asks(serde_json::json!({"optional_permissions": ["proxy"]})));
+        assert!(!asks(
+            serde_json::json!({"permissions": ["storage", {"proxy": 1}]})
+        ));
+        assert!(!asks(serde_json::json!({"permissions": "proxy"})));
+    }
+
     /// The download URL must come out as one unbroken string. It was once
     /// written with a line continuation and shipped with the indentation still
     /// in it, which the store answered with a 404.

@@ -262,6 +262,7 @@
   "extensions.removeExtension": "Gỡ tiện ích",
   "extensions.title": "Tiện ích",
   "extensions.unpacked": "Thư mục đã giải nén",
+  "extensions.controlsProxy": "Có thể đổi proxy: lưu lượng có thể đi ra từ địa chỉ khác với địa chỉ của hồ sơ.",
   "files.couldNotBeAppendedTo": "Không ghi thêm được vào {path}.",
   "files.couldNotBeOpenedForAppending": "Không mở được {path} để ghi thêm.",
   "files.couldNotBeRead": "Không đọc được {path} từ thư mục làm việc tự động hóa.",

@@ -34,6 +34,11 @@ function Card({ e }: { e: ExtensionEntry }) {
       <p className="m-0 line-clamp-3 min-h-[2.4em] text-paragraph-xs text-text-sub-600" title={e.description}>
         {e.description || <span className="text-text-soft-400">{t("extensions.noDescription")}</span>}
       </p>
+      {e.controls_proxy && (
+        <p className="m-0 rounded-8 bg-warning-background px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
+          {t("extensions.controlsProxy")}
+        </p>
+      )}
       <div className="mt-auto flex justify-end">
         <Button
           variant="error"

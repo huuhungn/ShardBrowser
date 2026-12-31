@@ -9,4 +9,6 @@ export type ExtensionEntry = {
   size_bytes: number;
   /** "@<unix_secs>". */
   added_at: string;
+  /** Asks for the `proxy` permission, so it can change the profile's exit. */
+  controls_proxy: boolean;
 };

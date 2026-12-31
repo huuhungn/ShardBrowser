@@ -322,10 +322,12 @@ let maxProxyListsInFlight = 0;
 
 // __e2eOpenLinks: what the backend queued for open_link_take, set by a test.
 // __e2eStartedElsewhere: profiles a test starts behind the UI's back.
+// __e2eExtensions: the extension library of a test.
 type E2EWindow = Window & {
   __resolveUpdateCheck?: () => void;
   __e2eOpenLinks?: (string | null)[];
   __e2eStartedElsewhere?: string[];
+  __e2eExtensions?: object[];
   __e2eLocationWarnings?: { profile_id: string; name: string; from: string; to: string }[];
 };
 
@@ -978,6 +980,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return saved;
     }
     case "extension_list":
+      return (window as E2EWindow).__e2eExtensions ?? [];
     case "trash_list":
     case "helper_profiles":
     case "sync_group_list":
