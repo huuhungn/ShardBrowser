@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- New: a profile can keep a two-factor key (More actions > Two-factor code). The dialog shows the
+  current code with the time left, and a `type` step of an automation can enter it with
+  `{{2fa_code}}`. On Windows the key is encrypted for your Windows account. On Linux it is only
+  readable by your user, like the proxy logins. A key is not part of an export or a backup, and it
+  is deleted for good with its profile.
+- New: an automation can run over every profile of a folder or a tag, one after the other. Each
+  row shows how it went, and "Retry failed" repeats only the ones that failed.
+- New: a browser that ends right after its start now says so, with the exit status. Before, Start
+  looked as if it had done nothing.
+- New: the Extensions page warns about an extension that can change the proxy.
+- Changed: the launcher no longer enables the CDP `Runtime` domain, a known sign of automation.
+- Changed: on Linux, profile files and the two-factor keys are created readable by your user only.
+
 ## v2.19.2
 
 Fixes for logins that were lost when a browser closed on Windows.
