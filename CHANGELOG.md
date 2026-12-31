@@ -1,20 +1,26 @@
 # Changelog
 
-## Unreleased
+## v2.19.0
+
+The API, the MCP server and a new command line can copy profiles and manage proxies, and large
+libraries are easier to handle in the launcher.
 
 - Added: the API and MCP can copy a profile (`clone_profile`, one copy or one per name), change a
   stored proxy (`edit_proxy`), test one (`test_proxy`) and add a pasted list of them
-  (`import_proxies`). `list_proxies` now shows the last test of each proxy.
+  (`import_proxies`). `list_proxies` now shows the last test of each proxy. (#441)
 - Added: the MCP tools run from a terminal without an MCP client and without a token:
-  `shardx-mcp tools` lists them and `shardx-mcp call <tool> key=value` runs one.
+  `shardx-mcp tools` lists them and `shardx-mcp call <tool> key=value` runs one. (#441)
 - Fixed: `openapi.yaml` was missing the automation and verification endpoints. A test now keeps it
-  equal to the API.
+  equal to the API. (#441)
 - Added: with every row of a page ticked, the profile and proxy tables offer to select the rows of
-  all pages. Launching more than 20 profiles at once now asks first.
+  all pages. Launching more than 20 profiles at once now asks first, and Clear or Stop calls off
+  the launches still to come. (#443)
 - Fixed: rounded corners, warning and error backgrounds and some icon colors were missing across the
-  launcher, because their styles did not exist.
+  launcher, because their styles did not exist. (#443)
 - Fixed: the "duplicate IP" badge no longer cuts the proxy address next to it, and the count
-  under a searched proxy list is the number of matches.
+  under a searched proxy list is the number of matches. (#443)
+- Security: updated `zbus` and `zvariant` for three advisories. They are only in the Linux
+  build. (#442)
 - Added: pasting proxies now lists the lines it left out instead of dropping them without a
   word. (#440)
 - Fixed: a password such as `p@ss:99` or `p:1` at the end of `host:port:user:pass` is now read
