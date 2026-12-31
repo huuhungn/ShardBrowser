@@ -80,7 +80,9 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
   lastRuns: {},
 
   init: async () => {
-    if (get().status === "loading" || get().status === "ready") return;
+    if (get().status === "loading") return;
+    // Changes made while the page was closed reached the disk only.
+    if (get().status === "ready") return get().reload();
     set({ status: "loading" });
     try {
       const [items, lastRuns] = await Promise.all([automationList(), automationLastRuns()]);

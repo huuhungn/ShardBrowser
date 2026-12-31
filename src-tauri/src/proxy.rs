@@ -585,8 +585,13 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
     if is_curl(line) {
         return parse_curl(line);
     }
-    // Optional trailing `# country=US name=foo note=bar`.
-    let (main, comment) = match line.find('#') {
+    // Optional trailing `# country=US name=foo note=bar`. A `#` inside a word
+    // is part of it: a password may have one.
+    let comment_at = line
+        .match_indices('#')
+        .map(|(i, _)| i)
+        .find(|&i| i == 0 || line[..i].ends_with(char::is_whitespace));
+    let (main, comment) = match comment_at {
         Some(i) => (line[..i].trim(), Some(line[i + 1..].trim())),
         None => (line, None),
     };
@@ -1405,28 +1410,37 @@ fn save_history(s: &HistoryStore) -> Result<()> {
 
 /// `record_test`, but a history that cannot be written does not turn a
 /// finished test into a failed one.
-fn keep_test(proxy_id: &str, mut snap: TestSnapshot) -> TestSnapshot {
-    match record_test(proxy_id, snap.clone()) {
+fn keep_test(tested: &ProxyEntry, mut snap: TestSnapshot) -> TestSnapshot {
+    match record_test(tested, snap.clone()) {
         Ok(recorded) => recorded,
         Err(e) => {
-            eprintln!("[proxy] test result of {proxy_id} not saved: {e:#}");
+            eprintln!("[proxy] test result of {} not saved: {e:#}", tested.id);
             snap.first_seen = snap.last_seen.clone();
             snap
         }
     }
 }
 
+/// Whether the stored proxy got another address or login since `tested` was
+/// read. One that is not stored has not: the paste dialog tests before it saves.
+fn changed_since(stored: &[ProxyEntry], tested: &ProxyEntry) -> bool {
+    stored
+        .iter()
+        .any(|p| p.id == tested.id && !p.same_connection(tested))
+}
+
 /// Persist a test result; same-IP entries collapse, capped at 50 per proxy.
-fn record_test(proxy_id: &str, mut snap: TestSnapshot) -> Result<TestSnapshot> {
-    if proxy_id.is_empty() {
+/// A result of an address or login the proxy no longer has is not kept.
+fn record_test(tested: &ProxyEntry, mut snap: TestSnapshot) -> Result<TestSnapshot> {
+    let _stores = lock_stores();
+    if tested.id.is_empty() || changed_since(&read()?.proxies, tested) {
         if snap.first_seen.is_empty() {
             snap.first_seen = snap.last_seen.clone();
         }
         return Ok(snap);
     }
-    let _stores = lock_stores();
     let mut hs = read_history()?;
-    let entries = hs.by_proxy.entry(proxy_id.into()).or_default();
+    let entries = hs.by_proxy.entry(tested.id.clone()).or_default();
     if let Some(last) = entries.last_mut() {
         if !snap.ip.is_empty() && last.ip == snap.ip {
             last.last_seen = snap.last_seen.clone();
@@ -1584,11 +1598,11 @@ pub async fn full_test(entry: &ProxyEntry) -> Result<TestSnapshot> {
         attempts: tcp.attempts,
     };
 
-    let recorded = keep_test(&entry.id, snap);
+    let recorded = keep_test(entry, snap);
 
     // Backfill empty country tag on the stored entry.
     if !recorded.country_code.is_empty() {
-        if let Err(e) = fill_country(&entry.id, &recorded.country_code) {
+        if let Err(e) = fill_country(entry, &recorded.country_code) {
             eprintln!("[proxy] country of {} not saved: {e:#}", entry.id);
         }
     }
@@ -1596,10 +1610,13 @@ pub async fn full_test(entry: &ProxyEntry) -> Result<TestSnapshot> {
     Ok(recorded)
 }
 
-fn fill_country(id: &str, country: &str) -> Result<()> {
+fn fill_country(tested: &ProxyEntry, country: &str) -> Result<()> {
     let _stores = lock_stores();
     let mut s = read()?;
-    if let Some(p) = s.proxies.iter_mut().find(|p| p.id == id) {
+    if changed_since(&s.proxies, tested) {
+        return Ok(());
+    }
+    if let Some(p) = s.proxies.iter_mut().find(|p| p.id == tested.id) {
         if p.country.is_empty() || p.country == "—" {
             p.country = country.into();
             save(&s)?;
@@ -1886,11 +1903,10 @@ mod tests {
                         for i in 0..15 {
                             let mut e = entry(&format!("u{t}-{i}"), "secret");
                             e.id = format!("{t}-{i}");
-                            errors.extend(upsert(e).err().map(|e| format!("{e:#}")));
+                            errors.extend(upsert(e.clone()).err().map(|e| format!("{e:#}")));
                             errors.extend(list().err().map(|e| format!("{e:#}")));
-                            let id = format!("{t}-{i}");
                             errors.extend(
-                                record_test(&id, snap("1.1.1.1"))
+                                record_test(&e, snap("1.1.1.1"))
                                     .err()
                                     .map(|e| format!("{e:#}")),
                             );
@@ -1908,6 +1924,46 @@ mod tests {
     }
 
     #[test]
+    fn a_test_that_ends_after_an_edit_leaves_the_new_address_untested() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let old = upsert(entry("user", "secret")).unwrap();
+        let new = edit(&old.id, |p| p.host = "other.example.com".into())
+            .unwrap()
+            .unwrap();
+        let shown = keep_test(&old, snap("1.1.1.1"));
+        fill_country(&old, "VN").unwrap();
+        let (exits, country) = (latest_exits().len(), list().unwrap()[0].country.clone());
+        keep_test(&new, snap("2.2.2.2"));
+        fill_country(&new, "VN").unwrap();
+        let after = (latest_exits().len(), list().unwrap()[0].country.clone());
+        store::set_config_root(None);
+
+        assert_eq!(shown.ip, "1.1.1.1");
+        assert_eq!((exits, country.as_str()), (0, ""));
+        assert_eq!((after.0, after.1.as_str()), (1, "VN"));
+    }
+
+    #[test]
+    fn a_hash_inside_a_password_is_not_a_comment() {
+        for line in [
+            "socks5://u:pa#ss@h.example:1080",
+            "h.example:1080:u:pa#ss",
+            "h.example:1080:u:pa#ss # country=US name=box",
+        ] {
+            assert_eq!(parse_single(line).unwrap().password, "pa#ss", "{line}");
+        }
+        let noted = parse_single("h.example:1080:u:p\t#country=US").unwrap();
+        assert_eq!(
+            (noted.password.as_str(), noted.country.as_str()),
+            ("p", "US")
+        );
+    }
+
+    #[test]
     fn a_damaged_test_history_blocks_neither_a_test_nor_a_delete() {
         let _config = store::config_root_test_lock()
             .lock()
@@ -1916,7 +1972,7 @@ mod tests {
         store::set_config_root(Some(dir.path().to_path_buf()));
         let kept = upsert(entry("user", "secret")).unwrap();
         std::fs::write(history_path().unwrap(), b"{broken").unwrap();
-        let tested = keep_test(&kept.id, snap("1.1.1.1"));
+        let tested = keep_test(&kept, snap("1.1.1.1"));
         let deleted = delete(&kept.id);
         let left = list().unwrap().len();
         let bytes = std::fs::read(history_path().unwrap()).unwrap();

@@ -12,6 +12,7 @@ import { useT } from "../../shared/i18n";
 export function ProxiesPage() {
   const init = useProxy((s) => s.init);
   const reload = useProxy((s) => s.reload);
+  const refresh = useProxy((s) => s.refresh);
   const search = useProxy((s) => s.search);
   const setSearch = useProxy((s) => s.setSearch);
   const editing = useProxy((s) => s.editing);
@@ -30,7 +31,7 @@ export function ProxiesPage() {
 
   useEffect(() => { init(); }, [init]);
   // Pick up proxies/profiles added via the automation API or MCP live.
-  useStoreChanged(reload);
+  useStoreChanged(refresh);
 
   return (
     <section className="flex flex-col">

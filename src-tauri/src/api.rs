@@ -144,6 +144,16 @@ fn err(code: StatusCode, msg: impl Into<String>) -> ApiError {
     ApiError(code, msg.into())
 }
 
+/// The answer does not repeat the text: it may hold a password.
+fn read_proxy(text: &str) -> Result<crate::proxy::ProxyEntry, ApiError> {
+    crate::proxy::parse_single(text).ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "unparseable proxy: expected scheme://user:pass@host:port or host:port:user:pass",
+        )
+    })
+}
+
 fn profile_api_error(error: anyhow::Error, fallback: StatusCode) -> ApiError {
     let status = match crate::profile::profile_error_kind(&error) {
         Some(
@@ -413,12 +423,7 @@ async fn persist_created(folder_override: Option<String>, body: CreateReq) -> Ap
     if let Some(pid) = body.proxy_id.as_ref() {
         meta["proxy_id"] = json!(pid);
     } else if let Some(pstr) = body.proxy.as_ref() {
-        let entry = crate::proxy::parse_single(pstr).ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                format!("unparseable proxy: {pstr}"),
-            )
-        })?;
+        let entry = read_proxy(pstr)?;
         let stored = crate::proxy::upsert_dedup(entry)
             .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         // Best-effort full test (UDP + geo); launch re-probes UDP live anyway.
@@ -776,12 +781,7 @@ async fn create_temporary(Json(body): Json<TempReq>) -> ApiResult {
     let mut meta =
         json!({ "id": "", "folder": body.folder.unwrap_or_default(), "temporary": true });
     if let Some(pstr) = body.proxy.as_ref() {
-        let entry = crate::proxy::parse_single(pstr).ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                format!("unparseable proxy: {pstr}"),
-            )
-        })?;
+        let entry = read_proxy(pstr)?;
         meta["inline_proxy"] = serde_json::to_value(entry).unwrap_or(Value::Null);
     }
     cfg.insert("_meta".into(), meta);
@@ -980,12 +980,7 @@ async fn edit_profile(Path(id): Path<String>, Json(body): Json<EditReq>) -> ApiR
         };
         stored.meta.inline_proxy = None;
     } else if let Some(pstr) = body.proxy.as_ref() {
-        let entry = crate::proxy::parse_single(pstr).ok_or_else(|| {
-            err(
-                StatusCode::BAD_REQUEST,
-                format!("unparseable proxy: {pstr}"),
-            )
-        })?;
+        let entry = read_proxy(pstr)?;
         // A new password for the proxy this profile already uses updates that
         // proxy; it does not leave the old one behind with a stale password.
         let s = crate::proxy::upsert_for_binding(entry, stored.meta.proxy_id.as_deref())
@@ -1459,8 +1454,7 @@ struct AddProxyReq {
 /// Add proxy (deduped by endpoint); returns summary.
 async fn add_proxy(Json(body): Json<AddProxyReq>) -> ApiResult {
     let mut entry = if let Some(s) = body.proxy.as_ref() {
-        crate::proxy::parse_single(s)
-            .ok_or_else(|| err(StatusCode::BAD_REQUEST, format!("unparseable proxy: {s}")))?
+        read_proxy(s)?
     } else {
         let host = body.host.clone().ok_or_else(|| {
             err(

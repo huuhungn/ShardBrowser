@@ -84,6 +84,16 @@ function announceTested() {
     announceTimer = setTimeout(() => storeBus.emit('proxies'), 400);
 }
 
+/** The stored last test of each proxy that has one. */
+async function lastTests(proxies: ProxyEntry[]) {
+    const found: Record<string, ProxyTestSnapshot> = {};
+    await Promise.all(proxies.map(async ({ id }) => {
+        const snap = await proxyLastTest(id).catch(() => null);
+        if (snap) found[id] = snap;
+    }));
+    return found;
+}
+
 export type ProxyStore = {
 
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -112,6 +122,8 @@ export type ProxyStore = {
     init: () => Promise<void>,
     testProxy: (p: ProxyEntry) => Promise<'error' | 'ok'>,
     reload: () => Promise<void>,
+    /** `reload` and the last test of each proxy, for changes made outside this window. */
+    refresh: () => Promise<void>,
     setProxies: (proxies: ProxyEntry[]) => void,
     setSnapshots: (snapshots: Record<string, ProxyTestSnapshot>) => void,
     selectProxy: (isChecked: boolean, proxies: ProxyEntry[]) => void,
@@ -170,7 +182,9 @@ export const useProxy = create<ProxyStore>((set, get) => ({
     init: async () => {
         // One list at a time, but a failed attempt must stay retryable —
         // 'error' deliberately falls through.
-        if (get().status === 'loading' || get().status === 'ready') return;
+        if (get().status === 'loading') return;
+        // Changes made while the page was closed reached the disk only.
+        if (get().status === 'ready') return get().refresh();
         set({ status: 'loading', error: null });
         try {
             const proxies = await proxyList();
@@ -186,21 +200,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
                 storeBus.on('proxies', () => { void get().reload(); });
             }
 
-            if (proxies.length === 0) return;
-            const entries = await Promise.all(
-                proxies.map(async (p) => {
-                    try {
-                        const snap = await proxyLastTest(p.id);
-                        return [p.id, snap] as const;
-                    } catch {
-                        return [p.id, null] as const;
-                    }
-                }),
-            )
-            const next: Record<string, ProxyTestSnapshot> = {};
-            for (const [id, snap] of entries) if (snap) next[id] = snap;
-            set({ snapshots: next });
-
+            set({ snapshots: await lastTests(proxies) });
         } catch (e) {
             set({ status: 'error', error: safeUiError(e) });
         }
@@ -210,6 +210,10 @@ export const useProxy = create<ProxyStore>((set, get) => ({
             set({ proxies: await proxyList() });
             set({ profiles: await profileList() });
         } catch (e) { toast.err(safeUiError(e)); }
+    },
+    refresh: async () => {
+        await get().reload();
+        set({ snapshots: await lastTests(get().proxies) });
     },
     setProxies: (proxies: ProxyEntry[]) => set({ proxies }),
     setSnapshots: (snapshots: Record<string, ProxyTestSnapshot>) => set({ snapshots }),

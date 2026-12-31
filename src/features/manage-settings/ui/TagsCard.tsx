@@ -4,6 +4,7 @@ import { profileSetTags, useProfile } from "../../../entities/profile";
 import {
   TAG_COLORS, TagChip, cleanTag, sameTag, tagColor, tagDelete, tagRecolor, tagRename, useTags,
 } from "../../../entities/tag";
+import { useStoreChanged } from "../../../shared/hooks/useStoreChanged";
 import { toast } from "../../../shared/model/toast";
 import { safeUiError } from "../../../shared/lib/utils";
 import { useT } from "../../../shared/i18n";
@@ -22,6 +23,7 @@ export function TagsCard() {
 
   // Profiles carry the tags, so the store reloads both.
   useEffect(() => { void reloadProfiles(); }, [reloadProfiles]);
+  useStoreChanged(reloadProfiles);
 
   const run = async (work: () => Promise<unknown>) => {
     try { await work(); }

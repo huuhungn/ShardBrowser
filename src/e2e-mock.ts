@@ -330,7 +330,10 @@ type E2EWindow = Window & {
 };
 
 function updateInfo() {
-  const available = params.get("update") !== "none";
+  // "later": published while the launcher is open.
+  const available = params.get("update") === "later"
+    ? count("UpdateChecks") > 1
+    : params.get("update") !== "none";
   return {
     current: "0.1.29",
     latest: available ? "v0.1.29" : null,
@@ -351,10 +354,11 @@ function updateChannel(payload?: InvokeArgs) {
   return (payload as { onEvent?: MockUpdateChannel } | undefined)?.onEvent;
 }
 
-function count(name: string) {
+function count(name: string): number {
   const key = `e2e${name}`;
   const current = Number(document.documentElement.dataset[key] ?? 0) + 1;
   document.documentElement.dataset[key] = String(current);
+  return current;
 }
 
 function mcpStatus() {
@@ -453,7 +457,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       try {
         if (Number(params.get("profilesDelay") ?? 0) > 0) await wait(Number(params.get("profilesDelay")));
         if (profileFailures-- > 0) throw new Error("fixture profile list failed");
-        return [...profiles];
+        // A copy, as from the backend: a later change must not reach the page by itself.
+        return structuredClone(profiles);
       } finally {
         profileListsInFlight -= 1;
       }
@@ -900,6 +905,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "location_recheck":
       count("LocationRechecks");
       return null;
+    case "process_kill":
+      return false; // no child: the fixture's launches never leave a browser behind
     case "launch_cancel":
       cancelPendingLaunch?.();
       return null;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Alert, Button, Modal, ProgressBar, cn } from "@proxyshard/shardx-ui-kit";
 import { safeUiError } from "../../shared/lib/utils";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 import { ShardMini } from "../../shared/icons";
 import type { RtUpdate } from "../../shared/types";
 import { useT } from "../../shared/i18n";
@@ -24,6 +25,9 @@ type UpdateDownloadEvent =
   | { event: "started"; data: { content_length: number | null } }
   | { event: "progress"; data: { chunk_length: number } }
   | { event: "finished" };
+
+/** The launcher stays open for days, so one check at the start is not enough. */
+const RECHECK_MS = 6 * 60 * 60_000;
 
 export function UpdaterPill() {
   const t = useT();
@@ -53,6 +57,24 @@ export function UpdaterPill() {
   };
 
   useEffect(check, []);
+
+  const phaseNow = useRef(phase);
+  phaseNow.current = phase;
+  // Only finds an update: a quiet check never shows a spinner or an error.
+  useEffect(() => {
+    let last = Date.now();
+    return pollWhileVisible(() => {
+      if (phaseNow.current !== "up_to_date" || Date.now() - last < RECHECK_MS) return;
+      last = Date.now();
+      invoke<RtUpdate>("launcher_update_check")
+        .then((next) => {
+          if (!next.update_available || phaseNow.current !== "up_to_date") return;
+          setInfo(next);
+          setPhase("available");
+        })
+        .catch(() => {});
+    }, 30 * 60_000, null);
+  }, []);
 
   const busy = phase === "downloading" || phase === "installing";
 
