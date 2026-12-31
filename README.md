@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>A free, open-source anti-detect browser launcher for web scraping and multi-accounting.</strong><br>
-  Patched Chromium 156 with engine-level fingerprint spoofing, a local API, an MCP server and SDKs.
+  Patched Chromium 159 with engine-level fingerprint spoofing, a local API, an MCP server and SDKs.
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ active **p0f TCP fingerprint spoofing** at the proxy exit. This keeps the
 operating system presented by the proxy consistent with the SYN/ACK shape
 seen by websites. ShardX is the anti-detect browser stack built to use
 those capabilities. The launcher manages profiles, binds proxies and
-ships a patched **Chromium 156** build that applies fingerprint changes
+ships a patched **Chromium 159** build that applies fingerprint changes
 inside the browser engine.
 
 <p align="center">
@@ -655,7 +655,8 @@ The app does not run the server itself, and the Launcher startup entry
 keeps only its embedded API available. MCP is a stdio process your MCP
 client spawns on demand: open *Settings → MCP server → Download MCP
 server*, pick a folder, then register its `shardx-mcp` binary (it needs no
-Node.js). Full setup, env vars and tool list in
+Node.js). The same binary is a command line for scripts: `shardx-mcp tools`
+lists the tools and `shardx-mcp call <tool> key=value` runs one. Full setup, env vars and tool list in
 **[mcp/README.md](mcp/README.md)**.
 
 Minimal stdio registration:
@@ -702,7 +703,7 @@ React UI and Rust source, is available under the **MIT License**. See
 [LICENSE](LICENSE). You may use, fork, modify and distribute the launcher,
 including for commercial projects.
 
-The **browser engine** (the patched Chromium 156 binary that the
+The **browser engine** (the patched Chromium 159 binary that the
 launcher downloads from our CDN on first run) is distributed as a
 **closed-source binary**. Its source is not published in this
 repository or elsewhere, and the following are explicitly **not

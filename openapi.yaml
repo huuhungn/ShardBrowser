@@ -68,18 +68,18 @@ info:
     ## MCP server
     A companion **MCP** (Model Context Protocol) server lets an AI client
     drive the launcher through *this* API plus a profile's browser over
-    CDP. It is a separate Node process — **not** part of this HTTP API and
-    not hosted by it. Get it from the launcher (**Settings → MCP server →
-    Download MCP server**, or the sidebar "Download MCP" button), which
-    saves the source to a folder you choose; or from the repo at
-    `rust/shardx-launcher/mcp/`.
+    CDP. It is a separate program, `shardx-mcp` — **not** part of this HTTP
+    API and not hosted by it. Get it from the launcher (**Settings → MCP
+    server → Download MCP server**); its source is in `rust/app/` of the
+    repo. The same program is a command line: `shardx-mcp tools` lists every
+    tool and `shardx-mcp call <tool> key=value` runs one.
 
     Under the hood it just calls this API: configure it with
     `SHARDX_API` (this base URL) and `SHARDX_TOKEN` (the Bearer token from
     *Settings → Automation API*). It exposes:
     - **API tools** — thin wrappers over the endpoints below
       (profiles, fingerprints, proxies, folders, cookies, start/stop).
-    - **Browser tools** (patchright over CDP) — `browser_navigate`,
+    - **Browser tools** (over CDP) — `browser_navigate`,
       `browser_evaluate`, `browser_screenshot`, `browser_click`,
       `browser_fill`, tabs, waits, etc., targeting a profile started via
       `POST /profiles/{id}/start` (which returns the CDP endpoint).
@@ -107,6 +107,7 @@ tags:
   - name: Extensions
   - name: Bookmarks
   - name: Trash
+  - name: Automation
 
 paths:
   /health:
@@ -534,6 +535,100 @@ paths:
                   profile_id: { type: string }
                   stopped: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /profiles/{id}/clone:
+    post:
+      tags: [Profiles]
+      summary: Copy a profile
+      description: |
+        Without a body, makes one copy named `<name> (copy)`. With `names`,
+        makes one copy per name: all of them or none. Each copy draws its own
+        hardware and noise seeds and starts without the cookies and data of
+        the original. A copy given another proxy takes its time zone, language
+        and location from that proxy. A temporary profile cannot be copied.
+      parameters:
+        - $ref: "#/components/parameters/ProfileId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CloneProfileRequest" }
+      responses:
+        "200":
+          description: The copies, in the order of `names`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  copies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        proxy_id: { type: string, nullable: true }
+        "400":
+          description: A name that is taken or not valid, an unknown proxy, or more than 100 names.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Profile not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: A proxy already used by another profile or copy, or the profile is busy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /profiles/{id}/verification-status:
+    post:
+      tags: [Profiles]
+      summary: Report a verification page
+      description: |
+        Tells the launcher that a running profile waits for a person to pass a
+        verification page, or no longer does. The MCP server calls it.
+      parameters:
+        - $ref: "#/components/parameters/ProfileId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [required]
+              properties:
+                required: { type: boolean }
+                kind:
+                  type: string
+                  enum: [interstitial, turnstile]
+                  description: Needed when `required` is true.
+      responses:
+        "200":
+          description: The status now kept for the running profile.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile_id: { type: string }
+                  verification: { type: object, nullable: true }
+        "400":
+          description: "`kind` is missing or unknown."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The profile is not running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /profiles/{id}/stop-if-pid/{expected_pid}:
     post:
@@ -1035,7 +1130,104 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /proxies/import:
+    post:
+      tags: [Proxies]
+      summary: Add a list of proxies
+      description: |
+        Reads what the paste dialog reads: one proxy per line as
+        `scheme://user:pass@host:port`, `host:port:user:pass` or
+        `host:port@user:pass`, a port range `host:10001-10010:user:pass`, or
+        the `curl` test command of a provider. A proxy already stored is not
+        added again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportProxiesRequest" }
+      responses:
+        "200":
+          description: What the list gave.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  added: { type: integer, description: How many were not stored before. }
+                  skipped_lines:
+                    type: array
+                    items: { type: integer }
+                    description: Numbers of the lines that gave no proxy, from 1.
+                  proxies:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProxySummary" }
+                    description: Every proxy of the list, the ones already stored included.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /proxies/{id}/test:
+    post:
+      tags: [Proxies]
+      summary: Test a proxy
+      description: |
+        Connects through the proxy, measures it (UDP too for SOCKS5), looks up
+        where it exits and keeps the result in the proxy's history. A proxy
+        that does not work is a 200 whose `status` is `failed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProxyTest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /proxies/{id}:
+    patch:
+      tags: [Proxies]
+      summary: Edit a proxy
+      description: |
+        Changes only the fields sent. Profiles bound to the proxy stay bound
+        and use the new address or login from their next start. For a
+        proxy with a login, a new `host` or a change from `https` to another
+        type needs `username` and `password` in the same request. A new address or login drops the earlier test results.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditProxyRequest" }
+      responses:
+        "200":
+          description: The changed proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProxySummary" }
+        "400":
+          description: An empty host, port 0, or a new host (or leaving https) without the login.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such proxy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: An unknown field or type.
     delete:
       tags: [Proxies]
       summary: Delete a proxy
@@ -1267,6 +1459,194 @@ paths:
                   purged: { type: boolean, example: true }
                   id: { type: string, format: uuid }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /automation/projects:
+    get:
+      tags: [Automation]
+      summary: List automation projects
+      responses:
+        "200":
+          description: Every saved project, whole.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects:
+                    type: array
+                    items: { $ref: "#/components/schemas/AutomationProject" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Automation]
+      summary: Create an empty project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The new project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationProject" }
+        "400":
+          description: The name is empty or taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /automation/projects/{id}:
+    get:
+      tags: [Automation]
+      summary: Get a project
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationProject" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    put:
+      tags: [Automation]
+      summary: Save a project
+      description: Replaces the whole project (up to 16 MB). The id in the path wins over the one in the body.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationProject" }
+      responses:
+        "200":
+          description: The saved project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationProject" }
+        "400":
+          description: The project is not valid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [Automation]
+      summary: Delete a project
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  deleted: { type: boolean, example: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /automation/projects/{id}/run:
+    post:
+      tags: [Automation]
+      summary: Run a saved project
+      description: The profile must already run and have been started through this API. Answers when the run ends.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id]
+              properties:
+                profile_id: { type: string }
+                variables:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "200":
+          description: The report. A run that failed is a 200 whose `ok` is false.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationRunReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No such project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The profile is not running, has no debugging port, or runs another automation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /automation/run:
+    post:
+      tags: [Automation]
+      summary: Run a project without saving it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id, project]
+              properties:
+                profile_id: { type: string }
+                project: { $ref: "#/components/schemas/AutomationProject" }
+                variables:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutomationRunReport" }
+        "400":
+          description: The project has a block of an unknown kind.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The profile is not running, has no debugging port, or runs another automation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
 components:
   securitySchemes:
@@ -1886,6 +2266,119 @@ components:
         host: { type: string }
         port: { type: integer }
         country: { type: string, description: Informational tag (e.g. "US"). }
+        last_test:
+          type: object
+          nullable: true
+          description: Only in the answer of `GET /proxies`. Null when the proxy was never tested.
+          properties:
+            status: { type: string, nullable: true, enum: [working, unstable, failed] }
+            ip: { type: string, description: The address it exits from. }
+            country_code: { type: string }
+            tcp_ms: { type: integer, nullable: true }
+            udp_ms: { type: integer, nullable: true }
+            failure_reason:
+              type: string
+              nullable: true
+              enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error]
+            tested_at: { type: integer, description: Unix seconds. }
+
+    EditProxyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [socks5, http, https] }
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string }
+        password: { type: string }
+        name: { type: string }
+        country: { type: string }
+        notes: { type: string }
+
+    ImportProxiesRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, description: The pasted list. }
+        kind:
+          type: string
+          enum: [socks5, http, https]
+          default: socks5
+          description: The type of the lines that name none.
+
+    ProxyTest:
+      type: object
+      properties:
+        status: { type: string, enum: [working, unstable, failed] }
+        failure_reason:
+          type: string
+          nullable: true
+          enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error]
+        attempts: { type: integer }
+        tcp_ms: { type: integer, nullable: true }
+        udp_ms: { type: integer, nullable: true }
+        udp_error: { type: string, nullable: true }
+        ip: { type: string }
+        country_code: { type: string }
+        country: { type: string }
+        region: { type: string }
+        city: { type: string }
+        isp: { type: string }
+        timezone: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+        provider: { type: string, description: The service that located the exit. }
+        first_seen: { type: string, description: "`@` and Unix seconds." }
+        last_seen: { type: string, description: "`@` and Unix seconds." }
+
+    CloneProfileRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        names:
+          type: array
+          maxItems: 100
+          items: { type: string }
+        proxy_ids:
+          type: array
+          items: { type: string }
+          description: |
+            One id per name, in the same order; "" is no proxy. Left out, every
+            copy keeps the proxy of the original.
+
+    AutomationProject:
+      type: object
+      description: A flow of blocks, as the Automation page saves it.
+      additionalProperties: true
+      required: [id, name, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        notes: { type: string }
+        blocks:
+          type: array
+          items: { type: object, additionalProperties: true }
+        run: { type: object, additionalProperties: true }
+        created_at: { type: integer }
+        updated_at: { type: integer }
+
+    AutomationRunReport:
+      type: object
+      additionalProperties: true
+      properties:
+        project_id: { type: string }
+        profile_id: { type: string }
+        ok: { type: boolean }
+        passes: { type: integer }
+        steps:
+          type: array
+          items: { type: object, additionalProperties: true }
+        ms: { type: integer }
+        variables:
+          type: object
+          additionalProperties: { type: string }
+        stopped_because: { type: string, nullable: true }
 
     Cookie:
       type: object

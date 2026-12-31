@@ -13,6 +13,7 @@ mod limit;
 mod procs;
 mod redact;
 mod snapshot;
+mod tool_cli;
 mod tools;
 mod toolsets;
 
@@ -76,8 +77,24 @@ async fn main() {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    if let Some(("launcher", rest)) = args.split_first().map(|(a, rest)| (a.as_str(), rest)) {
-        std::process::exit(launcher_cli::run(rest).await);
+    if let Some((command, rest)) = args.split_first() {
+        let code = match command.as_str() {
+            "launcher" => Some(launcher_cli::run(rest).await),
+            "tools" => Some(tool_cli::tools(rest)),
+            "call" => Some(tool_cli::call(rest).await),
+            "help" | "--help" | "-h" => {
+                println!("{}", tool_cli::HELP);
+                Some(0)
+            }
+            "--version" => {
+                println!("shardx-mcp {}", *VERSION);
+                Some(0)
+            }
+            _ => None,
+        };
+        if let Some(code) = code {
+            std::process::exit(code);
+        }
     }
     let known: Vec<&str> = FROZEN_TOOLS
         .iter()
@@ -119,7 +136,7 @@ async fn main() {
                 router.handle(&raw);
             }
         });
-        http::serve(listener, port, &api.token, inbox, lines_out).await;
+        http::serve(listener, port, &api.token.bearer(), inbox, lines_out).await;
         return;
     }
 
@@ -218,35 +235,9 @@ impl Router {
         let task = self.tasks.spawn({
             let key = key.clone();
             async move {
-                let validated =
-                    tools::validate(&name, &args).and_then(|args| {
-                        match nested_refusal(&selection, &name, &args) {
-                            Some(text) => Err(text),
-                            None => Ok(args),
-                        }
-                    });
-                let result = match validated {
-                    Ok(args) => {
-                        let limit = limit::Limit::of(&name, &args);
-                        let result = if tools::RUST_TOOLS.contains(&name.as_str()) {
-                            api.run(&name, args).await
-                        } else {
-                            browser_tools::run(&api, &name, args).await
-                        };
-                        let result = redact::result(&name, result);
-                        match limit {
-                            Some(limit) => limit.apply(result),
-                            None => result,
-                        }
-                    }
-                    Err(e) => Err(e),
-                };
+                let result = run_tool(&api, &selection, &name, &args).await;
                 calls.lock().unwrap().remove(&key);
-                let _ = out.send(response(
-                    &id,
-                    "result",
-                    browser_tools::content(&name, result),
-                ));
+                let _ = out.send(response(&id, "result", result));
             }
         });
         in_flight.insert(key, task);
@@ -257,6 +248,37 @@ impl Router {
         while self.tasks.join_next().await.is_some() {}
         self.api.lifecycles_done().await;
     }
+}
+
+/// Checks the arguments of one tool, runs it and returns its MCP result.
+async fn run_tool(
+    api: &Arc<tools::Api>,
+    selection: &Selection,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Value {
+    let validated =
+        tools::validate(name, args).and_then(|args| match nested_refusal(selection, name, &args) {
+            Some(text) => Err(text),
+            None => Ok(args),
+        });
+    let result = match validated {
+        Ok(args) => {
+            let limit = limit::Limit::of(name, &args);
+            let result = if tools::RUST_TOOLS.contains(&name) {
+                api.run(name, args).await
+            } else {
+                browser_tools::run(api, name, args).await
+            };
+            let result = redact::result(name, result);
+            match limit {
+                Some(limit) => limit.apply(result),
+                None => result,
+            }
+        }
+        Err(e) => Err(e),
+    };
+    browser_tools::content(name, result)
 }
 
 #[cfg(windows)]
@@ -420,14 +442,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frozen_tools_are_the_120_in_order_and_cover_the_api_tools() {
+    fn frozen_tools_are_the_124_in_order_and_cover_the_api_tools() {
         let names: Vec<_> = FROZEN_TOOLS
             .iter()
             .map(|(_, t)| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 120);
+        assert_eq!(names.len(), 124);
         let unique: std::collections::HashSet<_> = names.iter().collect();
-        assert_eq!(unique.len(), 120);
+        assert_eq!(unique.len(), 124);
         assert!(
             FROZEN_TOOLS
                 .iter()
@@ -519,6 +541,10 @@ mod tests {
             "start_profile",
             "stop_profile",
             "add_proxy",
+            "edit_proxy",
+            "test_proxy",
+            "import_proxies",
+            "clone_profile",
             "save_tag",
             "import_cookies",
             "safe_open_url",
@@ -751,9 +777,9 @@ mod tests {
         let text = refusal(&only_tabs, &id, Some(&json!({ "name": "browser_click" }))).unwrap();
         assert!(text.contains("SHARDX_MCP_TOOLSETS") && text.contains("toolset core"));
         assert!(text.contains(r#""isError":true"#));
-        // The default offers all 120.
+        // The default offers all 124.
         let all: Value = js::parse(&reply(&Selection::all(), "tools/list", &id, None)).unwrap();
-        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), 120);
+        assert_eq!(all["result"]["tools"].as_array().unwrap().len(), 124);
     }
 
     #[test]

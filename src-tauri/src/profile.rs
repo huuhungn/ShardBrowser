@@ -964,7 +964,7 @@ pub struct CloneTarget {
 }
 
 /// Copies one profile under each given name and proxy: all of them or none.
-pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<usize> {
+pub fn clone_many(id: &str, targets: Vec<CloneTarget>) -> Result<Vec<ProfileMeta>> {
     let source = load_raw(id)?;
     let model = mac_model(&source);
     clone_many_with(source, targets, |src, name| save_clone(src, name, &model))
@@ -1008,7 +1008,7 @@ fn clone_many_with(
     source: StoredProfile,
     targets: Vec<CloneTarget>,
     save: impl Fn(StoredProfile, String) -> Result<ProfileMeta>,
-) -> Result<usize> {
+) -> Result<Vec<ProfileMeta>> {
     let records = strict_profile_records()?;
     ensure_proxies_unused(&records, &source, &targets)?;
     let existing = names_of(&records);
@@ -1016,7 +1016,7 @@ fn clone_many_with(
     for target in &targets {
         reserve_batch_name(&existing, &mut names, &target.name)?;
     }
-    let mut made: Vec<String> = Vec::with_capacity(targets.len());
+    let mut made: Vec<ProfileMeta> = Vec::with_capacity(targets.len());
     for (name, target) in names.into_iter().zip(targets) {
         let mut src = source.clone();
         // The API may have stored "no proxy" as an empty id.
@@ -1026,9 +1026,9 @@ fn clone_many_with(
         }
         src.meta.proxy_id = target.proxy_id;
         match save(src, name) {
-            Ok(copy) => made.push(copy.id),
+            Ok(copy) => made.push(copy),
             Err(error) => {
-                for id in &made {
+                for ProfileMeta { id, .. } in &made {
                     if let Err(e) = path_for(id).and_then(|path| Ok(fs::remove_file(path)?)) {
                         eprintln!("[profile] copy {id} of a failed batch is left behind: {e:#}");
                     }
@@ -1037,7 +1037,7 @@ fn clone_many_with(
             }
         }
     }
-    Ok(made.len())
+    Ok(made)
 }
 
 fn save_clone(mut src: StoredProfile, clone_name: String, model: &str) -> Result<ProfileMeta> {
@@ -1873,7 +1873,7 @@ mod tests {
                 name: format!("copy of {id}"),
                 proxy_id: None,
             }];
-            assert_eq!(clone_many(&id, batch).unwrap(), 1);
+            assert_eq!(clone_many(&id, batch).unwrap().len(), 1);
             clone_profile(&id).unwrap();
             list_all()
                 .unwrap()
@@ -1944,8 +1944,8 @@ mod tests {
             assert!(error.contains("profile.copiesProxyTaken"), "{error}");
         }
         assert_eq!(list_all().unwrap().len(), 1);
-        assert_eq!(copy(&["free", "other-session"]).unwrap(), 2);
-        assert_eq!(copy(&["own", "own"]).unwrap(), 2);
+        assert_eq!(copy(&["free", "other-session"]).unwrap().len(), 2);
+        assert_eq!(copy(&["own", "own"]).unwrap().len(), 2);
     }
 
     #[test]
@@ -2003,7 +2003,7 @@ mod tests {
         }
 
         let batch = vec![target("Shop 1", Some("p1")), target("Shop 2", None)];
-        assert_eq!(clone_many(&id, batch).unwrap(), 2);
+        assert_eq!(clone_many(&id, batch).unwrap().len(), 2);
         let all = list_all().unwrap();
         let copy = |name: &str| all.iter().find(|p| p.name == name).unwrap();
         assert_eq!(copy("Shop 1").proxy_id.as_deref(), Some("p1"));

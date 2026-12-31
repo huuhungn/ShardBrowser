@@ -80,11 +80,39 @@ pub async fn run(args: &[String]) -> i32 {
     }
 }
 
-async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, String> {
+/// What proves a request to the launcher.
+#[derive(Clone)]
+pub enum Credential {
+    /// Sent as it is; empty is none.
+    Token(String),
+    /// The launcher's API secret: each request gets a token of its own.
+    Secret(String),
+}
+
+impl Default for Credential {
+    fn default() -> Self {
+        Credential::Token(String::new())
+    }
+}
+
+impl Credential {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Credential::Token(token) if token.is_empty())
+    }
+
+    pub fn bearer(&self) -> String {
+        match self {
+            Credential::Token(token) => token.clone(),
+            Credential::Secret(secret) => mint(secret, now()),
+        }
+    }
+}
+
+/// Where the launcher listens, and the credential for it when `auth` asks for one: from the
+/// environment, else from the launcher's settings.json.
+pub fn connection(auth: bool) -> Result<(String, Credential), String> {
     let env = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (api, env_token) = (env("SHARDX_API"), env("SHARDX_TOKEN"));
-    let auth = command != "health";
-
     // settings.json is read only for what the environment does not already give.
     let settings = if api.is_none() || (auth && env_token.is_none()) {
         let path = format!(
@@ -114,13 +142,19 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
         None => format!("http://127.0.0.1:{port}"),
     };
     let token = match (auth, env_token, &settings) {
-        (false, ..) => None,
-        (true, Some(token), _) => Some(token),
-        (true, None, Some(s)) if !s.secret.is_empty() => Some(mint(&s.secret, now())),
+        (false, ..) => Credential::default(),
+        (true, Some(token), _) => Credential::Token(token),
+        (true, None, Some(s)) if !s.secret.is_empty() => Credential::Secret(s.secret.clone()),
         _ => {
             return Err("settings.json has no api_secret yet (start the Launcher once so it generates one, or set SHARDX_TOKEN)".to_owned());
         }
     };
+
+    Ok((base, token))
+}
+
+async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, String> {
+    let (base, token) = connection(command != "health")?;
 
     // URL parsing resolves an id of "." or ".." away, which would name another route.
     if matches!(id, "." | "..") {
@@ -162,8 +196,8 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
         .build()
         .map_err(|e| e.to_string())?;
     let mut req = client.request(method, format!("{base}{path}"));
-    if let Some(token) = token {
-        req = req.header("Authorization", format!("Bearer {token}"));
+    if !token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", token.bearer()));
     }
     let res = req.send().await.map_err(failed)?;
     let status = res.status();
@@ -223,7 +257,7 @@ fn summary(command: &str, id: &str, reply: &Value) -> String {
 }
 
 /// Control characters out, so a crafted profile name cannot drive the terminal.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.replace(char::is_control, "?")
 }
 

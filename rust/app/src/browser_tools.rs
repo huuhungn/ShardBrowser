@@ -2586,7 +2586,7 @@ mod tests {
         });
         let api = Api {
             base,
-            token: String::new(),
+            token: Default::default(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             lifecycles: Arc::default(),
         };

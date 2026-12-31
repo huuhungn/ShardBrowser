@@ -170,6 +170,25 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     Ok(entry)
 }
 
+/// Changes one stored proxy under the store lock, so a test that ends meanwhile
+/// does not lose its country. `None` when there is no such proxy. Tests of
+/// another address or login say nothing about the new one, so they go.
+pub fn edit(id: &str, change: impl FnOnce(&mut ProxyEntry)) -> Result<Option<ProxyEntry>> {
+    let _stores = lock_stores();
+    let mut s = read()?;
+    let Some(slot) = s.proxies.iter_mut().find(|p| p.id == id) else {
+        return Ok(None);
+    };
+    let before = slot.clone();
+    change(slot);
+    let edited = slot.clone();
+    save(&s)?;
+    if !edited.same_connection(&before) {
+        forget_tests(id);
+    }
+    Ok(Some(edited))
+}
+
 /// Upsert that reuses an entry with the same connection tuple.
 pub fn upsert_dedup(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     let _stores = lock_stores();
@@ -233,8 +252,14 @@ pub fn delete(id: &str) -> Result<()> {
     let mut s = read()?;
     s.proxies.retain(|p| p.id != id);
     save(&s)?;
-    // Also wipe persisted test history. The proxy is gone by now, so a history
-    // that cannot be changed is no reason to report a failed delete.
+    forget_tests(id);
+    Ok(())
+}
+
+/// Wipes the test history of a proxy, for a caller that holds `lock_stores` and
+/// has saved its change: a history that cannot be written is no reason to
+/// report that change as failed.
+fn forget_tests(id: &str) {
     let wiped = read_history().and_then(|mut hs| match hs.by_proxy.remove(id) {
         Some(_) => save_history(&hs),
         None => Ok(()),
@@ -242,7 +267,6 @@ pub fn delete(id: &str) -> Result<()> {
     if let Err(e) = wiped {
         eprintln!("[proxy] test history of {id} kept: {e:#}");
     }
-    Ok(())
 }
 
 pub fn get(id: &str) -> Result<Option<ProxyEntry>> {
@@ -1468,6 +1492,15 @@ pub fn latest_exits() -> std::collections::HashMap<String, LatestExit> {
                 },
             ))
         })
+        .collect()
+}
+
+/// Proxy id -> its latest test, one history read for all of them.
+pub fn latest_tests() -> HashMap<String, TestSnapshot> {
+    let by_proxy = load_history().map(|hs| hs.by_proxy).unwrap_or_default();
+    by_proxy
+        .into_iter()
+        .filter_map(|(id, mut snaps)| Some((id, snaps.pop()?)))
         .collect()
 }
 

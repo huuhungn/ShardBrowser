@@ -815,6 +815,96 @@ async fn delete_profile(Path(id): Path<String>) -> ApiResult {
     Ok(Json(json!({ "deleted": true, "id": id, "trashed": true })))
 }
 
+/// The most copies one request makes, as in the "Make several copies" dialog.
+const MAX_COPIES: usize = 100;
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct CloneReq {
+    /// One copy per name; none makes one copy named "<name> (copy)".
+    names: Vec<String>,
+    /// The proxy of each copy, in the order of `names`; "" is no proxy.
+    /// Left out, every copy keeps the proxy of the original.
+    proxy_ids: Option<Vec<String>>,
+}
+
+/// Copies a profile. Each copy draws its own hardware and noise seeds, and
+/// starts without the cookies and the data of the original.
+async fn clone_profile_ep(Path(id): Path<String>, body: axum::body::Bytes) -> ApiResult {
+    let bad = |msg: String| err(StatusCode::BAD_REQUEST, msg);
+    // The body is optional, but a wrong one must not count as none.
+    let CloneReq { names, proxy_ids } = if body.is_empty() {
+        CloneReq::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| bad(format!("invalid body: {e}")))?
+    };
+    if names.len() > MAX_COPIES {
+        return Err(bad(format!(
+            "at most {MAX_COPIES} copies in one request, got {}",
+            names.len()
+        )));
+    }
+    if proxy_ids.as_ref().is_some_and(|p| p.len() != names.len()) {
+        return Err(bad("`proxy_ids` needs one id per name".into()));
+    }
+    // Each copy is a write to disk.
+    let made = tokio::task::spawn_blocking(move || {
+        let source =
+            crate::profile::load_raw(&id).map_err(|e| err(StatusCode::NOT_FOUND, e.to_string()))?;
+        let _claim = crate::profile::begin_clone_mutation(&id)
+            .map_err(|e| profile_api_error(e, StatusCode::INTERNAL_SERVER_ERROR))?;
+        // Its copies would be hidden and deleted with their browser, as it is.
+        if source.meta.temporary {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "a temporary profile cannot be copied",
+            ));
+        }
+        if names.is_empty() {
+            return crate::profile::clone_profile(&id)
+                .map(|copy| vec![copy])
+                .map_err(|e| profile_api_error(e, StatusCode::INTERNAL_SERVER_ERROR));
+        }
+        if let Some(wanted) = &proxy_ids {
+            let known = crate::proxy::list()
+                .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            let missing = wanted
+                .iter()
+                .find(|w| !w.is_empty() && !known.iter().any(|p| p.id == **w));
+            if let Some(id) = missing {
+                return Err(err(StatusCode::BAD_REQUEST, format!("no such proxy: {id}")));
+            }
+        }
+        let own = source.meta.proxy_id.unwrap_or_default();
+        let proxies = proxy_ids.unwrap_or_else(|| vec![own; names.len()]);
+        let targets = names
+            .into_iter()
+            .zip(proxies)
+            .map(|(name, proxy)| crate::profile::CloneTarget {
+                name,
+                proxy_id: (!proxy.is_empty()).then_some(proxy),
+            })
+            .collect();
+        crate::profile::clone_many(&id, targets).map_err(|e| {
+            let taken = crate::errcode::has_code(&e.to_string(), "profile.copiesProxyTaken");
+            let fallback = if taken {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            profile_api_error(e, fallback)
+        })
+    })
+    .await
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    crate::notify_store_changed("profiles");
+    let copies: Vec<Value> = made
+        .into_iter()
+        .map(|c| json!({ "id": c.id, "name": c.name, "proxy_id": c.proxy_id }))
+        .collect();
+    Ok(Json(json!({ "copies": copies })))
+}
+
 #[derive(Deserialize)]
 struct EditReq {
     name: Option<String>,
@@ -1411,13 +1501,130 @@ async fn add_proxy(Json(body): Json<AddProxyReq>) -> ApiResult {
     let stored = crate::proxy::upsert_dedup(entry)
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     crate::notify_store_changed("proxies");
+    Ok(Json(proxy_summary(&stored)))
+}
+
+/// A stored proxy as this API shows it: never its login.
+fn proxy_summary(p: &crate::proxy::ProxyEntry) -> Value {
+    json!({
+        "id": p.id,
+        "name": p.name,
+        "kind": p.kind,
+        "host": p.host,
+        "port": p.port,
+        "country": p.country,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditProxyReq {
+    kind: Option<crate::proxy::ProxyKind>,
+    host: Option<String>,
+    port: Option<u16>,
+    username: Option<String>,
+    password: Option<String>,
+    name: Option<String>,
+    country: Option<String>,
+    notes: Option<String>,
+}
+
+/// Edit proxy; only provided fields change. Profiles bound to it stay bound.
+async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> ApiResult {
+    if body.host.as_ref().is_some_and(|h| h.trim().is_empty()) || body.port == Some(0) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "`host` and `port` cannot be empty",
+        ));
+    }
+    let mut login_needed = false;
+    let edited = crate::proxy::edit(&id, |p| {
+        // This API never shows a stored login, so it must not send one to a
+        // host of the caller's choice either, nor in the clear when it was
+        // encrypted. Another port of the same host is how providers rotate.
+        let host = body.host.map(|h| h.trim().to_owned());
+        let https = crate::proxy::ProxyKind::Https;
+        let moved = host.as_ref().is_some_and(|h| *h != p.host)
+            || (p.kind == https && body.kind.as_ref().is_some_and(|k| *k != https));
+        let has_login = !p.username.is_empty() || !p.password.is_empty();
+        if moved && has_login && (body.username.is_none() || body.password.is_none()) {
+            login_needed = true;
+            return;
+        }
+        let before = p.clone();
+        let set = |slot: &mut String, new: Option<String>| {
+            if let Some(new) = new {
+                *slot = new;
+            }
+        };
+        p.kind = body.kind.unwrap_or(p.kind.clone());
+        p.port = body.port.unwrap_or(p.port);
+        set(&mut p.host, host);
+        set(&mut p.username, body.username);
+        set(&mut p.password, body.password);
+        set(&mut p.name, body.name);
+        if !p.same_connection(&before) {
+            // The next test fills it in again.
+            p.country.clear();
+        }
+        set(&mut p.country, body.country);
+        set(&mut p.notes, body.notes);
+    })
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("no such proxy: {id}")))?;
+    if login_needed {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "a new `host`, or leaving https, needs `username` and `password` too: the stored login is not sent there",
+        ));
+    }
+    crate::notify_store_changed("proxies");
+    Ok(Json(proxy_summary(&edited)))
+}
+
+/// Test a stored proxy (TCP, UDP for SOCKS5, exit location) and keep the result
+/// in its history, like the Test button. A proxy that fails is a 200 whose
+/// `status` is `failed`.
+async fn test_proxy(Path(id): Path<String>) -> ApiResult {
+    let internal = |e: anyhow::Error| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let entry = crate::proxy::get(&id)
+        .map_err(internal)?
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("no such proxy: {id}")))?;
+    let mut tested = crate::proxy::full_test(&entry).await.map_err(internal)?;
+    tested.udp_error = tested
+        .udp_error
+        .map(|e| crate::errcode::resolve_to_english(&e));
+    crate::notify_store_changed("proxies");
+    Ok(Json(serde_json::to_value(tested).unwrap_or(Value::Null)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportProxiesReq {
+    /// What a provider hands out: one proxy per line in any format the paste
+    /// dialog reads.
+    text: String,
+    /// The type of the lines that name none (default socks5).
+    kind: Option<crate::proxy::ProxyKind>,
+}
+
+/// Add every proxy of a pasted list; one already stored is not added again.
+async fn import_proxies(Json(body): Json<ImportProxiesReq>) -> ApiResult {
+    let internal = |e: anyhow::Error| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let kind = body.kind.unwrap_or(crate::proxy::ProxyKind::Socks5);
+    let (parsed, skipped) = crate::proxy::parse_bulk(&body.text, kind);
+    let added = crate::proxy::bulk_save(parsed.clone()).map_err(internal)?;
+    let proxies: Vec<Value> = crate::proxy::list()
+        .map_err(internal)?
+        .iter()
+        .filter(|stored| parsed.iter().any(|p| p.same_connection(stored)))
+        .map(proxy_summary)
+        .collect();
+    crate::notify_store_changed("proxies");
     Ok(Json(json!({
-        "id": stored.id,
-        "name": stored.name,
-        "kind": stored.kind,
-        "host": stored.host,
-        "port": stored.port,
-        "country": stored.country,
+        "added": added,
+        "skipped_lines": skipped,
+        "proxies": proxies,
     })))
 }
 
@@ -1430,18 +1637,23 @@ async fn delete_proxy(Path(id): Path<String>) -> ApiResult {
 async fn list_proxies() -> ApiResult {
     let list =
         crate::proxy::list().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    // Credentials never exposed over API.
+    let tests = crate::proxy::latest_tests();
     let out: Vec<Value> = list
-        .into_iter()
+        .iter()
         .map(|p| {
-            json!({
-                "id": p.id,
-                "name": p.name,
-                "kind": p.kind,
-                "host": p.host,
-                "port": p.port,
-                "country": p.country,
-            })
+            let mut summary = proxy_summary(p);
+            summary["last_test"] = tests.get(&p.id).map_or(Value::Null, |t| {
+                json!({
+                    "status": t.status,
+                    "ip": t.ip,
+                    "country_code": t.country_code,
+                    "tcp_ms": t.tcp_ms,
+                    "udp_ms": t.udp_ms,
+                    "failure_reason": t.failure_reason,
+                    "tested_at": crate::last_launch::stamp(&t.last_seen),
+                })
+            });
+            summary
         })
         .collect();
     Ok(Json(json!(out)))
@@ -1740,6 +1952,7 @@ fn router() -> Router {
             "/profiles/:id",
             get(get_profile).patch(edit_profile).delete(delete_profile),
         )
+        .route("/profiles/:id/clone", post(clone_profile_ep))
         .route("/profiles/:id/start", post(start_profile))
         .route("/profiles/:id/stop", post(stop_profile))
         .route(
@@ -1773,7 +1986,9 @@ fn router() -> Router {
         .route("/running", get(list_running))
         .route("/startup", get(get_startup).put(configure_startup))
         .route("/proxies", get(list_proxies).post(add_proxy))
-        .route("/proxies/:id", delete(delete_proxy))
+        .route("/proxies/import", post(import_proxies))
+        .route("/proxies/:id", patch(edit_proxy).delete(delete_proxy))
+        .route("/proxies/:id/test", post(test_proxy))
         .route("/extensions", get(list_extensions).post(add_extension))
         .route("/extensions/:id", delete(delete_extension))
         .route("/bookmarks", get(list_bookmarks).post(save_bookmark))
@@ -2873,5 +3088,223 @@ mod profile_proxy_password_tests {
             .await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
         }
+    }
+}
+
+#[cfg(test)]
+mod clone_and_proxy_endpoint_tests {
+    #![allow(clippy::await_holding_lock)]
+
+    use super::automation_endpoint_tests::{authed, scratch_store, send};
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn a_pasted_list_is_imported_once_and_names_the_lines_it_left_out() {
+        let (_store, token, _lock) = scratch_store();
+        let text = "gate.example:1080:user:pass\nnot a proxy\nhttp://u:p@other.example:8080";
+        let import = |text: &str| {
+            let body = json!({ "text": text });
+            send(authed("POST", "/proxies/import", &token, body))
+        };
+        let (status, first) = import(text).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["added"], 2);
+        assert_eq!(first["skipped_lines"], json!([2]));
+        assert_eq!(first["proxies"].as_array().unwrap().len(), 2);
+        assert!(!first.to_string().contains("pass"), "{first}");
+
+        // The second time nothing is added, and the ids still come back.
+        let (_, again) = import(text).await;
+        assert_eq!(again["added"], 0);
+        assert_eq!(again["proxies"], first["proxies"]);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_edit_changes_only_what_it_names() {
+        let (_store, token, _lock) = scratch_store();
+        let line = json!({ "proxy": "socks5://user:old@gate.example:1080", "name": "Gate" });
+        let (_, added) = send(authed("POST", "/proxies", &token, line)).await;
+        let path = format!("/proxies/{}", added["id"].as_str().unwrap());
+
+        let change = json!({ "password": "new", "port": 1081 });
+        let (status, edited) = send(authed("PATCH", &path, &token, change)).await;
+        assert_eq!(status, StatusCode::OK, "{edited}");
+        assert_eq!(edited["port"], 1081);
+        assert_eq!(edited["name"], "Gate");
+        assert!(edited.get("password").is_none());
+        let stored = crate::proxy::list().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            (stored[0].username.as_str(), stored[0].password.as_str()),
+            ("user", "new")
+        );
+
+        for refused in [
+            json!({ "host": " " }),
+            json!({ "port": 0 }),
+            // The stored login would go to a host the caller picked.
+            json!({ "host": "evil.example" }),
+            json!({ "host": "evil.example", "username": "user" }),
+        ] {
+            let (status, body) = send(authed("PATCH", &path, &token, refused)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        }
+        assert_eq!(crate::proxy::list().unwrap()[0].host, "gate.example");
+        let (_, _) = send(authed("PATCH", &path, &token, json!({ "kind": "https" }))).await;
+        let (status, body) = send(authed("PATCH", &path, &token, json!({ "kind": "http" }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let moved = json!({ "host": "new.example", "username": "u", "password": "p" });
+        let (status, body) = send(authed("PATCH", &path, &token, moved)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // A type the launcher cannot use, and a field it does not have.
+        for refused in [json!({ "kind": "socks4" }), json!({ "pasword": "x" })] {
+            let (status, body) = send(authed("PATCH", &path, &token, refused)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        }
+        let (status, _) = send(authed("PATCH", "/proxies/gone", &token, json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send(authed("POST", "/proxies/gone/test", &token, json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_failed_proxy_test_is_an_answer_and_shows_in_the_list() {
+        let (_store, token, _lock) = scratch_store();
+        // A port that was free a moment ago refuses the connection.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let proxy = json!({ "proxy": format!("http://127.0.0.1:{port}") });
+        let (_, added) = send(authed("POST", "/proxies", &token, proxy)).await;
+        let (_, list) = send(authed("GET", "/proxies", &token, Value::Null)).await;
+        assert_eq!(list[0]["last_test"], Value::Null);
+
+        let path = format!("/proxies/{}/test", added["id"].as_str().unwrap());
+        let (status, tested) = send(authed("POST", &path, &token, Value::Null)).await;
+        assert_eq!(status, StatusCode::OK, "{tested}");
+        assert_eq!(tested["status"], "failed");
+        let (_, list) = send(authed("GET", "/proxies", &token, Value::Null)).await;
+        assert_eq!(list[0]["last_test"]["status"], "failed");
+        assert!(list[0]["last_test"]["tested_at"].as_u64().unwrap() > 0);
+
+        // The result stays through a new name, not through a new address.
+        let edit = path.trim_end_matches("/test");
+        for (change, kept) in [
+            (json!({ "name": "Gate" }), true),
+            (json!({ "port": 9 }), false),
+        ] {
+            let (status, _) = send(authed("PATCH", edit, &token, change)).await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, list) = send(authed("GET", "/proxies", &token, Value::Null)).await;
+            assert_eq!(list[0]["last_test"].is_object(), kept);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_profile_is_copied_once_or_once_per_name() {
+        let (_store, token, _lock) = scratch_store();
+        let mut stored: crate::profile::StoredProfile =
+            serde_json::from_value(json!({ "name": "Shop" })).unwrap();
+        crate::profile::save_raw(&mut stored).unwrap();
+        let path = format!("/profiles/{}/clone", stored.meta.id);
+        let (_, proxy) = send(authed(
+            "POST",
+            "/proxies",
+            &token,
+            json!({ "proxy": "gate.example:1080" }),
+        ))
+        .await;
+        let proxy = proxy["id"].as_str().unwrap();
+
+        let bare = axum::http::Request::builder()
+            .method("POST")
+            .uri(&path)
+            .header("authorization", format!("Bearer {token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let (status, one) = send(bare).await;
+        assert_eq!(status, StatusCode::OK, "{one}");
+        assert_eq!(one["copies"][0]["name"], "Shop (copy)");
+
+        let two = json!({ "names": ["Shop 1", "Shop 2"], "proxy_ids": [proxy, ""] });
+        let (status, two) = send(authed("POST", &path, &token, two)).await;
+        assert_eq!(status, StatusCode::OK, "{two}");
+        assert_eq!(two["copies"][0]["proxy_id"], proxy);
+        assert_eq!(two["copies"][1]["proxy_id"], Value::Null);
+
+        let many: Vec<String> = (0..101).map(|n| format!("Many {n}")).collect();
+        for (body, expected) in [
+            (json!({ "names": ["Shop 1"] }), StatusCode::BAD_REQUEST),
+            (json!({ "names": "Shop 3" }), StatusCode::BAD_REQUEST),
+            (json!({ "names": many }), StatusCode::BAD_REQUEST),
+            (
+                json!({ "names": ["Shop 3"], "proxy_ids": [] }),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({ "names": ["Shop 3"], "proxy_ids": ["gone"] }),
+                StatusCode::BAD_REQUEST,
+            ),
+            // Shop 1 has that proxy already.
+            (
+                json!({ "names": ["Shop 3"], "proxy_ids": [proxy] }),
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            let (status, answer) = send(authed("POST", &path, &token, body)).await;
+            assert_eq!(status, expected, "{answer}");
+        }
+        assert_eq!(crate::profile::list_all().unwrap().len(), 4);
+        stored.meta.temporary = true;
+        crate::profile::save_raw(&mut stored).unwrap();
+        let (status, body) = send(authed("POST", &path, &token, json!({}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, _) = send(authed("POST", "/profiles/gone/clone", &token, json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// Every route of `router()` is in openapi.yaml with its methods, and the other way round.
+    #[test]
+    fn the_openapi_file_lists_exactly_the_mounted_routes() {
+        use std::collections::BTreeSet;
+        const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+        let source = include_str!("api.rs").replace("\r\n", "\n");
+        let start = source.find("fn router() -> Router {").unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        let mut mounted = BTreeSet::new();
+        for route in body.split(".route(").skip(1) {
+            let path = route.split('"').nth(1).unwrap();
+            let path: Vec<String> = path
+                .split('/')
+                .map(|seg| match seg.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => seg.to_owned(),
+                })
+                .collect();
+            for method in METHODS {
+                if route.contains(&format!("{method}(")) {
+                    mounted.insert(format!("{method} {}", path.join("/")));
+                }
+            }
+        }
+        let mut documented = BTreeSet::new();
+        let mut path = "";
+        for line in include_str!("../../openapi.yaml").lines() {
+            if let Some(p) = line.strip_prefix("  /") {
+                path = p.trim_end_matches(':');
+            } else if !line.starts_with(' ') && !line.is_empty() {
+                path = "";
+            } else if let Some(method) = line
+                .strip_prefix("    ")
+                .and_then(|l| l.strip_suffix(':'))
+                .filter(|m| METHODS.contains(m) && !path.is_empty())
+            {
+                documented.insert(format!("{method} /{path}"));
+            }
+        }
+        assert!(mounted.len() > 40, "{mounted:?}");
+        assert_eq!(mounted, documented);
     }
 }
