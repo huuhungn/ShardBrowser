@@ -739,6 +739,11 @@ export const useProfile = create<ProfileStore>((set, get) => ({
 
   bulkLaunch: async () => {
     const { selected, running } = get();
+    // More than a page of the table: one stray click would open them all.
+    if (selected.size > 20 && (await confirmModal({
+      title: t("profile.launchProfiles"),
+      message: t("profile.launchAskMany", { n: selected.size }),
+    })) !== true) return;
     const failures: string[] = [];
     for (const id of selected) {
       if (running[id]) continue;

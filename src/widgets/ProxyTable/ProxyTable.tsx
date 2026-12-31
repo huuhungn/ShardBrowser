@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
 import { RouteIcon } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
+import { SelectAllStrip } from "../../shared/ui/SelectAllStrip";
 import { SortHeading } from "../../shared/ui/SortHeading";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import { useProxy, useVisibleProxies, useProfileCountByProxy, type ProxySortKey } from "../../entities/proxy";
@@ -13,7 +14,6 @@ const PROXY_PAGE_SIZE = 20;
 
 export function ProxyTable() {
   const t = useT();
-  const totalProxies = useProxy((s) => s.proxies.length);
   const selectProxy = useProxy((s) => s.selectProxy);
   const proxySel = useProxy((s) => s.proxySel);
   const search = useProxy((s) => s.search);
@@ -71,6 +71,9 @@ export function ProxyTable() {
           {heading("test", t("proxyTable.testResult"))}
           <div></div>
         </div>
+        {allPageSelected && visible.some((p) => !proxySel.has(p.id)) && (
+          <SelectAllStrip onPage={pagedProxies.length} total={visible.length} onSelectAll={() => selectProxy(true, visible)} />
+        )}
         {pagedProxies.map((p) => (
           <ProxyRow
             key={p.id}
@@ -108,7 +111,7 @@ export function ProxyTable() {
             totalPages={proxyPageCount}
             asLinks={false}
             onPageChange={setProxyPage}
-            infoLabel={(p, total) => t("proxyTable.pageInfo", { p, total, n: totalProxies })}
+            infoLabel={(p, total) => t("proxyTable.pageInfo", { p, total, n: visible.length })}
           />
         </div>
       )}

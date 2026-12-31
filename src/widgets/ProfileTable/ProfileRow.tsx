@@ -252,18 +252,21 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
               >
                 {proxy.kind.toUpperCase()}
               </Badge>
-              <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-                {exitCc && (
-                  <span
-                    className="flex items-center gap-1.5"
-                    data-testid="row-exit-country"
-                    title={p.exit ? t("profileTable.exitIp", { ip: p.exit.ip }) : undefined}
-                  >
-                    <CountryFlag cc={exitCc} />
-                    <span className="inline-block rounded-4 bg-bg-weak-50 px-1.5 py-0.5 text-[10.5px] font-bold tracking-[0.5px] text-text-sub-600">{exitCc}</span>
-                  </span>
-                )}
-                <span className="mono small min-w-0 truncate text-text-sub-600" title={`${proxy.host}:${proxy.port}`}>{proxy.host}:{proxy.port}</span>
+              {/* The badge drops to a second line before it may cut the address. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 overflow-hidden">
+                <span className="flex min-w-0 max-w-full items-center gap-1.5">
+                  {exitCc && (
+                    <span
+                      className="flex items-center gap-1.5"
+                      data-testid="row-exit-country"
+                      title={p.exit ? t("profileTable.exitIp", { ip: p.exit.ip }) : undefined}
+                    >
+                      <CountryFlag cc={exitCc} />
+                      <span className="inline-block rounded-4 bg-bg-weak-50 px-1.5 py-0.5 text-[10.5px] font-bold tracking-[0.5px] text-text-sub-600">{exitCc}</span>
+                    </span>
+                  )}
+                  <span className="mono small min-w-0 truncate text-text-sub-600" title={`${proxy.host}:${proxy.port}`}>{proxy.host}:{proxy.port}</span>
+                </span>
                 {sharedWith && (
                   <Badge
                     color="warning"

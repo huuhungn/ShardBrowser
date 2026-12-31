@@ -136,8 +136,13 @@ const realDataProfiles: Profile[] = [
     ...fixtureProfiles[1], id: `real-${i}`, name: `Shop ${i + 1}`, folder: `Client ${i + 1}`,
   })),
 ];
+// "many-profiles": a big library, for paging, selecting all of it and speed.
+const manyProfiles: Profile[] = Array.from({ length: 1_000 }, (_, i): Profile => ({
+  ...fixtureProfiles[1], id: `many-${i}`, name: `Store ${i + 1}`, folder: i % 4 ? "Main" : "Spare",
+}));
 const profiles = scenario === "profiles-empty" ? []
   : scenario === "real-data" ? realDataProfiles
+  : scenario === "many-profiles" ? manyProfiles
   : scenario === "proxy-ux" ? proxyUxProfiles
     : fixtureProfiles;
 

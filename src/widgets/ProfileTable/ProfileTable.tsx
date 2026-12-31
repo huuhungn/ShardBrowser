@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
 import { ShardLogo } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
+import { SelectAllStrip } from "../../shared/ui/SelectAllStrip";
 import { SortHeading } from "../../shared/ui/SortHeading";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import {
@@ -109,6 +110,9 @@ export function ProfileTable() {
           {heading("lastRun", t("profileTable.lastRun"), "head-lastrun")}
           <div></div>
         </div>
+        {allPageSelected && visible.some((p) => !selected.has(p.id)) && (
+          <SelectAllStrip onPage={paged.length} total={visible.length} onSelectAll={() => selectProfiles(true, visible)} />
+        )}
         {expanded === "__new__" && (
           <div className="row-expanded row-new relative border-t border-stroke-soft-200 first:border-t-0">
             <ProfileInlineEditor />

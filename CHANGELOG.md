@@ -9,6 +9,12 @@
   `shardx-mcp tools` lists them and `shardx-mcp call <tool> key=value` runs one.
 - Fixed: `openapi.yaml` was missing the automation and verification endpoints. A test now keeps it
   equal to the API.
+- Added: with every row of a page ticked, the profile and proxy tables offer to select the rows of
+  all pages. Launching more than 20 profiles at once now asks first.
+- Fixed: rounded corners, warning and error backgrounds and some icon colors were missing across the
+  launcher, because their styles did not exist.
+- Fixed: the "duplicate IP" badge no longer cuts the proxy address next to it, and the count
+  under a searched proxy list is the number of matches.
 - Added: pasting proxies now lists the lines it left out instead of dropping them without a
   word. (#440)
 - Fixed: a password such as `p@ss:99` or `p:1` at the end of `host:port:user:pass` is now read
