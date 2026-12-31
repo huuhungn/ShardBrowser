@@ -895,7 +895,15 @@ impl Api {
                 .as_object()
                 .and_then(|o| o.get("error"))
                 .filter(|e| truthy(Some(e)));
-            let msg = error.map_or_else(|| format!("HTTP {status}"), |e| js::string(Some(e)));
+            let msg = match (error, &data) {
+                (Some(e), _) => js::string(Some(e)),
+                // A body the launcher could not read: its answer is plain text.
+                (None, Value::String(why)) if !why.is_empty() => {
+                    let why: String = why.chars().take(300).collect();
+                    format!("HTTP {status}: {why}")
+                }
+                _ => format!("HTTP {status}"),
+            };
             return Err((status, format!("{method} {path} → {msg}")));
         }
         Ok(data)

@@ -83,8 +83,13 @@ pub fn tools(args: &[String]) -> i32 {
         eprintln!("no tool mentions {}", clean(&args[0]));
         return 1;
     }
-    println!("{listing}");
-    0
+    match writeln!(std::io::stdout(), "{listing}") {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("stdout: {e}");
+            1
+        }
+    }
 }
 
 /// One line per tool that mentions `word`: its toolset, name and first sentence.
@@ -208,9 +213,10 @@ fn parse(words: &[String], stdin: impl Fn() -> Result<String, String>) -> Result
     if FILE_TOOLS.contains(&name.as_str()) && out.is_none() && !args.contains_key("filename") {
         return Err(format!("{name} returns a file: add --out <file>"));
     }
-    if name == "browser_pdf" && out.is_some() {
+    if out.is_some() && known.is_some_and(|k| k.contains_key("max_chars")) {
         // The cap is for a model's context, not for a file.
-        args.insert("max_chars".to_owned(), 100_000_000.into());
+        args.entry("max_chars")
+            .or_insert_with(|| 100_000_000.into());
     }
     Ok(Call { tool, args, out })
 }
@@ -370,6 +376,19 @@ mod tests {
             let error = parsed(words).err().unwrap_or_default();
             assert!(error.contains(why), "{words:?}: {error}");
         }
+        // A file takes the whole output, unless the caller sets a cap.
+        for tool in crate::limit::TOOLS {
+            let call = parsed(&[tool, "profile_id=x", "--out", "f"]).unwrap();
+            assert_eq!(crate::limit::max_chars(&call.args), 100_000_000, "{tool}");
+        }
+        let capped = ["browser_text", "profile_id=x", "max_chars=9", "--out", "f"];
+        assert_eq!(parsed(&capped).unwrap().args["max_chars"], 9);
+        assert!(
+            !parsed(&["browser_text"])
+                .unwrap()
+                .args
+                .contains_key("max_chars")
+        );
         // A forgotten `proxy=` must not put the password into a log.
         for proxy in ["socks5://u:secret@h:1", "socks5://u:secret=@h:1"] {
             let error = parsed(&["add_proxy", proxy]).err().unwrap();

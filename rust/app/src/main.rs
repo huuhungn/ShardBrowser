@@ -19,6 +19,7 @@ mod toolsets;
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::io::IsTerminal;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -89,6 +90,15 @@ async fn main() {
             "--version" => {
                 println!("shardx-mcp {}", *VERSION);
                 Some(0)
+            }
+            // An MCP client may start the server with a flag of its own, such as --stdio.
+            other if !other.starts_with('-') || std::io::stdin().is_terminal() => {
+                eprintln!(
+                    "unknown command: {}\n\n{}",
+                    launcher_cli::clean(other),
+                    tool_cli::HELP
+                );
+                Some(2)
             }
             _ => None,
         };
