@@ -39,6 +39,32 @@ test("a two-factor key is added, shows its code with the time left, and is remov
   await expect(dialog.getByLabel("Secret key")).toBeVisible();
 });
 
+test("a project runs over every profile of a tag and repeats only the one that failed", async ({ page }) => {
+  await open(page, { "profile-alpha": ["shop"], "profile-beta": ["shop"] });
+  await page.getByRole("button", { name: "Automation", exact: true }).click();
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("combobox", { name: "Run against" }).click();
+  await page.getByRole("option", { name: "Tag: shop (2 profiles)" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+
+  const batch = page.getByRole("region", { name: "Run over 2 profiles" });
+  await expect(batch.getByRole("status")).toContainText("1 passed, 1 failed");
+  await expect(batch.getByRole("listitem").filter({ hasText: "Beta Research" })).toContainText("No button on the page");
+  await batch.getByRole("button", { name: "Retry failed (1)" }).click();
+  await expect(batch.getByRole("status")).toContainText("2 passed, 0 failed");
+  // Alpha once and Beta twice, each closing the browser it opened.
+  expect(await html(page, "automation-runs-closing")).toBe("3");
+  expect(await html(page, "automation-runs-open")).toBeNull();
+
+  // The rows belong to that project: another one shows none.
+  await page.getByRole("main").getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "New project" }).first().click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  await expect(page.getByRole("region", { name: /^Run over/ })).toHaveCount(0);
+});
+
 test("an extension that can change the proxy says so, and only that one", async ({ page }) => {
   await page.addInitScript(() => {
     const entry = { version: "1.0", description: "", icon: "", path: "", size_bytes: 1, added_at: "@1" };

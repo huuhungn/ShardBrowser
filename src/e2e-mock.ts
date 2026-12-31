@@ -350,6 +350,7 @@ type MockUpdateChannel = {
   onmessage?: (event: unknown) => void;
 };
 
+let automationIds = 0;
 const automations: { id: string }[] = [];
 const twoFactor = new Map<string, string>();
 const twoFactorNow = (id: string) => {
@@ -978,6 +979,17 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return automations;
     case "automation_last_runs":
       return Object.fromEntries(automations.map((a) => [a.id, { at: 1_766_628_000, ok: false, error: "[[shardx:runner.profileBusy]]" }]));
+    case "automation_run": {
+      const { profileId, closeAfter } = payload as { profileId: string; closeAfter: boolean };
+      // The first try in Beta fails, so a retry has something to repeat.
+      const failed = profileId === "profile-beta" && count("AutomationRunsBeta") === 1;
+      count(closeAfter ? "AutomationRunsClosing" : "AutomationRunsOpen");
+      return {
+        project_id: "automation-1", profile_id: profileId, ok: !failed, passes: 1, ms: 12, variables: {},
+        steps: failed ? [{ block_id: "b", kind: "click", label: "", outcome: "failed", attempt: 1, ms: 3, error: "No button on the page" }] : [],
+        stopped_because: failed ? "step b stopped the run" : null,
+      };
+    }
     case "two_factor_profiles":
       return [...twoFactor.keys()];
     case "two_factor_code":
@@ -993,7 +1005,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return null;
     case "automation_save": {
       const project = (payload as { project: { id: string } }).project;
-      const saved = { ...project, id: project.id || "automation-1" };
+      const saved = { ...project, id: project.id || `automation-${++automationIds}` };
       automations.splice(0, automations.length, saved);
       document.documentElement.dataset.e2eSavedAutomation = JSON.stringify(saved);
       return saved;

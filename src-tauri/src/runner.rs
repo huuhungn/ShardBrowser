@@ -1917,18 +1917,26 @@ pub async fn run_saved(
 }
 
 /// Run a saved project for the operator at the launcher, opening the profile
-/// with a debugging port if it is closed. It stays open for them to look at.
+/// with a debugging port if it is closed. It stays open for them to look at,
+/// unless `close_after`: a run over many profiles would leave them all open.
 pub async fn run_opening(
     project_id: &str,
     profile_id: &str,
     seed: HashMap<String, String>,
+    close_after: bool,
 ) -> Result<RunReport> {
     let project = crate::automation::get(project_id)?;
     let _turn = take_turn(profile_id)?;
-    if drives_a_page(&project) {
-        open_if_closed(profile_id).await?;
+    let opened = if drives_a_page(&project) {
+        open_if_closed(profile_id).await?
+    } else {
+        None
+    };
+    let report = run_checked(&project, profile_id, seed).await;
+    if close_after {
+        close_opened(profile_id, opened).await?;
     }
-    run_checked(&project, profile_id, seed).await
+    report
 }
 
 /// Run a saved project because its time came: waits for its turn in the
@@ -1948,15 +1956,23 @@ pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<
         None
     };
     let report = run_checked(&project, profile_id, HashMap::new()).await;
+    close_opened(profile_id, opened).await?;
+    report.map(Some)
+}
+
+/// Close the browser a run opened, and only that one: the operator may have
+/// closed it and opened their own since.
+async fn close_opened(
+    profile_id: &str,
+    opened: Option<crate::launch::LaunchOutcome>,
+) -> Result<()> {
     if let Some(browser) = opened {
-        // Only the one opened here: the operator may have closed it and opened
-        // their own since.
         crate::process::Tracker::shared()
             .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
             .await?;
         wait_until_closed(profile_id, CLOSING_LIMIT).await;
     }
-    report.map(Some)
+    Ok(())
 }
 
 /// Longer than any stop: one that has to look the browser up through WMI takes

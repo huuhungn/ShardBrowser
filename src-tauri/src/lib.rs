@@ -1112,8 +1112,9 @@ async fn automation_run(
     project_id: String,
     profile_id: String,
     variables: std::collections::HashMap<String, String>,
+    close_after: bool,
 ) -> Result<runner::RunReport, String> {
-    runner::run_opening(&project_id, &profile_id, variables)
+    runner::run_opening(&project_id, &profile_id, variables, close_after)
         .await
         .map_err(|e| e.to_string())
 }

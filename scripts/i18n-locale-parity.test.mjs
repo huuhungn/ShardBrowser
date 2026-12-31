@@ -34,6 +34,8 @@ const SAME_IN_EVERY_LANGUAGE = new Set([
   // Words Vietnamese borrowed outright: the proxy screens say "proxy" and
   // "residential", and a translated coinage would read as a different product.
   "profileTable.proxy",
+  // Every tag label of the app says "tag" in Vietnamese too.
+  "automation.tagTarget",
   // Protocol and platform names, spelled the same on every screen in the world.
   "automation.get",
   "proxy.http",
