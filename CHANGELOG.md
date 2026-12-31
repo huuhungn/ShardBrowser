@@ -5,16 +5,19 @@
 Fixes for a launcher that stays open for days, and for proxies.
 
 - Fixed: an update published while the launcher was open did not show until a restart. The launcher
-  now looks again every 6 hours; downloading and installing stay your choice.
+  now looks again every 6 hours, and sooner when the first check failed; downloading and installing
+  stay your choice.
 - Fixed: a list was out of date after switching pages when the API or MCP had changed something
   meanwhile, and the Proxies page did not show tests made through the API.
-- Fixed: a proxy password with a `#` in it was cut there. A note now starts at a `#` with a space
-  before it, or at the start of the line.
-- Fixed: a proxy test that ended after the proxy got a new address or login was kept as a test of
-  the new one.
+- Fixed: a proxy password with a `#` in it was cut there. A name still starts at a `#` with a space
+  before it, or right after the address (`socks5://user:pass@host:1080#name`).
+- Fixed: a proxy that got a new address or login kept the test results of the old one, when it was
+  changed in the launcher, by a new password for a profile's proxy, or while a test was running.
 - Fixed: the API repeated a proxy it could not read, password included, in its error message.
 - Fixed: Stop now also cancels the profile a bulk launch is starting, and ticking rows again after
-  Clear no longer resumes the old launch. Rows show that they are starting.
+  Clear no longer resumes the old launch. Rows show that they are starting. A browser that was just
+  being started when you pressed Stop or Cancel is closed too.
+- Faster: the last tests of all proxies are read at once, not one file read per proxy.
 - Fixed: `shardx-mcp` with a mistyped command started the MCP server and seemed to hang. It now
   prints the help and exits with code 2.
 - Changed: `shardx-mcp call ... --out <file>` writes the whole output of every tool, not only of
