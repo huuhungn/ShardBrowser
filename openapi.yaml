@@ -1196,9 +1196,9 @@ paths:
       summary: Edit a proxy
       description: |
         Changes only the fields sent. Profiles bound to the proxy stay bound
-        and use the new address or login from their next start. A new `host`
-        for a proxy with a login needs `username` and `password` in the same
-        request. A new address or login drops the earlier test results.
+        and use the new address or login from their next start. For a
+        proxy with a login, a new `host` or a change from `https` to another
+        type needs `username` and `password` in the same request. A new address or login drops the earlier test results.
       parameters:
         - name: id
           in: path
@@ -1216,7 +1216,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProxySummary" }
         "400":
-          description: An empty host, port 0, or a new host without the login.
+          description: An empty host, port 0, or a new host (or leaving https) without the login.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -1540,9 +1540,12 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
     let mut login_needed = false;
     let edited = crate::proxy::edit(&id, |p| {
         // This API never shows a stored login, so it must not send one to a
-        // host of the caller's choice either.
+        // host of the caller's choice either, nor in the clear when it was
+        // encrypted. Another port of the same host is how providers rotate.
         let host = body.host.map(|h| h.trim().to_owned());
-        let moved = host.as_ref().is_some_and(|h| *h != p.host);
+        let https = crate::proxy::ProxyKind::Https;
+        let moved = host.as_ref().is_some_and(|h| *h != p.host)
+            || (p.kind == https && body.kind.as_ref().is_some_and(|k| *k != https));
         let has_login = !p.username.is_empty() || !p.password.is_empty();
         if moved && has_login && (body.username.is_none() || body.password.is_none()) {
             login_needed = true;
@@ -1572,7 +1575,7 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
     if login_needed {
         return Err(err(
             StatusCode::BAD_REQUEST,
-            "a new `host` needs `username` and `password` too: the stored login is not sent to another host",
+            "a new `host`, or leaving https, needs `username` and `password` too: the stored login is not sent there",
         ));
     }
     crate::notify_store_changed("proxies");
@@ -3148,6 +3151,9 @@ mod clone_and_proxy_endpoint_tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         }
         assert_eq!(crate::proxy::list().unwrap()[0].host, "gate.example");
+        let (_, _) = send(authed("PATCH", &path, &token, json!({ "kind": "https" }))).await;
+        let (status, body) = send(authed("PATCH", &path, &token, json!({ "kind": "http" }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let moved = json!({ "host": "new.example", "username": "u", "password": "p" });
         let (status, body) = send(authed("PATCH", &path, &token, moved)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
