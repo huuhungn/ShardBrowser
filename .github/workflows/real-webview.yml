@@ -1,4 +1,4 @@
-# The release build runs the same check. This runs it earlier, on the pull requests most likely to break it.
+# The release build runs the same window check. This runs it earlier, on the pull requests most likely to break it.
 name: Real WebView2 check
 
 on:
@@ -7,6 +7,10 @@ on:
       - 'src-tauri/tauri.conf.json'
       - 'src-tauri/capabilities/**'
       - 'src-tauri/Cargo.lock'
+      - 'src-tauri/src/cdp.rs'
+      - 'src-tauri/src/launch.rs'
+      - 'src-tauri/src/process.rs'
+      - 'src-tauri/src/proxy_auth_engine_tests.rs'
       - 'scripts/check-real-webview.mjs'
       - '.github/workflows/real-webview.yml'
 
@@ -48,3 +52,16 @@ jobs:
       - name: Check the launcher in a real WebView2 window
         timeout-minutes: 15
         run: node scripts/check-real-webview.mjs src-tauri/target/release/shardx-launcher.exe
+
+      # The window check has just installed the engine. A scratch folder this deep is part of the test.
+      - name: Check Stop, Cancel and proxy logins with the real engine
+        timeout-minutes: 25
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          export SHARDX_TEST_ENGINE="$APPDATA\\shardx-launcher\\runtime\\ShardX-Windows\\chrome.exe"
+          deep="$RUNNER_TEMP\\a-folder-deep-enough-to-pass-one-hundred-and-twenty-characters"
+          mkdir -p "$deep"
+          export SHARDX_TEST_SCRATCH="$deep"
+          cargo test --lib engine_tests -- --ignored --nocapture --test-threads=1
+          SHARDX_TEST_HEADED=1 cargo test --lib engine_tests::stop -- --ignored --nocapture --test-threads=1

@@ -278,6 +278,9 @@ fn stop_keeps_new_cookies_and_cancel_leaves_no_browser() {
         let path = store::profiles_dir().unwrap().join(format!("{id}.json"));
         let profile = json!({ "name": "Stop and Cancel", "_meta": { "id": id } });
         std::fs::write(path, serde_json::to_vec(&profile).unwrap()).unwrap();
+        // Deep folders once kept no cookies at all.
+        let udd = crate::profile::user_data_dir(&id).unwrap();
+        eprintln!("profile folder: {} characters", udd.as_os_str().len());
         let (target, _server) = serve(None, Arc::new(Counts::default())).await;
 
         let login = "document.cookie = 'login=kept; max-age=86400'; document.cookie";
