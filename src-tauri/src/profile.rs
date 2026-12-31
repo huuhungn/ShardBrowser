@@ -702,9 +702,12 @@ pub(crate) fn atomic_write(path: &std::path::Path, body: &[u8]) -> Result<()> {
         })?;
     let temporary = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        // These files hold proxy logins and two-factor keys.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
             .open(&temporary)
             .with_context(|| format!("create temporary profile record {}", temporary.display()))?;
         file.write_all(body).with_context(|| {
