@@ -84,6 +84,8 @@ function announceTested() {
     announceTimer = setTimeout(() => storeBus.emit('proxies'), 400);
 }
 
+let reloads = 0;
+
 export type ProxyStore = {
 
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -193,14 +195,13 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         }
     },
     reload: async () => {
+        const turn = ++reloads;
         try {
             set({ proxies: await proxyList() });
             set({ profiles: await profileList() });
-            const before = get().snapshots;
-            const stored = await proxyLatestTests();
-            // A test that ended during this read is newer than what it read.
-            const newer = Object.entries(get().snapshots).filter(([id, snap]) => before[id] !== snap);
-            set({ snapshots: { ...stored, ...Object.fromEntries(newer) } });
+            const snapshots = await proxyLatestTests();
+            // Every test and edit reloads after itself: only the newest read counts.
+            if (turn === reloads) set({ snapshots });
         } catch (e) { toast.err(safeUiError(e)); }
     },
     setProxies: (proxies: ProxyEntry[]) => set({ proxies }),

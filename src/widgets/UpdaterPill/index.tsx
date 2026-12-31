@@ -60,9 +60,9 @@ export function UpdaterPill() {
 
   useEffect(check, []);
 
-  // Also after a first check that failed: the launcher may start before the network is up.
+  // Also after a check that failed: the launcher may start before the network is up.
   const mayRecheck = useRef(false);
-  mayRecheck.current = phase === "up_to_date" || (phase === "error" && !info);
+  mayRecheck.current = phase === "up_to_date" || (phase === "error" && !info?.update_available);
   // A quiet check never shows a spinner or an error.
   useEffect(() => pollWhileVisible(() => {
     if (!mayRecheck.current || Date.now() - checkedAt.current < RECHECK_MS) return;

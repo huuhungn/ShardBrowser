@@ -10,7 +10,8 @@ Fixes for a launcher that stays open for days, and for proxies.
 - Fixed: a list was out of date after switching pages when the API or MCP had changed something
   meanwhile, and the Proxies page did not show tests made through the API.
 - Fixed: a proxy password with a `#` in it was cut there. A name still starts at a `#` with a space
-  before it, or right after the address (`socks5://user:pass@host:1080#name`).
+  before it, or right after the address (`socks5://user:pass@host:1080#name`); a line that ends in
+  the password (`host:1080:user:pass #name`) needs the space.
 - Fixed: a proxy that got a new address or login kept the test results of the old one, when it was
   changed in the launcher, by a new password for a profile's proxy, or while a test was running.
 - Fixed: the API repeated a proxy it could not read, password included, in its error message.

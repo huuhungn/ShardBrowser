@@ -622,10 +622,12 @@ fn comment_start(line: &str) -> Option<usize> {
             Some((login, end)) => (login, end),
             None => ("", rest),
         };
-        // `host:port@user:123` ends in digits too, but its address comes first.
-        !address_follows
+        // `user:123` before an `@` and `host:port@user:123` end in digits, not in an address.
+        !(login.is_empty() && address_follows)
             && parse_address(end).is_some_and(|(host, _)| {
-                has_scheme || looks_like_host(&host) || parse_address(login).is_none()
+                has_scheme
+                    || looks_like_host(&host)
+                    || parse_address(login).is_none_or(|(first, _)| !looks_like_host(&first))
             })
     })
 }
@@ -2040,7 +2042,10 @@ mod tests {
             // Digits that would read as a port, were the name part of the address.
             ("socks5://u:12345@h.example:1080#shop", "12345"),
             ("socks5://u:12345@h.example:1080#shop@home", "12345"),
+            ("socks5://u:12345@h.example:1080#shop@home:99", "12345"),
+            ("socks5://u:12345@h.example:1080#shop @ 10:30", "12345"),
             ("u:12345@h.example:1080#shop", "12345"),
+            ("u:12345@box:1080#shop", "12345"),
             ("http://u:secret@box:1080/#shop", "secret"),
             ("h.example:1080#shop", ""),
             ("[2001:db8::1]:1080#shop", ""),
