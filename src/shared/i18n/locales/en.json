@@ -415,6 +415,8 @@
   "launch.widevineNoVersion": "The Widevine manifest.json has no version",
   "launch.widevineParse": "Could not read the Widevine manifest.json",
   "launch.writeFingerprint": "Could not write this profile's fingerprint file",
+  "launch.endedAtStart": "The browser ended right after it started ({status}). An antivirus or a damaged engine can cause this.",
+  "launch.endedAtStartSandbox": "The browser ended right after it started ({status}). This Linux system restricts the browser sandbox, a common cause: allow it with an AppArmor profile for the engine.",
   "mcp.advancedActions": "Other AI apps and MCP folder",
   "mcp.apiReachable": "API reachable",
   "mcp.archiveChecksumMismatch": "The MCP archive does not match the release checksum, so it was not installed. Try the download again.",

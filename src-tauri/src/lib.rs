@@ -102,6 +102,17 @@ pub fn notify_store_changed(kind: &str) {
     }
 }
 
+/// Tell the open window that a browser ended by itself right after its start.
+pub fn notify_browser_died(profile_id: &str, reason: &str) {
+    use tauri::Emitter;
+    if let Some(w) = main_window() {
+        let _ = w.emit(
+            "browser-died",
+            serde_json::json!({ "id": profile_id, "reason": reason }),
+        );
+    }
+}
+
 // ---- MCP server download ----
 
 /// Download MCP server source into `<dir>/mcp`; user manages registration.

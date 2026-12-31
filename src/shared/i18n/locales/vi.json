@@ -415,6 +415,8 @@
   "launch.widevineNoVersion": "manifest.json của Widevine không có phiên bản",
   "launch.widevineParse": "Không đọc được manifest.json của Widevine",
   "launch.writeFingerprint": "Không ghi được tệp vân tay của hồ sơ này",
+  "launch.endedAtStart": "Trình duyệt tắt ngay sau khi khởi động ({status}). Nguyên nhân có thể là phần mềm diệt virus hoặc bộ máy trình duyệt bị hỏng.",
+  "launch.endedAtStartSandbox": "Trình duyệt tắt ngay sau khi khởi động ({status}). Hệ Linux này hạn chế sandbox của trình duyệt, một nguyên nhân thường gặp: hãy cho phép bằng một hồ sơ AppArmor cho trình duyệt.",
   "mcp.advancedActions": "Ứng dụng AI khác và thư mục MCP",
   "mcp.apiReachable": "API kết nối được",
   "mcp.archiveChecksumMismatch": "Gói nén MCP không khớp mã kiểm tra của bản phát hành nên chưa được cài. Hãy tải lại.",

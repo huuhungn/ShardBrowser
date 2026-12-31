@@ -69,6 +69,8 @@ export type ProfileStore = {
   runningCdp: Record<string, CdpInfo>;
   /** Last launch failure per profile, kept on the row until the next attempt. */
   launchError: Record<string, string>;
+  /// A browser that ended by itself right after its start.
+  browserDied: (id: string, reason: string) => void;
   /// Profiles whose `launch()` call is in-flight (pre-flight probes can be slow).
   startBusy: Set<string>;
   /// Profiles whose activate call is in-flight, so repeat clicks no-op.
@@ -328,6 +330,11 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   setTemplatePickerOpen: (templatePickerOpen) => set({ templatePickerOpen }),
   setQuickEdit: (quickEdit) => set({ quickEdit }),
   setCopiesOf: (copiesOf) => set({ copiesOf }),
+  browserDied: (id, reason) => {
+    const name = get().profiles.find((p) => p.id === id)?.name ?? id;
+    toast.err(`${name}: ${safeUiError(reason)}`);
+    set({ launchError: { ...get().launchError, [id]: safeUiError(reason) } });
+  },
   setFolderModal: (folderModal) => set({ folderModal }),
   setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
   clearFilters: () => set({ filters: emptyFilters() }),

@@ -27,3 +27,14 @@ test("an extension that can change the proxy says so, and only that one", async 
   await expect(page.getByText("Reader", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Can change the proxy/)).toHaveCount(1);
 });
+
+test("a browser that ends at start leaves its reason on screen", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() =>
+    (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } })
+      .__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+        event: "browser-died",
+        payload: { id: "profile-beta", reason: "[[shardx:launch.endedAtStart|status=exit code: 1]]" },
+      }));
+  await expect(page.getByText(/Beta Research: The browser ended right after it started \(exit code: 1\)/)).toBeVisible();
+});
