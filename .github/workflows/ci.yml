@@ -71,8 +71,7 @@ jobs:
             --ignore RUSTSEC-2026-0459
           cargo +stable audit --deny unsound --deny yanked --file src-tauri/Cargo.lock \
             --ignore RUSTSEC-2026-0459 \
-            --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195 \
-            --ignore RUSTSEC-2026-0724
+            --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195
           cargo +stable audit --deny unsound --deny yanked --file rust/app/Cargo.lock
 
       - name: Rust SDK MSRV checks
