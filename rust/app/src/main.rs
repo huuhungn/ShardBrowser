@@ -136,7 +136,7 @@ async fn main() {
                 router.handle(&raw);
             }
         });
-        http::serve(listener, port, &api.token, inbox, lines_out).await;
+        http::serve(listener, port, &api.token.bearer(), inbox, lines_out).await;
         return;
     }
 

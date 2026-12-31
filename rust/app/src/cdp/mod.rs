@@ -481,7 +481,7 @@ mod tests {
         });
         let api = Api {
             base: format!("http://127.0.0.1:{http_port}"),
-            token: String::new(),
+            token: Default::default(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             lifecycles: Arc::default(),
         };

@@ -191,7 +191,7 @@ shardx-mcp launcher stop <id>
 `--json` prints the raw answer. Exit code: 0 done, 1 failed or refused, 2 wrong
 usage. `SHARDX_API` and `SHARDX_TOKEN` override the settings.
 
-Every tool below runs from a terminal the same way:
+Nearly every tool below runs from a terminal the same way:
 
 ```
 shardx-mcp tools                  # all of them, one per line
@@ -206,8 +206,9 @@ shardx-mcp call browser_screenshot profile_id=<id> --out page.png
 A call prints what an MCP client would get. `--json <object|->` takes the
 arguments as JSON (`-` is stdin) and `--out <file>` writes the result to a file.
 An argument the tool does not have is refused. Each call is a session of its
-own: name elements by `selector`, since a `ref` belongs to the session whose
-snapshot gave it.
+own on the first tab: name elements by `selector`, since a `ref` belongs to the
+session whose snapshot gave it. Tools that only set something for the session
+(mocks, captures, headers, the viewport, switching tabs...) are refused.
 
 ## Tools
 

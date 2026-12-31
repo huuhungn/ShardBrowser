@@ -2,6 +2,7 @@
 //! argument validation (zod, as the MCP SDK words it), requests and output.
 
 use crate::js::{self, prop, truthy};
+use crate::launcher_cli::Credential;
 use crate::lifecycle::{self, Launcher, opt};
 use crate::{checkpoint, procs};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -778,7 +779,7 @@ pub(crate) fn encode(s: &str) -> String {
 #[derive(Clone)]
 pub struct Api {
     pub base: String,
-    pub token: String,
+    pub token: Credential,
     pub http: reqwest::Client,
     /// Lifecycle tasks still running, shared by every clone.
     pub lifecycles: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
@@ -814,10 +815,10 @@ impl Api {
         } else {
             &base
         };
-        Self::new(base, env_or_user("SHARDX_TOKEN"))
+        Self::new(base, Credential::Token(env_or_user("SHARDX_TOKEN")))
     }
 
-    pub fn new(base: &str, token: String) -> Self {
+    pub fn new(base: &str, token: Credential) -> Self {
         Api {
             base: base.trim_end_matches('/').to_owned(),
             token,
@@ -866,7 +867,7 @@ impl Api {
             .map_err(|_| (0, format!("Failed to parse URL from {url}")))?;
         let mut req = self.http.request(method.clone(), parsed);
         if !self.token.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.token));
+            req = req.header("Authorization", format!("Bearer {}", self.token.bearer()));
         }
         if let Some(body) = &body {
             req = req
@@ -2027,7 +2028,7 @@ mod tests {
         let (base, seen) = held_run_launcher(release.clone()).await;
         let api = Api {
             base,
-            token: String::new(),
+            token: Default::default(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             lifecycles: std::sync::Arc::default(),
         };
@@ -2075,7 +2076,7 @@ mod tests {
         let (base, seen) = held_run_launcher(std::sync::Arc::default()).await;
         let api = Api {
             base,
-            token: String::new(),
+            token: Default::default(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             lifecycles: std::sync::Arc::default(),
         };
@@ -2132,7 +2133,7 @@ mod tests {
         });
         let api = Api {
             base,
-            token: String::new(),
+            token: Default::default(),
             http: client(std::time::Duration::from_millis(200)),
             lifecycles: std::sync::Arc::default(),
         };

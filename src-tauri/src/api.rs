@@ -853,6 +853,13 @@ async fn clone_profile_ep(Path(id): Path<String>, body: axum::body::Bytes) -> Ap
             crate::profile::load_raw(&id).map_err(|e| err(StatusCode::NOT_FOUND, e.to_string()))?;
         let _claim = crate::profile::begin_clone_mutation(&id)
             .map_err(|e| profile_api_error(e, StatusCode::INTERNAL_SERVER_ERROR))?;
+        // Its copies would be hidden and deleted with their browser, as it is.
+        if source.meta.temporary {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "a temporary profile cannot be copied",
+            ));
+        }
         if names.is_empty() {
             return crate::profile::clone_profile(&id)
                 .map(|copy| vec![copy])
@@ -1530,7 +1537,18 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
             "`host` and `port` cannot be empty",
         ));
     }
+    let mut login_needed = false;
     let edited = crate::proxy::edit(&id, |p| {
+        // This API never shows a stored login, so it must not send one to a
+        // host of the caller's choice either.
+        let host = body.host.map(|h| h.trim().to_owned());
+        let moved = host.as_ref().is_some_and(|h| *h != p.host);
+        let has_login = !p.username.is_empty() || !p.password.is_empty();
+        if moved && has_login && (body.username.is_none() || body.password.is_none()) {
+            login_needed = true;
+            return;
+        }
+        let before = p.clone();
         let set = |slot: &mut String, new: Option<String>| {
             if let Some(new) = new {
                 *slot = new;
@@ -1538,15 +1556,25 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
         };
         p.kind = body.kind.unwrap_or(p.kind.clone());
         p.port = body.port.unwrap_or(p.port);
-        set(&mut p.host, body.host.map(|h| h.trim().to_owned()));
+        set(&mut p.host, host);
         set(&mut p.username, body.username);
         set(&mut p.password, body.password);
         set(&mut p.name, body.name);
+        if !p.same_connection(&before) {
+            // The next test fills it in again.
+            p.country.clear();
+        }
         set(&mut p.country, body.country);
         set(&mut p.notes, body.notes);
     })
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("no such proxy: {id}")))?;
+    if login_needed {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "a new `host` needs `username` and `password` too: the stored login is not sent to another host",
+        ));
+    }
     crate::notify_store_changed("proxies");
     Ok(Json(proxy_summary(&edited)))
 }
@@ -3109,10 +3137,20 @@ mod clone_and_proxy_endpoint_tests {
             ("user", "new")
         );
 
-        for refused in [json!({ "host": " " }), json!({ "port": 0 })] {
+        for refused in [
+            json!({ "host": " " }),
+            json!({ "port": 0 }),
+            // The stored login would go to a host the caller picked.
+            json!({ "host": "evil.example" }),
+            json!({ "host": "evil.example", "username": "user" }),
+        ] {
             let (status, body) = send(authed("PATCH", &path, &token, refused)).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         }
+        assert_eq!(crate::proxy::list().unwrap()[0].host, "gate.example");
+        let moved = json!({ "host": "new.example", "username": "u", "password": "p" });
+        let (status, body) = send(authed("PATCH", &path, &token, moved)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         // A type the launcher cannot use, and a field it does not have.
         for refused in [json!({ "kind": "socks4" }), json!({ "pasword": "x" })] {
             let (status, body) = send(authed("PATCH", &path, &token, refused)).await;
@@ -3144,6 +3182,18 @@ mod clone_and_proxy_endpoint_tests {
         let (_, list) = send(authed("GET", "/proxies", &token, Value::Null)).await;
         assert_eq!(list[0]["last_test"]["status"], "failed");
         assert!(list[0]["last_test"]["tested_at"].as_u64().unwrap() > 0);
+
+        // The result stays through a new name, not through a new address.
+        let edit = path.trim_end_matches("/test");
+        for (change, kept) in [
+            (json!({ "name": "Gate" }), true),
+            (json!({ "port": 9 }), false),
+        ] {
+            let (status, _) = send(authed("PATCH", edit, &token, change)).await;
+            assert_eq!(status, StatusCode::OK);
+            let (_, list) = send(authed("GET", "/proxies", &token, Value::Null)).await;
+            assert_eq!(list[0]["last_test"].is_object(), kept);
+        }
     }
 
     #[tokio::test]
@@ -3201,6 +3251,10 @@ mod clone_and_proxy_endpoint_tests {
             assert_eq!(status, expected, "{answer}");
         }
         assert_eq!(crate::profile::list_all().unwrap().len(), 4);
+        stored.meta.temporary = true;
+        crate::profile::save_raw(&mut stored).unwrap();
+        let (status, body) = send(authed("POST", &path, &token, json!({}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let (status, _) = send(authed("POST", "/profiles/gone/clone", &token, json!({}))).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }

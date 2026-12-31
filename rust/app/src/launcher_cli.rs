@@ -80,9 +80,37 @@ pub async fn run(args: &[String]) -> i32 {
     }
 }
 
-/// Where the launcher listens, and the token for it when `auth` asks for one: from the
-/// environment, else from the launcher's settings.json. A minted token lives `ttl` seconds.
-pub fn connection(auth: bool, ttl: u64) -> Result<(String, Option<String>), String> {
+/// What proves a request to the launcher.
+#[derive(Clone)]
+pub enum Credential {
+    /// Sent as it is; empty is none.
+    Token(String),
+    /// The launcher's API secret: each request gets a token of its own.
+    Secret(String),
+}
+
+impl Default for Credential {
+    fn default() -> Self {
+        Credential::Token(String::new())
+    }
+}
+
+impl Credential {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Credential::Token(token) if token.is_empty())
+    }
+
+    pub fn bearer(&self) -> String {
+        match self {
+            Credential::Token(token) => token.clone(),
+            Credential::Secret(secret) => mint(secret, now()),
+        }
+    }
+}
+
+/// Where the launcher listens, and the credential for it when `auth` asks for one: from the
+/// environment, else from the launcher's settings.json.
+pub fn connection(auth: bool) -> Result<(String, Credential), String> {
     let env = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let (api, env_token) = (env("SHARDX_API"), env("SHARDX_TOKEN"));
     // settings.json is read only for what the environment does not already give.
@@ -114,9 +142,9 @@ pub fn connection(auth: bool, ttl: u64) -> Result<(String, Option<String>), Stri
         None => format!("http://127.0.0.1:{port}"),
     };
     let token = match (auth, env_token, &settings) {
-        (false, ..) => None,
-        (true, Some(token), _) => Some(token),
-        (true, None, Some(s)) if !s.secret.is_empty() => Some(mint(&s.secret, now(), ttl)),
+        (false, ..) => Credential::default(),
+        (true, Some(token), _) => Credential::Token(token),
+        (true, None, Some(s)) if !s.secret.is_empty() => Credential::Secret(s.secret.clone()),
         _ => {
             return Err("settings.json has no api_secret yet (start the Launcher once so it generates one, or set SHARDX_TOKEN)".to_owned());
         }
@@ -126,8 +154,7 @@ pub fn connection(auth: bool, ttl: u64) -> Result<(String, Option<String>), Stri
 }
 
 async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, String> {
-    // Good for one minute: one token per request.
-    let (base, token) = connection(command != "health", 60)?;
+    let (base, token) = connection(command != "health")?;
 
     // URL parsing resolves an id of "." or ".." away, which would name another route.
     if matches!(id, "." | "..") {
@@ -169,8 +196,8 @@ async fn request(command: &str, id: &str, allow_real_ip: bool) -> Result<Value, 
         .build()
         .map_err(|e| e.to_string())?;
     let mut req = client.request(method, format!("{base}{path}"));
-    if let Some(token) = token {
-        req = req.header("Authorization", format!("Bearer {token}"));
+    if !token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", token.bearer()));
     }
     let res = req.send().await.map_err(failed)?;
     let status = res.status();
@@ -278,13 +305,13 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The launcher's HS256 token.
-fn mint(secret: &str, now: u64, ttl: u64) -> String {
+/// The launcher's HS256 token, good for one minute: one token per request.
+fn mint(secret: &str, now: u64) -> String {
     let part = |v: Value| URL_SAFE_NO_PAD.encode(v.to_string());
     let signed = format!(
         "{}.{}",
         part(json!({ "alg": "HS256", "typ": "JWT" })),
-        part(json!({ "sub": "shardx-api", "iat": now, "exp": now + ttl }))
+        part(json!({ "sub": "shardx-api", "iat": now, "exp": now + 60 }))
     );
     let signature = hmac_sha256(secret.as_bytes(), signed.as_bytes());
     format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))

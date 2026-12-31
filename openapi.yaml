@@ -545,7 +545,7 @@ paths:
         makes one copy per name: all of them or none. Each copy draws its own
         hardware and noise seeds and starts without the cookies and data of
         the original. A copy given another proxy takes its time zone, language
-        and location from that proxy.
+        and location from that proxy. A temporary profile cannot be copied.
       parameters:
         - $ref: "#/components/parameters/ProfileId"
       requestBody:
@@ -1196,7 +1196,9 @@ paths:
       summary: Edit a proxy
       description: |
         Changes only the fields sent. Profiles bound to the proxy stay bound
-        and use the new address or login from their next start.
+        and use the new address or login from their next start. A new `host`
+        for a proxy with a login needs `username` and `password` in the same
+        request. A new address or login drops the earlier test results.
       parameters:
         - name: id
           in: path
@@ -1214,7 +1216,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProxySummary" }
         "400":
-          description: An empty host or port 0.
+          description: An empty host, port 0, or a new host without the login.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

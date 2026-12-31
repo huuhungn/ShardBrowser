@@ -22,10 +22,11 @@ usage:
 
 call options:
   --json <object|->   the arguments as JSON, - reads them from stdin; key=value goes on top
-  --out <file>        write the result to a file (a screenshot needs this)
+  --out <file>        write the result to a file (a screenshot or PDF needs this)
 
 A list is key=a,b or key='[\"a, b\"]'. Each call is a session of its own: name an element by
-selector, not by the ref of an earlier snapshot.
+selector, not by the ref of an earlier snapshot. It works on the first tab, and tools that only
+set something for the session (mocks, captures, the viewport...) are refused.
 Exit code: 0 done, 1 refused or failed, 2 wrong usage.
 
 examples:
@@ -34,8 +35,27 @@ examples:
   shardx-mcp call browser_navigate profile_id=<profile> url=https://example.com
   shardx-mcp call browser_screenshot profile_id=<profile> --out page.png";
 
-/// A token for one command: a run of an automation makes requests until its end.
-const TOKEN_TTL: u64 = 24 * 60 * 60;
+/// What these set lives in the server or on its connection to the browser, so it would be gone
+/// when the call ends.
+const SESSION_TOOLS: [&str; 11] = [
+    "browser_block_resources",
+    "browser_capture_start",
+    "browser_capture_stop",
+    "browser_dialog",
+    "browser_intercept",
+    "browser_mock",
+    "browser_set_extra_headers",
+    "browser_set_network_conditions",
+    "browser_set_viewport",
+    "browser_switch_tab",
+    "browser_unmock",
+];
+/// The tools that answer with a file: base64 in the tool's own result.
+const FILE_TOOLS: [&str; 3] = [
+    "browser_screenshot",
+    "browser_element_screenshot",
+    "browser_pdf",
+];
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
@@ -124,8 +144,8 @@ struct Call {
 
 /// Reads the words after `call`. `stdin` gives the text of `--json -`.
 fn parse(words: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<Call, String> {
-    let mut words = words.iter();
-    let name = words.next().ok_or(
+    let mut words = words.iter().enumerate();
+    let (_, name) = words.next().ok_or(
         "usage: shardx-mcp call <tool> [key=value ...] [--json <object|->] [--out <file>]",
     )?;
     let tool = find_tool(name).ok_or_else(|| {
@@ -135,8 +155,17 @@ fn parse(words: &[String], stdin: impl Fn() -> Result<String, String>) -> Result
         )
     })?;
     let (mut args, mut pairs, mut out) = (Map::new(), Map::new(), None);
-    while let Some(word) = words.next() {
-        let mut value = |what: &str| words.next().ok_or(format!("{word} needs {what}"));
+    if SESSION_TOOLS.contains(&name.as_str()) {
+        return Err(format!(
+            "{name} lasts only as long as its session, and each call is a session of its own: \
+             use it through an MCP client"
+        ));
+    }
+    while let Some((at, word)) = words.next() {
+        let mut value = |what: &str| {
+            let next = words.next().map(|(_, word)| word);
+            next.ok_or(format!("{word} needs {what}"))
+        };
         match word.as_str() {
             "--json" => {
                 let given = value("a JSON object, or - for stdin")?;
@@ -154,8 +183,9 @@ fn parse(words: &[String], stdin: impl Fn() -> Result<String, String>) -> Result
             _ => {
                 let (key, given) = word
                     .split_once('=')
-                    .filter(|(key, _)| !key.starts_with('-'))
-                    .ok_or_else(|| format!("expected key=value, got {}", clean(word)))?;
+                    .filter(|(key, _)| key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    // Not shown: it may be a proxy with its password.
+                    .ok_or_else(|| format!("word {at} after `call {name}` is not key=value"))?;
                 let prop = &tool["inputSchema"]["properties"][key];
                 pairs.insert(key.to_owned(), typed(prop, given));
             }
@@ -175,8 +205,12 @@ fn parse(words: &[String], stdin: impl Fn() -> Result<String, String>) -> Result
             known.join(", ")
         ));
     }
-    if name.ends_with("_screenshot") && out.is_none() && !args.contains_key("filename") {
-        return Err(format!("{name} returns an image: add --out <file>"));
+    if FILE_TOOLS.contains(&name.as_str()) && out.is_none() && !args.contains_key("filename") {
+        return Err(format!("{name} returns a file: add --out <file>"));
+    }
+    if name == "browser_pdf" && out.is_some() {
+        // The cap is for a model's context, not for a file.
+        args.insert("max_chars".to_owned(), 100_000_000.into());
     }
     Ok(Call { tool, args, out })
 }
@@ -187,6 +221,7 @@ fn typed(prop: &Value, given: &str) -> Value {
     let string = || Value::String(given.to_owned());
     match text(&prop["type"]) {
         "string" => string(),
+        "array" if given.trim().is_empty() => Value::Array(Vec::new()),
         "array" if !given.trim_start().starts_with('[') => given
             .split(',')
             .map(|item| item.trim().to_owned())
@@ -214,14 +249,16 @@ pub async fn call(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let (base, token) = match launcher_cli::connection(true, TOKEN_TTL) {
+    let (base, token) = match launcher_cli::connection(true) {
         Ok(connection) => connection,
         Err(why) => {
             eprintln!("{why}");
             return 1;
         }
     };
-    let api = Arc::new(tools::Api::new(&base, token.unwrap_or_default()));
+    // `--out` and `filename` together: the answer is then the path, not the file.
+    let is_file = FILE_TOOLS.contains(&text(&tool["name"])) && !args.contains_key("filename");
+    let api = Arc::new(tools::Api::new(&base, token));
     let all = toolsets::Selection::all();
     let result = run_tool(&api, &all, text(&tool["name"]), &args).await;
     api.lifecycles_done().await;
@@ -230,11 +267,17 @@ pub async fn call(args: &[String]) -> i32 {
         eprintln!("{}", printable(text(&content["text"])));
         return 1;
     }
-    let bytes = match content["data"].as_str() {
-        Some(image) => base64::engine::general_purpose::STANDARD
-            .decode(image)
-            .unwrap_or_default(),
-        None => text(&content["text"]).as_bytes().to_vec(),
+    let answer = content["data"].as_str().unwrap_or(text(&content["text"]));
+    let bytes = if is_file {
+        match base64::engine::general_purpose::STANDARD.decode(answer) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                eprintln!("the answer is not a file: {e}");
+                return 1;
+            }
+        }
+    } else {
+        answer.as_bytes().to_vec()
     };
     let written = match &out {
         Some(file) => std::fs::write(file, &bytes).map_err(|e| format!("{file}: {e}")),
@@ -293,6 +336,7 @@ mod tests {
             json!(["Shop 1", "Shop 2"])
         );
         assert_eq!(names(r#"names=["a, b"]"#)["names"], json!(["a, b"]));
+        assert_eq!(names("names=")["names"], json!([]));
         // Not a number: the tool's own check names the argument.
         let wrong = parsed(&["edit_proxy", "id=7", "port=x"]).unwrap().args;
         let refused = tools::validate("edit_proxy", &wrong).unwrap_err();
@@ -320,9 +364,19 @@ mod tests {
             (&["edit_proxy", "--json", "[1]"], "JSON object"),
             (&["edit_proxy", "--out"], "needs a file"),
             (&["browser_screenshot", "profile_id=x"], "--out"),
+            (&["browser_pdf", "profile_id=x"], "--out"),
+            (&["browser_mock", "profile_id=x"], "session"),
         ] {
             let error = parsed(words).err().unwrap_or_default();
             assert!(error.contains(why), "{words:?}: {error}");
+        }
+        // A forgotten `proxy=` must not put the password into a log.
+        for proxy in ["socks5://u:secret@h:1", "socks5://u:secret=@h:1"] {
+            let error = parsed(&["add_proxy", proxy]).err().unwrap();
+            assert!(!error.contains("secret"), "{error}");
+        }
+        for name in SESSION_TOOLS.iter().chain(&FILE_TOOLS) {
+            assert!(find_tool(name).is_some(), "{name}");
         }
     }
 
