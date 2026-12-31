@@ -1,5 +1,5 @@
-//! Opt-in, real-engine regressions: upstream #100, and Stop and Cancel. Never
-//! uses operator profiles.
+//! Opt-in, real-engine regressions: upstream #100, Stop and Cancel, and what a
+//! page can learn about this computer. Never uses operator profiles.
 //! Run with SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH set to absolute paths:
 //! cargo test --lib proxy_auth_engine_tests -- --ignored --test-threads=1
 //! With SHARDX_TEST_HEADED set, the Stop and Cancel test opens windows.
@@ -231,6 +231,283 @@ fn launcher_http_comma_credentials_reach_authenticated_proxy() {
         run_case("control", false).await.unwrap();
         run_case("comma-username", true).await.unwrap();
     });
+}
+
+/// The address the fake proxy below says the traffic leaves from.
+const EXIT_IP: [u8; 4] = [203, 0, 113, 7];
+
+/// A STUN answer that names [`EXIT_IP`], in the SOCKS5 UDP header it came in.
+fn stun_answer(datagram: &[u8]) -> Option<Vec<u8>> {
+    let (header, request) = datagram.split_at_checked(10)?;
+    if header[3] != 1 || request.len() < 20 || request[..2] != [0, 1] {
+        return None;
+    }
+    let mut out = header.to_vec();
+    out.extend([0x01, 0x01, 0, 12]);
+    out.extend(&request[4..20]);
+    out.extend([0, 0x20, 0, 8, 0, 1]);
+    out.extend((40_000u16 ^ 0x2112).to_be_bytes());
+    out.extend((u32::from_be_bytes(EXIT_IP) ^ 0x2112_A442).to_be_bytes());
+    Some(out)
+}
+
+/// A SOCKS5 proxy with a UDP relay. It forwards nothing: a connection gets one
+/// page, a STUN request an answer. Counts the STUN requests.
+async fn serve_socks5() -> (u16, Arc<AtomicUsize>, ListenerTask) {
+    async fn peer(mut tcp: TcpStream, stuns: Arc<AtomicUsize>) -> std::io::Result<()> {
+        let mut hello = [0u8; 2];
+        tcp.read_exact(&mut hello).await?;
+        tcp.read_exact(&mut vec![0; hello[1] as usize]).await?;
+        tcp.write_all(&[5, 0]).await?;
+        let mut request = [0u8; 4];
+        tcp.read_exact(&mut request).await?;
+        let address = match request[3] {
+            1 => 4,
+            4 => 16,
+            _ => tcp.read_u8().await? as usize,
+        };
+        tcp.read_exact(&mut vec![0; address + 2]).await?;
+        if request[1] != 3 {
+            tcp.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+            read_header(&mut tcp).await?;
+            let page = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{BODY}",
+                BODY.len()
+            );
+            return tcp.write_all(page.as_bytes()).await;
+        }
+        let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let mut reply = vec![5, 0, 0, 1, 127, 0, 0, 1];
+        reply.extend(udp.local_addr()?.port().to_be_bytes());
+        tcp.write_all(&reply).await?;
+        let mut buf = [0u8; 2048];
+        loop {
+            tokio::select! {
+                got = udp.recv_from(&mut buf) => {
+                    let Ok((n, from)) = got else { continue };
+                    if let Some(answer) = stun_answer(&buf[..n]) {
+                        stuns.fetch_add(1, Ordering::SeqCst);
+                        udp.send_to(&answer, from).await?;
+                    }
+                }
+                // The relay lives as long as the connection that asked for it.
+                _ = tcp.read_u8() => return Ok(()),
+            }
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stuns = Arc::new(AtomicUsize::new(0));
+    let counted = stuns.clone();
+    let task = tokio::spawn(async move {
+        let mut peers = JoinSet::new();
+        while let Ok((tcp, _)) = listener.accept().await {
+            peers.spawn(peer(tcp, counted.clone()));
+        }
+    });
+    (port, stuns, ListenerTask(task))
+}
+
+/// What the page and a worker say about the same computer.
+const IDENTITY: &str = r#"(async () => {
+  const read = `(() => {
+    const at = (m) => new Date(2026, m, 15).getTimezoneOffset();
+    const gl = new OffscreenCanvas(8, 8).getContext("webgl");
+    const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    return JSON.stringify({
+      ua: navigator.userAgent, platform: navigator.platform, languages: navigator.languages,
+      cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone, offsets: [at(0), at(6)],
+      brands: navigator.userAgentData && navigator.userAgentData.toJSON(),
+      gpu: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+    });
+  })()`;
+  const url = URL.createObjectURL(new Blob([`postMessage(${read})`]));
+  const worker = await new Promise((done, fail) => {
+    const w = new Worker(url);
+    w.onmessage = (e) => done(e.data);
+    w.onerror = () => fail(new Error("worker failed"));
+  });
+  return { page: (0, eval)(read), worker, webdriver: navigator.webdriver };
+})()"#;
+
+/// Everything WebRTC tells a page about addresses: candidates, SDP and stats.
+const WEBRTC: &str = r#"(async () => {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:198.51.100.1:3478" }] });
+  const seen = [];
+  pc.onicecandidate = (e) => e.candidate && seen.push(e.candidate.candidate);
+  pc.createDataChannel("x");
+  await pc.setLocalDescription(await pc.createOffer());
+  const until = Date.now() + 8000;
+  while (pc.iceGatheringState !== "complete" && Date.now() < until)
+    await new Promise((r) => setTimeout(r, 100));
+  const stats = [...(await pc.getStats()).values()].filter((s) => /candidate|transport/.test(s.type));
+  const sdp = pc.localDescription.sdp;
+  pc.close();
+  return { candidates: seen, sdp, stats };
+})()"#;
+
+async fn ask_page(id: &str, script: &str) -> anyhow::Result<serde_json::Value> {
+    let reply = cdp::page_call(
+        id,
+        "Runtime.evaluate",
+        json!({ "expression": script, "awaitPromise": true, "returnByValue": true }),
+    )
+    .await?;
+    anyhow::ensure!(reply.get("exceptionDetails").is_none(), "{reply}");
+    Ok(reply["result"]["value"].clone())
+}
+
+/// The addresses in a text, as words of their own: one can start with another.
+fn addresses_in(text: &str) -> std::collections::HashSet<std::net::IpAddr> {
+    text.split(|c: char| !(c.is_ascii_hexdigit() || c == '.' || c == ':'))
+        .filter_map(|word| word.parse().ok())
+        .filter(|ip: &std::net::IpAddr| {
+            !ip.is_loopback() && !ip.is_unspecified() && !ip.to_string().starts_with("255.")
+        })
+        .collect()
+}
+
+/// The addresses of every network adapter of this computer, and its gateways.
+fn own_addresses() -> std::collections::HashSet<std::net::IpAddr> {
+    let mut list = if cfg!(windows) {
+        std::process::Command::new("ipconfig")
+    } else {
+        let mut hostname = std::process::Command::new("hostname");
+        hostname.arg("-I");
+        hostname
+    };
+    let own = addresses_in(&String::from_utf8_lossy(&list.output().unwrap().stdout));
+    assert!(!own.is_empty(), "this computer has no address to look for");
+    own
+}
+
+async fn leak_case(webrtc: &str) -> anyhow::Result<()> {
+    let (port, stuns, _proxy) = serve_socks5().await;
+    let id = format!("leaks-{}", uuid::Uuid::new_v4().simple());
+    let profile = json!({
+        "name": "Isolated leak check", "webrtc": webrtc, "timezone": "America/New_York",
+        "_meta": {
+            "id": id, "temporary": true,
+            "inline_proxy": {
+                "id": "", "name": "isolated-loopback", "kind": "socks5",
+                "host": "127.0.0.1", "port": port, "username": "", "password": ""
+            }
+        }
+    });
+    std::fs::write(
+        store::profiles_dir()?.join(format!("{id}.json")),
+        serde_json::to_vec(&profile)?,
+    )?;
+    let outcome = launch::launch_profile(&id, true, true, false).await?;
+    let probed = stuns.load(Ordering::SeqCst);
+    let result: anyhow::Result<_> = async {
+        let ws = outcome
+            .cdp
+            .as_ref()
+            .map(|c| c.web_socket_debugger_url.clone())
+            .ok_or_else(|| anyhow::anyhow!("CDP did not start"))?;
+        cdp::attach(id.clone(), ws).await?;
+        let mut loaded = false;
+        for _ in 0..NAV_ATTEMPTS {
+            loaded = loaded || navigate_and_read(&id, 80, BODY).await?;
+        }
+        anyhow::ensure!(loaded, "the page did not load through the proxy");
+        Ok((ask_page(&id, IDENTITY).await?, ask_page(&id, WEBRTC).await?))
+    }
+    .await;
+    cdp::detach(&id);
+    Tracker::shared()
+        .kill_if_instance(&id, outcome.pid, &outcome.launch_instance_token)
+        .await?;
+    gone_after(&id).await;
+    let (identity, rtc) = result?;
+
+    let read = |who: &str| -> serde_json::Value {
+        serde_json::from_str(identity[who].as_str().unwrap_or_default()).unwrap_or_default()
+    };
+    let (page, worker) = (read("page"), read("worker"));
+    anyhow::ensure!(page == worker, "page {page}\nworker {worker}");
+    anyhow::ensure!(page["zone"] == "America/New_York", "{page}");
+    anyhow::ensure!(
+        page["offsets"] == json!([300, 240]),
+        "winter/summer: {page}"
+    );
+    anyhow::ensure!(identity["webdriver"] != true, "navigator.webdriver is set");
+
+    let told = rtc.to_string();
+    let relayed = stuns.load(Ordering::SeqCst) - probed;
+    eprintln!(
+        "leaks {webrtc}: candidates={} relayed_stun={relayed} exit_shown={}",
+        rtc["candidates"].as_array().map_or(0, Vec::len),
+        told.contains("203.0.113.7")
+    );
+    // Not printed: the addresses stay out of the log. The engine makes up a LAN
+    // address of its own for a host candidate.
+    anyhow::ensure!(
+        addresses_in(&told).is_disjoint(&own_addresses()),
+        "{webrtc}: WebRTC shows this computer's address"
+    );
+    anyhow::ensure!(
+        webrtc != "block" || rtc["candidates"] == json!([]),
+        "block: WebRTC still gave a candidate"
+    );
+    anyhow::ensure!(
+        webrtc != "auto" || relayed > 0,
+        "auto: no STUN request went through the proxy's UDP relay"
+    );
+    Ok(())
+}
+
+/// The control of [`leak_case`]: without a proxy the same script does find this
+/// computer's address, so finding none behind one means something.
+async fn address_shows_without_a_proxy() -> anyhow::Result<()> {
+    let (target, _direct) = serve(None, Arc::default()).await;
+    let id = format!("leaks-{}", uuid::Uuid::new_v4().simple());
+    let profile = json!({ "name": "Isolated leak control", "webrtc": "auto",
+        "_meta": { "id": id, "temporary": true } });
+    std::fs::write(
+        store::profiles_dir()?.join(format!("{id}.json")),
+        serde_json::to_vec(&profile)?,
+    )?;
+    let outcome = launch::launch_profile(&id, true, true, false).await?;
+    let told = async {
+        let ws = outcome
+            .cdp
+            .as_ref()
+            .map(|c| c.web_socket_debugger_url.clone())
+            .ok_or_else(|| anyhow::anyhow!("CDP did not start"))?;
+        cdp::attach(id.clone(), ws).await?;
+        navigate_and_read(&id, target, "direct").await?;
+        ask_page(&id, WEBRTC).await
+    }
+    .await;
+    cdp::detach(&id);
+    Tracker::shared()
+        .kill_if_instance(&id, outcome.pid, &outcome.launch_instance_token)
+        .await?;
+    gone_after(&id).await;
+    let told = told?.to_string();
+    anyhow::ensure!(
+        !addresses_in(&told).is_disjoint(&own_addresses()),
+        "the script cannot see an address that is there"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; launches isolated headless engines"]
+fn a_page_learns_neither_the_real_address_nor_the_real_clock() {
+    // Without mDNS names a leaked address shows as itself.
+    with_test_engine(
+        "--proxy-bypass-list=<-loopback> --disable-features=WebRtcHideLocalIpsWithMdns",
+        async {
+            address_shows_without_a_proxy().await.unwrap();
+            for webrtc in ["auto", "tcp_only", "block"] {
+                leak_case(webrtc).await.unwrap();
+            }
+        },
+    );
 }
 
 /// Seconds until the profile's browser is gone.

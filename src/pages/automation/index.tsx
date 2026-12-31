@@ -16,11 +16,12 @@ import {
   emptyBlock,
   emptyProject,
   useAutomation,
+  type BatchRow,
   type Block,
   type Project,
   type RunReport,
 } from "../../entities/automation";
-import { useProfile } from "../../entities/profile";
+import { useProfile, type ProfileMeta } from "../../entities/profile";
 import { ScheduleCard } from "./ScheduleCard";
 import { useT } from "../../shared/i18n";
 import { safeUiError } from "../../shared/lib/utils";
@@ -337,6 +338,71 @@ function RunPanel({ report }: { report: RunReport }) {
   );
 }
 
+/// A run over a folder or a tag, profile by profile.
+function BatchPanel({ project, rows }: { project: Project; rows: BatchRow[] }) {
+  const t = useT();
+  const running = useAutomation((s) => s.running);
+  const stopping = useAutomation((s) => s.batchStopping);
+  const stop = useAutomation((s) => s.stopBatch);
+  const runMany = useAutomation((s) => s.runMany);
+  const failed = rows.filter((r) => r.state === "failed");
+  const done = rows.filter((r) => r.state === "ok" || r.state === "failed").length;
+  return (
+    <section
+      aria-label={t("automation.batch.title", { n: rows.length })}
+      className="overflow-hidden rounded-12 bg-bg-white-0 ring-1 ring-inset ring-stroke-soft-200"
+    >
+      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+        <span className="text-label-xs text-text-strong-950" role="status">
+          {t("automation.batch.title", { n: rows.length })} · {running
+            ? t("automation.batch.progress", { done, n: rows.length })
+            : t("automation.batch.summary", { ok: done - failed.length, bad: failed.length })}
+        </span>
+        {running ? (
+          <Button variant="neutral" mode="stroke" size="2xsmall" disabled={stopping} onClick={stop}>
+            {stopping ? t("automation.batch.stopping") : t("automation.batch.stopAfter")}
+          </Button>
+        ) : failed.length > 0 && (
+          <Button variant="primary" mode="lighter" size="2xsmall" onClick={() => runMany(project, failed, true)}>
+            {t("automation.batch.retry", { n: failed.length })}
+          </Button>
+        )}
+      </div>
+      <div className="h-0.5 bg-stroke-soft-200" aria-hidden="true">
+        <div
+          className="h-full origin-left bg-primary-base transition-transform duration-300 ease-out motion-reduce:transition-none"
+          style={{ transform: `scaleX(${done / rows.length})` }}
+        />
+      </div>
+      <ul className="m-0 max-h-[320px] list-none overflow-y-auto p-0">
+        {rows.map((r) => (
+          <li
+            key={r.id}
+            className="grid grid-cols-[minmax(120px,240px)_minmax(0,1fr)_90px] items-center gap-3 border-t border-stroke-soft-200 px-4 py-2 text-paragraph-xs first:border-t-0"
+          >
+            <span className="truncate text-text-strong-950" title={r.name}>{r.name}</span>
+            <span className="truncate text-text-sub-600" title={r.error}>{r.error}</span>
+            <span
+              className={cn(
+                "text-right",
+                r.state === "ok" && "text-success-base",
+                r.state === "failed" && "text-error-base",
+                r.state === "running" && "text-primary-base",
+                r.state === "waiting" && "text-text-soft-400",
+              )}
+            >
+              {t(r.state === "ok" ? "automation.run.passed"
+                : r.state === "failed" ? "automation.run.failed"
+                : r.state === "running" ? "automation.batch.running"
+                : "automation.batch.waiting")}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Editor({ project }: { project: Project }) {
   const patch = useAutomation((s) => s.patchEditing);
   const save = useAutomation((s) => s.save);
@@ -348,8 +414,27 @@ function Editor({ project }: { project: Project }) {
   const setRunProfile = useAutomation((s) => s.setRunProfile);
   const profiles = useProfile((s) => s.profiles);
 
+  const batch = useAutomation((s) => s.batch);
+  const batchOf = useAutomation((s) => s.batchOf);
+  const runMany = useAutomation((s) => s.runMany);
+
   const t = useT();
   const setBlocks = (blocks: Block[]) => patch({ blocks });
+
+  // Folders and tags stand beside the profiles as places to run.
+  const groups = useMemo(() => {
+    const by = new Map<string, { label: string; members: ProfileMeta[] }>();
+    const put = (value: string, label: string, p: ProfileMeta) => {
+      const group = by.get(value) ?? { label, members: [] };
+      group.members.push(p);
+      by.set(value, group);
+    };
+    for (const p of profiles) if (p.folder) put(`folder:${p.folder}`, t("automation.folderTarget", { name: p.folder }), p);
+    for (const p of profiles) for (const tag of p.tags) put(`tag:${tag}`, t("automation.tagTarget", { name: tag }), p);
+    return by;
+  }, [profiles, t]);
+  // A folder or tag that lost its last profile is an empty group, not a profile id.
+  const group = groups.get(runProfile) ?? (/^(folder|tag):/.test(runProfile) ? { label: "", members: [] } : undefined);
 
   return (
     <div className="flex flex-col gap-3">
@@ -384,9 +469,13 @@ function Editor({ project }: { project: Project }) {
             title={t("automation.runAgainst")}
             value={runProfile}
             onChange={setRunProfile}
-            isSearchable={profiles.length > 8}
+            isSearchable={profiles.length + groups.size > 8}
             options={[
               { value: "", label: t("automation.param.pickAProfile") },
+              ...[...groups].map(([value, g]) => ({
+                value,
+                label: t("automation.manyProfiles", { name: g.label, n: g.members.length }),
+              })),
               ...profiles.map((p) => ({ value: p.id, label: p.name })),
             ]}
           />
@@ -395,14 +484,16 @@ function Editor({ project }: { project: Project }) {
           variant="primary" mode="filled" size="small"
           disabled={running || !project.id}
           leftIcon={<PlayIcon className="size-4" />}
-          onClick={() => run(project)}
+          onClick={() => (group ? runMany(project, group.members) : run(project))}
         >
           {running ? t("automation.running") : t("automation.run")}
         </Button>
         <p className="m-0 flex-1 text-paragraph-xs text-text-soft-400">
-          {t("automation.runHelp")}
+          {t(group ? "automation.batch.help" : "automation.runHelp")}
         </p>
       </div>
+
+      {batch && batchOf === project.id && <BatchPanel project={project} rows={batch} />}
 
       <ScheduleCard project={project} />
 

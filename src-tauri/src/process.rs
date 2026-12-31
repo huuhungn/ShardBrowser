@@ -213,6 +213,29 @@ pub struct VerificationStatus {
     pub updated_at: u64,
 }
 
+/// A browser that ends with an error within this time of its start never
+/// opened a window. One the operator closes ends without an error.
+const EARLY_EXIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a browser that nobody stopped failed to start. One still holding the
+/// profile has only changed process (#109).
+fn failed_to_start(success: bool, ran: std::time::Duration, still_open: bool) -> bool {
+    !success && ran < EARLY_EXIT && !still_open
+}
+
+fn early_exit_reason(status: &std::process::ExitStatus) -> String {
+    #[allow(unused_mut)]
+    let mut key = "launch.endedAtStart";
+    // Ubuntu 23.10 and newer keep Chromium's sandbox from starting this way.
+    #[cfg(target_os = "linux")]
+    if std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+        .is_ok_and(|v| v.trim() == "1")
+    {
+        key = "launch.endedAtStartSandbox";
+    }
+    crate::errcode::code_with(key, &[("status", &status.to_string())])
+}
+
 impl Tracker {
     pub fn new() -> Self {
         Self {
@@ -270,8 +293,9 @@ impl Tracker {
         let tracked_launch_instance_token = launch_instance_token.clone();
         tokio::spawn(async move {
             let mut stopped = false;
+            let mut ended = None;
             tokio::select! {
-                _ = child.wait() => {}
+                status = child.wait() => ended = status.ok(),
                 _ = rx.recv() => {
                     stopped = true;
                     // A further Stop must not wait on a full channel.
@@ -307,6 +331,13 @@ impl Tracker {
                         let _ = child.wait().await;
                     }
                 }
+            }
+            if let Some(status) = ended.filter(|s| {
+                let still_open = udd.as_deref().is_some_and(lock_is_live);
+                failed_to_start(s.success(), started_at.elapsed(), still_open)
+            }) {
+                eprintln!("[launcher] {profile_id}: the browser ended at start ({status})");
+                crate::notify_browser_died(&profile_id, &early_exit_reason(&status));
             }
             // The process we started is gone, which is not the same as the
             // browser being gone (#109). A launcher running as administrator
@@ -613,6 +644,16 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("immediate exit child remained tracked: {profile_id}");
+    }
+
+    #[test]
+    fn only_a_browser_that_failed_by_itself_at_start_is_reported() {
+        let secs = std::time::Duration::from_secs;
+        assert!(super::failed_to_start(false, secs(1), false));
+        // Closed by the operator, restarted under another process, or long open.
+        assert!(!super::failed_to_start(true, secs(1), false));
+        assert!(!super::failed_to_start(false, secs(1), true));
+        assert!(!super::failed_to_start(false, secs(60), false));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -26,6 +26,7 @@ import { useNav } from "../shared/model/navigation";
 
 import { toast } from "../shared/model/toast";
 import { t } from "../shared/i18n";
+import { useProfile } from "../entities/profile";
 
 export function App() {
   const section = useNav((s) => s.section);
@@ -43,6 +44,14 @@ export function App() {
       disposed = true;
       un?.();
     };
+  }, []);
+
+  // A browser can end before it shows a window; without this Start does nothing visible.
+  useEffect(() => {
+    const un = listen<{ id: string; reason: string }>("browser-died", ({ payload }) => {
+      useProfile.getState().browserDied(payload.id, payload.reason);
+    });
+    return () => { void un.then((fn) => fn()); };
   }, []);
 
   return (

@@ -702,9 +702,12 @@ pub(crate) fn atomic_write(path: &std::path::Path, body: &[u8]) -> Result<()> {
         })?;
     let temporary = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        // These files hold proxy logins and two-factor keys.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
             .open(&temporary)
             .with_context(|| format!("create temporary profile record {}", temporary.display()))?;
         file.write_all(body).with_context(|| {
@@ -853,7 +856,7 @@ pub fn delete(id: &str) -> Result<()> {
     remove(id)?;
     // Not in the trash's `remove`: a trashed profile's cache comes back with it.
     store::remove_browser_cache(&store::user_data_root()?.join(id));
-    Ok(())
+    crate::two_factor::remove(id)
 }
 
 /// The record and data of `id`, once the trash has archived them, or for

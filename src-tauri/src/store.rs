@@ -250,6 +250,12 @@ pub fn tags_path() -> Result<PathBuf> {
     Ok(config_root()?.join("tags.json"))
 }
 
+/// Two-factor secrets by profile id, apart from the profile records so that no
+/// export, copy or API answer carries one.
+pub fn two_factor_path() -> Result<PathBuf> {
+    Ok(config_root()?.join("two-factor.json"))
+}
+
 /// ProxyShard billing-API config (Bearer key). Kept in its own file so the
 /// Settings page (which round-trips the whole Settings struct) can never
 /// clobber the saved key.

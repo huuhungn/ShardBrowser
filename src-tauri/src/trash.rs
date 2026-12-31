@@ -253,6 +253,7 @@ pub fn purge(id: &str) -> Result<()> {
     let _ = fs::remove_file(meta_path);
     if !live {
         store::remove_browser_cache(&store::user_data_root()?.join(id));
+        crate::two_factor::remove(id)?;
     }
     Ok(())
 }

@@ -42,6 +42,14 @@ export const emptyProject = (): Project => ({
   updated_at: 0,
 });
 
+/** One profile of a run over a folder or a tag. */
+export type BatchRow = {
+  id: string;
+  name: string;
+  state: "waiting" | "running" | "ok" | "failed";
+  error?: string;
+};
+
 export type AutomationStore = {
   status: "idle" | "loading" | "ready" | "error";
   items: Project[];
@@ -55,6 +63,12 @@ export type AutomationStore = {
   running: boolean;
   /** The last run's report, shown under the editor. */
   lastRun: RunReport | null;
+  /** The run over many profiles, kept after it ends; null when there was none. */
+  batch: BatchRow[] | null;
+  /** The project `batch` ran. */
+  batchOf: string;
+  /** Asked to stop: the profile that runs now is the last one. */
+  batchStopping: boolean;
   /** Scheduled runs, by project id. */
   lastRuns: Record<string, LastRun>;
 
@@ -67,6 +81,10 @@ export type AutomationStore = {
   save: (p: Project) => Promise<void>;
   remove: (p: Project) => Promise<void>;
   run: (p: Project) => Promise<void>;
+  /** Run `p` in each of `profiles`, one after the other. `again` keeps the
+   *  other rows of the last batch beside them. */
+  runMany: (p: Project, profiles: { id: string; name: string }[], again?: boolean) => Promise<void>;
+  stopBatch: () => void;
 };
 
 export const useAutomation = create<AutomationStore>((set, get) => ({
@@ -77,6 +95,9 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
   runProfile: "",
   running: false,
   lastRun: null,
+  batch: null,
+  batchOf: "",
+  batchStopping: false,
   lastRuns: {},
 
   init: async () => {
@@ -150,7 +171,7 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
       toast.err(t("automation.saveTheProjectBeforeRunningIt"));
       return;
     }
-    set({ running: true, lastRun: null });
+    set({ running: true, lastRun: null, batch: null });
     try {
       const report = await automationRun(p.id, profileId);
       set({ lastRun: report });
@@ -163,4 +184,48 @@ export const useAutomation = create<AutomationStore>((set, get) => ({
       set({ running: false });
     }
   },
+
+  runMany: async (p, profiles, again = false) => {
+    if (get().running) return;
+    if (!p.id) {
+      toast.err(t("automation.saveTheProjectBeforeRunningIt"));
+      return;
+    }
+    if (profiles.length === 0) {
+      toast.err(t("automation.batch.empty"));
+      return;
+    }
+    const ids = new Set(profiles.map((x) => x.id));
+    const kept = again ? (get().batch ?? []).filter((r) => !ids.has(r.id)) : [];
+    set({
+      running: true,
+      batchStopping: false,
+      batchOf: p.id,
+      lastRun: null,
+      batch: [...kept, ...profiles.map((x) => ({ id: x.id, name: x.name, state: "waiting" as const }))],
+    });
+    const mark = (id: string, patch: Partial<BatchRow>) =>
+      set({ batch: (get().batch ?? []).map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+    for (const { id } of profiles) {
+      if (get().batchStopping) break;
+      mark(id, { state: "running" });
+      try {
+        const report = await automationRun(p.id, id, true);
+        // The last one: an earlier try of a step may have failed and recovered.
+        const bad = report.steps.filter((s) => s.outcome === "failed" && s.error).pop();
+        mark(id, report.ok
+          ? { state: "ok" }
+          : { state: "failed", error: safeUiError(bad?.error || report.stopped_because || t("automation.runFailed")) });
+      } catch (e) {
+        mark(id, { state: "failed", error: safeUiError(e) });
+      }
+    }
+    const rows = get().batch ?? [];
+    const bad = rows.filter((r) => r.state === "failed").length;
+    const summary = t("automation.batch.summary", { ok: rows.filter((r) => r.state === "ok").length, bad });
+    if (bad) toast.err(summary);
+    else toast.ok(summary);
+    set({ running: false, batchStopping: false });
+  },
+  stopBatch: () => set({ batchStopping: true }),
 }));

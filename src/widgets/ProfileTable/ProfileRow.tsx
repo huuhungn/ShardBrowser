@@ -53,6 +53,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
   const selectRangeTo = useProfile((s) => s.selectRangeTo);
   const setQuickEdit = useProfile((s) => s.setQuickEdit);
   const setCopiesOf = useProfile((s) => s.setCopiesOf);
+  const setTwoFactorOf = useProfile((s) => s.setTwoFactorOf);
   const setFolderModal = useProfile((s) => s.setFolderModal);
   const setProfileFolder = useProfile((s) => s.setProfileFolder);
   const exportCookies = useProfile((s) => s.exportCookies);
@@ -97,6 +98,8 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
     ...(p.folder
       ? [{ label: t("profileTable.removeFromFolder"), onClick: () => setProfileFolder(p.id, "") }]
       : []),
+    { sep: true, label: "", onClick: () => {} },
+    { label: t("twoFactor.menu"), onClick: () => setTwoFactorOf(p) },
     { sep: true, label: "", onClick: () => {} },
     // These read or replace the whole profile directory, which Chromium holds
     // open while it runs. Showing them greyed with the reason beats letting
