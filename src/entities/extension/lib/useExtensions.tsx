@@ -34,7 +34,9 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   linkOpen: false,
 
   init: async () => {
-    if (get().status === "loading" || get().status === "ready") return;
+    if (get().status === "loading") return;
+    // Changes made while the page was closed reached the disk only.
+    if (get().status === "ready") return get().reload();
     set({ status: "loading" });
     try {
       set({ items: await extensionList(), status: "ready" });

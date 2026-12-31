@@ -27,6 +27,9 @@ import { pollWhileVisible } from "../../../shared/lib/visiblePoll";
 
 const FOLDERS_KEY = "shardx-folders";
 
+/** The bulk launch that may go on; a new one, Stop or Clear takes its place. */
+let bulkRun = 0;
+
 const loadFolderRegistry = (): string[] => {
   try { return JSON.parse(localStorage.getItem(FOLDERS_KEY) || "[]"); }
   catch { return []; }
@@ -196,7 +199,12 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   init: async () => {
     // A failed load must be retryable, so only an in-flight or successful
     // load short-circuits. Retrying clears the previous error first.
-    if (get().status === "loading" || get().status === "ready") return;
+    if (get().status === "loading") return;
+    // Changes made while the page was closed reached the disk only.
+    if (get().status === "ready") {
+      fingerprintList().then((fingerprints) => set({ fingerprints })).catch(() => {});
+      return get().reload();
+    }
     // Re-read the folder registry here rather than trusting the value captured
     // at module-eval time: the store module is imported before bootstrap runs,
     // so a registry written after that (another window, or the e2e fixture)
@@ -371,7 +379,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     }
     set({ selected: next });
   },
-  clearSelected: () => set({ selected: new Set<string>(), anchorId: null }),
+  clearSelected: () => {
+    bulkRun++;
+    set({ selected: new Set<string>(), anchorId: null });
+  },
 
   expand: async (id) => {
     if (get().expanded === id) { set({ expanded: null, draft: null }); return; }
@@ -746,14 +757,26 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       message: t("profile.launchAskMany", { n }),
     })) !== true) return;
     const failures: string[] = [];
+    const run = ++bulkRun;
     for (const id of ids) {
-      // Clear, Stop or an unticked row calls off the launches still to come.
-      if (get().running[id] || !get().selected.has(id)) continue;
+      if (run !== bulkRun) break;
+      // An unticked row calls off its own launch.
+      if (get().running[id] || get().startBusy.has(id) || !get().selected.has(id)) continue;
+      set({ startBusy: new Set([...get().startBusy, id]) });
       try { await launch(id); }
-      catch (e) { failures.push(safeUiError(e)); }
+      catch (e) {
+        // Cancelled, or running already: the poll had not seen that browser yet.
+        if (!/launch\.cancelled|profile\.stopRunningBrowser/.test(String(e))) failures.push(safeUiError(e));
+      } finally {
+        const busy = new Set(get().startBusy);
+        busy.delete(id);
+        set({ startBusy: busy });
+      }
     }
     // Rows ticked while this ran stay ticked.
-    set({ selected: new Set([...get().selected].filter((id) => !ids.includes(id))) });
+    if (run === bulkRun) {
+      set({ selected: new Set([...get().selected].filter((id) => !ids.includes(id))) });
+    }
     // Silence here means a user who selected ten profiles and got three
     // browsers has no idea the other seven failed, or why.
     if (failures.length) {
@@ -770,7 +793,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     const ids = get().selected;
     get().clearSelected();
     for (const id of ids) {
-      try { await processKill(id); }
+      try {
+        if (get().startBusy.has(id)) await launchCancel(id);
+        await processKill(id);
+      }
       catch (e) { failures.push(safeUiError(e)); }
     }
     if (failures.length) {

@@ -239,7 +239,7 @@ const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy
   }] : []),
 ];
 
-// "proxy-ux": the latest test of each proxy, the way proxy_last_test returns it.
+// "proxy-ux": the latest test of each proxy, the way proxy_latest_tests returns it.
 const testedSnapshot = (ip: string, country_code: string, country: string, city: string) => ({
   first_seen: "@1767225000", last_seen: "@1767225600", ip, country_code, country, region: "",
   city, isp: "Fixture ISP", timezone: "", latitude: 0, longitude: 0, tcp_ms: 40, udp_ms: 55,
@@ -330,7 +330,10 @@ type E2EWindow = Window & {
 };
 
 function updateInfo() {
-  const available = params.get("update") !== "none";
+  // "later": published while the launcher is open.
+  const available = params.get("update") === "later"
+    ? count("UpdateChecks") > 1
+    : params.get("update") !== "none";
   return {
     current: "0.1.29",
     latest: available ? "v0.1.29" : null,
@@ -351,10 +354,11 @@ function updateChannel(payload?: InvokeArgs) {
   return (payload as { onEvent?: MockUpdateChannel } | undefined)?.onEvent;
 }
 
-function count(name: string) {
+function count(name: string): number {
   const key = `e2e${name}`;
   const current = Number(document.documentElement.dataset[key] ?? 0) + 1;
   document.documentElement.dataset[key] = String(current);
+  return current;
 }
 
 function mcpStatus() {
@@ -453,7 +457,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       try {
         if (Number(params.get("profilesDelay") ?? 0) > 0) await wait(Number(params.get("profilesDelay")));
         if (profileFailures-- > 0) throw new Error("fixture profile list failed");
-        return [...profiles];
+        // A copy, as from the backend: a later change must not reach the page by itself.
+        return structuredClone(profiles);
       } finally {
         profileListsInFlight -= 1;
       }
@@ -594,8 +599,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       proxySnapshots[entry.id] = fresh;
       return fresh;
     }
-    case "proxy_last_test":
-      return proxySnapshots[(payload as { id?: string } | undefined)?.id ?? ""] ?? null;
+    case "proxy_latest_tests":
+      return { ...proxySnapshots };
     case "settings_get":
       return { ...settings };
     case "settings_load_error":
@@ -843,6 +848,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         document.documentElement.dataset.e2eUpdateCheckPending = "false";
       }
       if (Number(params.get("updateDelay") ?? 0) > 0) await wait(Number(params.get("updateDelay")));
+      if (params.get("update") === "offline-first" && count("UpdateChecks") === 1) throw new Error("fixture offline");
       if (params.get("update") === "check-error") throw new Error("fixture update check failed");
       return updateInfo();
     case "launcher_update_download": {
@@ -900,6 +906,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "location_recheck":
       count("LocationRechecks");
       return null;
+    case "process_kill":
+      return false; // no child: the fixture's launches never leave a browser behind
     case "launch_cancel":
       cancelPendingLaunch?.();
       return null;

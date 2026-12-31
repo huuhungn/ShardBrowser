@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Alert, Button, Modal, ProgressBar, cn } from "@proxyshard/shardx-ui-kit";
 import { safeUiError } from "../../shared/lib/utils";
+import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 import { ShardMini } from "../../shared/icons";
 import type { RtUpdate } from "../../shared/types";
 import { useT } from "../../shared/i18n";
@@ -25,6 +26,9 @@ type UpdateDownloadEvent =
   | { event: "progress"; data: { chunk_length: number } }
   | { event: "finished" };
 
+/** The launcher stays open for days, so one check at the start is not enough. */
+const RECHECK_MS = 6 * 60 * 60_000;
+
 export function UpdaterPill() {
   const t = useT();
   const [info, setInfo] = useState<RtUpdate | null>(null);
@@ -37,12 +41,14 @@ export function UpdaterPill() {
   });
   const trigger = useRef<HTMLButtonElement>(null);
 
+  const checkedAt = useRef(0);
   const check = () => {
     setPhase("checking");
     setError(null);
     setProgress({ received: 0, total: null });
     invoke<RtUpdate>("launcher_update_check")
       .then((next) => {
+        checkedAt.current = Date.now();
         setInfo(next);
         setPhase(next.update_available ? "available" : "up_to_date");
       })
@@ -53,6 +59,22 @@ export function UpdaterPill() {
   };
 
   useEffect(check, []);
+
+  // Also after a check that failed: the launcher may start before the network is up.
+  const mayRecheck = useRef(false);
+  mayRecheck.current = phase === "up_to_date" || (phase === "error" && !info?.update_available);
+  // A quiet check never shows a spinner or an error.
+  useEffect(() => pollWhileVisible(() => {
+    if (!mayRecheck.current || Date.now() - checkedAt.current < RECHECK_MS) return;
+    invoke<RtUpdate>("launcher_update_check")
+      .then((next) => {
+        if (!mayRecheck.current) return;
+        checkedAt.current = Date.now();
+        setInfo(next);
+        setPhase(next.update_available ? "available" : "up_to_date");
+      })
+      .catch(() => {});
+  }, 30 * 60_000, null), []);
 
   const busy = phase === "downloading" || phase === "installing";
 

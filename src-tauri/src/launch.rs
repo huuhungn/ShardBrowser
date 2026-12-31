@@ -666,6 +666,11 @@ pub async fn launch_profile_synced(
         Some(udd.clone()),
     );
     drop(launch_claim);
+    // A cancel made while the browser was being started: Stop could not see it yet.
+    if let Err(cancelled) = check_cancel(profile_id) {
+        Tracker::shared().kill(profile_id).await?;
+        return Err(cancelled);
+    }
     match bound_proxy.as_ref() {
         Some(p) => exit_guard::watch(profile_id, p, exit_geo.as_ref()),
         // Started again without a proxy: nothing left to watch.

@@ -2,6 +2,7 @@
 //
 // Runs `shardx launcher ...` (Node SDK) and `shardx-mcp launcher ...` (Rust) on the same cases
 // against a fake launcher API, and compares exit code, stdout, stderr and the request sent.
+// `binaryCases` are commands only `shardx-mcp` has.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
@@ -95,6 +96,7 @@ const run = (command, args, env) =>
     const base = { ...process.env };
     for (const k of ["SHARDX_API", "SHARDX_TOKEN"]) delete base[k];
     const child = spawn(command, args, {
+      timeout: 30_000,
       env: {
         ...base,
         HOME: home,
@@ -166,7 +168,26 @@ for (const [name, c] of Object.entries(cases)) {
     console.log(`FAIL ${name}\n${e.message}`);
   }
 }
+
+const direct = { SHARDX_API: `http://127.0.0.1:${port}`, SHARDX_TOKEN: "t" };
+const binaryCases = {
+  "a mistyped command does not start the server": { args: ["lancher"], code: 2, err: "unknown command: lancher" },
+  "a plain-text refusal is shown": {
+    args: ["call", "import_proxies", "text=x"],
+    reply: { status: 422, body: "Failed to deserialize the JSON body" },
+    code: 1,
+    err: "HTTP 422: Failed to deserialize the JSON body",
+  },
+};
+for (const [name, c] of Object.entries(binaryCases)) {
+  reply = c.reply ?? ok(null);
+  const r = await run(binary, c.args, direct);
+  const good = r.code === c.code && r.err.includes(c.err) && !r.out;
+  if (!good) failed++;
+  console.log(good ? `ok   ${name}` : `FAIL ${name}\n${JSON.stringify(r)}`);
+}
+const total = Object.keys(cases).length + Object.keys(binaryCases).length;
 server.close();
 rmSync(home, { recursive: true, force: true });
-console.log(`${Object.keys(cases).length - failed}/${Object.keys(cases).length} cases equal`);
+console.log(`${total - failed}/${total} cases good`);
 process.exitCode = failed ? 1 : 0;

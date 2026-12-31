@@ -1162,7 +1162,15 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/ProxySummary" }
                     description: Every proxy of the list, the ones already stored included.
+        "400":
+          description: The body is not JSON. The answer is plain text.
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "413":
+          description: The body is over 2 MB. The answer is plain text.
+        "415":
+          description: No `Content-Type` of `application/json`. The answer is plain text.
+        "422":
+          description: No `text`, an unknown field or a wrong type. The answer is plain text.
 
   /proxies/{id}/test:
     post:
@@ -1226,8 +1234,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "415":
+          description: No `Content-Type` of `application/json`. The answer is plain text.
         "422":
-          description: An unknown field or type.
+          description: An unknown field, or a value of the wrong type or range. The answer is plain text.
     delete:
       tags: [Proxies]
       summary: Delete a proxy

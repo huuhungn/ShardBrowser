@@ -105,6 +105,7 @@ export function SettingsPage() {
   };
   useStoreChanged(() => {
     settingsGet().then(adopt).catch(() => {});
+    proxyList().then((list) => { setProxies(list); setProxiesFailed(false); }).catch(() => {});
     void refreshStartup();
     void refreshApi();
   });
