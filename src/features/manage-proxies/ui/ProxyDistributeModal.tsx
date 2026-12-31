@@ -84,7 +84,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
           />
           {/* Not a label: that would pass a click on the caption to the first button. */}
           <div className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("proxy.applyTo")}</span>
+            <span className="text-label-sm text-text-strong-950">{t("proxy.applyTo")}</span>
             <SegmentControl
               size="small"
               className="w-full *:flex-1"
@@ -99,7 +99,7 @@ export function ProxyDistributeModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {scope === "all" && boundCount > 0 && (
-          <p className="m-0 rounded-8 bg-warning-alpha-16 px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
+          <p className="m-0 rounded-8 bg-warning-background px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
             {t(boundCount === 1 ? "proxy.alreadyBoundOne" : "proxy.alreadyBoundMany", { n: boundCount })}
           </p>
         )}

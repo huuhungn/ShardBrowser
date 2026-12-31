@@ -738,14 +738,22 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   },
 
   bulkLaunch: async () => {
-    const { selected, running } = get();
+    const ids = [...get().selected];
+    const n = ids.filter((id) => !get().running[id]).length;
+    // More than a page of the table: one stray click would open them all.
+    if (n > 20 && (await confirmModal({
+      title: t("profile.launchProfiles"),
+      message: t("profile.launchAskMany", { n }),
+    })) !== true) return;
     const failures: string[] = [];
-    for (const id of selected) {
-      if (running[id]) continue;
+    for (const id of ids) {
+      // Clear, Stop or an unticked row calls off the launches still to come.
+      if (get().running[id] || !get().selected.has(id)) continue;
       try { await launch(id); }
       catch (e) { failures.push(safeUiError(e)); }
     }
-    get().clearSelected();
+    // Rows ticked while this ran stay ticked.
+    set({ selected: new Set([...get().selected].filter((id) => !ids.includes(id))) });
     // Silence here means a user who selected ten profiles and got three
     // browsers has no idea the other seven failed, or why.
     if (failures.length) {
@@ -759,11 +767,12 @@ export const useProfile = create<ProfileStore>((set, get) => ({
 
   bulkStop: async () => {
     const failures: string[] = [];
-    for (const id of get().selected) {
+    const ids = get().selected;
+    get().clearSelected();
+    for (const id of ids) {
       try { await processKill(id); }
       catch (e) { failures.push(safeUiError(e)); }
     }
-    get().clearSelected();
     if (failures.length) {
       toast.err(
         failures.length === 1

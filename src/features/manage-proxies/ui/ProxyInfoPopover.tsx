@@ -51,24 +51,24 @@ export function ProxyInfoPopover({
         {latest?.ip ? (
           <>
             <div className="flex items-center gap-2.5 text-paragraph-sm text-text-strong-950">
-              <span className="inline-grid w-5 place-items-center text-icon-soft-400"><GlobeIcon className="size-4" /></span>
+              <span className="inline-grid w-5 place-items-center text-text-soft-400"><GlobeIcon className="size-4" /></span>
               <span className="mono">{latest.ip}</span>
             </div>
             <div className="flex items-center gap-2.5 text-paragraph-sm text-text-strong-950">
-              <span className="inline-grid w-5 place-items-center text-icon-soft-400">
+              <span className="inline-grid w-5 place-items-center text-text-soft-400">
                 {latest.country_code ? <CountryFlag cc={latest.country_code} height={14} /> : <GlobeIcon className="size-4" />}
               </span>
               <span>{[latest.region, latest.city].filter(Boolean).join(", ") || latest.country || "—"}</span>
             </div>
             {latest.timezone && (
               <div className="flex items-center gap-2.5 text-paragraph-sm text-text-strong-950">
-                <span className="inline-grid w-5 place-items-center text-icon-soft-400"><ClockIcon className="size-4" /></span>
+                <span className="inline-grid w-5 place-items-center text-text-soft-400"><ClockIcon className="size-4" /></span>
                 <span>{latest.timezone}</span>
               </div>
             )}
             {latest.isp && (
               <div className="flex items-center gap-2.5 text-paragraph-sm text-text-strong-950">
-                <span className="inline-grid w-5 place-items-center text-icon-soft-400"><BuildingIcon className="size-4" /></span>
+                <span className="inline-grid w-5 place-items-center text-text-soft-400"><BuildingIcon className="size-4" /></span>
                 <span className="text-paragraph-xs text-text-soft-400">{latest.isp}</span>
               </div>
             )}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
 import { RouteIcon } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
+import { SelectAllStrip } from "../../shared/ui/SelectAllStrip";
 import { SortHeading } from "../../shared/ui/SortHeading";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import { useProxy, useVisibleProxies, useProfileCountByProxy, type ProxySortKey } from "../../entities/proxy";
@@ -13,7 +14,6 @@ const PROXY_PAGE_SIZE = 20;
 
 export function ProxyTable() {
   const t = useT();
-  const totalProxies = useProxy((s) => s.proxies.length);
   const selectProxy = useProxy((s) => s.selectProxy);
   const proxySel = useProxy((s) => s.proxySel);
   const search = useProxy((s) => s.search);
@@ -39,6 +39,7 @@ export function ProxyTable() {
 
   const allPageSelected = pagedProxies.length > 0 && pagedProxies.every((p) => proxySel.has(p.id));
   const anyPageSelected = pagedProxies.some((p) => proxySel.has(p.id));
+  const offerAll = allPageSelected && visible.some((p) => !proxySel.has(p.id));
 
   const heading = (key: ProxySortKey, label: string, className?: string) => (
     <div className={className}>
@@ -54,7 +55,10 @@ export function ProxyTable() {
   return (
     <>
       <div className="overflow-x-auto overflow-y-hidden rounded-12 bg-bg-white-0 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
-        <div className="p-cols w-full justify-between border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400">
+        <div
+          data-table-head
+          className={`p-cols relative w-full justify-between border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400${offerAll ? " [&>:nth-child(n+2)]:invisible" : ""}`}
+        >
           <div>
             <Checkbox
               title={t("proxyTable.selectAllOnThisPage")}
@@ -70,6 +74,9 @@ export function ProxyTable() {
           {heading("profiles", t("proxyTable.profiles"), "head-profiles")}
           {heading("test", t("proxyTable.testResult"))}
           <div></div>
+          {offerAll && (
+            <SelectAllStrip className="left-[54px]" total={visible.length} onSelectAll={() => selectProxy(true, visible)} />
+          )}
         </div>
         {pagedProxies.map((p) => (
           <ProxyRow
@@ -108,7 +115,7 @@ export function ProxyTable() {
             totalPages={proxyPageCount}
             asLinks={false}
             onPageChange={setProxyPage}
-            infoLabel={(p, total) => t("proxyTable.pageInfo", { p, total, n: totalProxies })}
+            infoLabel={(p, total) => t("proxyTable.pageInfo", { p, total, n: visible.length })}
           />
         </div>
       )}

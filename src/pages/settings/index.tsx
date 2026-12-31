@@ -246,7 +246,7 @@ export function SettingsPage() {
       {loadError && (
         <p
           role="alert"
-          className="m-0 mb-3.5 rounded-lg bg-warning-alpha-16 p-3 text-paragraph-sm text-text-strong-950 ring-1 ring-inset ring-warning-base/30"
+          className="m-0 mb-3.5 rounded-lg bg-warning-background p-3 text-paragraph-sm text-text-strong-950 ring-1 ring-inset ring-warning-base/30"
         >
           {t("settings.loadErrorBanner", { detail: loadError })}
         </p>

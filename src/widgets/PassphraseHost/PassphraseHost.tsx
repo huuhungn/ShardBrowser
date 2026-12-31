@@ -65,7 +65,7 @@ export function PassphraseHost() {
           />
         )}
         {mismatch && (
-          <p className="m-0 text-paragraph-xs text-state-error-base">
+          <p className="m-0 text-paragraph-xs text-error-base">
             {t("passphrase.theTwoEntriesDonTMatch")}
           </p>
         )}

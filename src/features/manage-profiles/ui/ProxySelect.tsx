@@ -210,7 +210,7 @@ export function ProxySelect({
           {selected ? label(selected) : t(value ? "profileTable.proxyDeleted" : "proxy.directConnection")}
         </span>
         <ChevronDownIcon
-          className={cn("size-4 shrink-0 text-icon-soft-400 transition-transform", open && "rotate-180")}
+          className={cn("size-4 shrink-0 text-text-soft-400 transition-transform", open && "rotate-180")}
         />
       </button>
       {open && coords && createPortal(

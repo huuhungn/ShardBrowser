@@ -106,7 +106,7 @@ export function Sidebar() {
                 <span
                   className={cn(
                     "grid w-5 place-items-center",
-                    section === it.id ? "text-primary-base" : "text-icon-soft-400",
+                    section === it.id ? "text-primary-base" : "text-text-soft-400",
                   )}
                 >
                   {it.svg}

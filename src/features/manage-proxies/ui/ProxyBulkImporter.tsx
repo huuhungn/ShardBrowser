@@ -178,7 +178,7 @@ curl -x host:port -U user:pass https://...
               {rows.map((r, i) => (
                 <div
                   key={`${r.entry.host}:${r.entry.port}:${i}`}
-                  className={`import-cols border-b border-stroke-soft-200 px-2.5 py-1.5 text-paragraph-xs last:border-b-0${r.status === "ok" ? " bg-success-alpha-16/20" : r.status === "fail" ? " bg-error-alpha-16/20 opacity-85" : ""}`}
+                  className={`import-cols border-b border-stroke-soft-200 px-2.5 py-1.5 text-paragraph-xs last:border-b-0${r.status === "ok" ? " bg-success-background/20" : r.status === "fail" ? " bg-error-background/20 opacity-85" : ""}`}
                 >
                   <Checkbox
                     aria-label={t("proxyTable.selectProxy", { name: `${r.entry.host}:${r.entry.port}` })}
@@ -196,7 +196,7 @@ curl -x host:port -U user:pass https://...
                   </Badge>
                   <span className="mono min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-paragraph-xs text-text-strong-950" title={`${r.entry.host}:${r.entry.port}${r.entry.username ? " @" + r.entry.username : ""}`}>
                     {r.entry.host}:{r.entry.port}
-                    {r.entry.username && <span className="text-text-soft-400"> · {r.entry.username}</span>}
+                    {r.entry.username && <span className="text-text-sub-600"> · {r.entry.username}</span>}
                   </span>
                   <div className="inline-flex items-center justify-end gap-1.5">
                     {r.status === "idle" && <span className="text-text-soft-400">{t("proxy.notTested")}</span>}

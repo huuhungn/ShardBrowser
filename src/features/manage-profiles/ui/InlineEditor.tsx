@@ -162,7 +162,7 @@ export function InlineEditor({
           <Field label={t("profile.profileName")} value={f.name} onChange={(v) => u("name", v)} placeholder={t("profile.eGShopPl1")} />
 
           <label className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("profile.operatingSystem")}</span>
+            <span className="text-label-sm text-text-strong-950">{t("profile.operatingSystem")}</span>
             <SegmentControl
               size="small"
               className="w-full *:flex-1"
@@ -201,7 +201,7 @@ export function InlineEditor({
 
           <div className="flex flex-col gap-1.5">
             <label className="flex flex-col gap-1">
-              <span className="text-label-base font-medium text-text-strong-900">{t("profile.proxy")}</span>
+              <span className="text-label-sm text-text-strong-950">{t("profile.proxy")}</span>
               <ProxySelect
                 value={f.proxy_id}
                 proxies={proxies}
@@ -357,7 +357,7 @@ export function InlineEditor({
           </label>
 
           <label className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("profile.geolocation")}</span>
+            <span className="text-label-sm text-text-strong-950">{t("profile.geolocation")}</span>
             <SegmentControl
               size="small"
               className="w-full *:flex-1"

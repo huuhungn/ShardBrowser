@@ -18,7 +18,7 @@ export function ColorSwatches({
   const t = useT();
   return (
     <div className="flex flex-col gap-1.5">
-      {label && <span className="text-label-base font-medium text-text-strong-900">{label}</span>}
+      {label && <span className="text-label-sm text-text-strong-950">{label}</span>}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"

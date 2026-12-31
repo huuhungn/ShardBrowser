@@ -148,7 +148,7 @@ function ProfileCopiesDialog({ source }: { source: ProfileMeta }) {
         {proxy === "unused" ? !short && (
           <p className="m-0 text-paragraph-xs text-text-sub-600">{t("profile.copies.placeFollows")}</p>
         ) : (
-          <p className="m-0 rounded-8 bg-warning-alpha-16 px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
+          <p className="m-0 rounded-8 bg-warning-background px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
             {t(proxy === "same" ? "profile.copies.ipSame" : "profile.copies.ipOwn")}
           </p>
         )}

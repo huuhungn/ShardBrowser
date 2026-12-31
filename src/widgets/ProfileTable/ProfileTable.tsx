@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Checkbox, Pagination } from "@proxyshard/shardx-ui-kit";
 import { ShardLogo } from "../../shared/icons";
 import { EmptyState } from "../../shared/ui/EmptyState";
+import { SelectAllStrip } from "../../shared/ui/SelectAllStrip";
 import { SortHeading } from "../../shared/ui/SortHeading";
 import { useContextMenu } from "../../shared/hooks/useContextMenu";
 import {
@@ -85,11 +86,15 @@ export function ProfileTable() {
 
   const allPageSelected = paged.length > 0 && paged.every((p) => selected.has(p.id));
   const anyPageSelected = paged.some((p) => selected.has(p.id));
+  const offerAll = allPageSelected && visible.some((p) => !selected.has(p.id));
 
   return (
     <>
       <div className="overflow-x-auto overflow-y-hidden rounded-lg bg-bg-white-0 shadow-[var(--shadow-xs)] ring-1 ring-inset ring-stroke-soft-200">
-        <div className="t-cols whitespace-nowrap border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400">
+        <div
+          data-table-head
+          className={`t-cols relative whitespace-nowrap border-b border-stroke-soft-200 bg-bg-weak-50 text-subheading-2xs text-text-soft-400${offerAll ? " [&>:nth-child(n+3)]:invisible" : ""}`}
+        >
           <div></div>
           <div>
             <Checkbox
@@ -108,6 +113,9 @@ export function ProfileTable() {
           {heading("time", t("profileTable.time"), "head-time")}
           {heading("lastRun", t("profileTable.lastRun"), "head-lastrun")}
           <div></div>
+          {offerAll && (
+            <SelectAllStrip className="left-[68px]" total={visible.length} onSelectAll={() => selectProfiles(true, visible)} />
+          )}
         </div>
         {expanded === "__new__" && (
           <div className="row-expanded row-new relative border-t border-stroke-soft-200 first:border-t-0">

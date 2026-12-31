@@ -130,16 +130,19 @@ export function UpdaterPill() {
         onClick={() => setOpen(true)}
         title={t("updater.statusAria", { status: statusText })}
         className={cn(
-          "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-transparent px-2.5 py-2 text-left text-text-strong-950 transition-colors hover:bg-bg-weak-50",
-          (phase === "available" || phase === "ready") &&
-            "border-warning-base/40 bg-warning-alpha-16 hover:border-warning-base",
-          phase === "error" && "border-error-base/40 bg-error-alpha-16",
+          "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-text-strong-950 transition-colors",
+          // One of the three: which of two classes for the same property wins is up to the stylesheet.
+          phase === "available" || phase === "ready"
+            ? "border-warning-base/40 bg-warning-background hover:border-warning-base"
+            : phase === "error"
+              ? "border-error-base/40 bg-error-background hover:border-error-base"
+              : "border-transparent bg-transparent hover:bg-bg-weak-50",
         )}
       >
-        <span className="text-icon-strong-950"><ShardMini /></span>
+        <span className="text-text-strong-950"><ShardMini /></span>
         <div className="flex min-w-0 flex-col">
           <div className="text-label-xs">ShardX Launcher v{info?.current ?? "…"}</div>
-          <div className="text-paragraph-xs text-text-soft-400" aria-live="polite">{statusText}</div>
+          <div className="text-paragraph-xs text-text-sub-600" aria-live="polite">{statusText}</div>
         </div>
       </button>
 

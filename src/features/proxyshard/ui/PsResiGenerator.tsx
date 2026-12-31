@@ -154,7 +154,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
           />
 
           <label className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("ps.protocol")}</span>
+            <span className="text-label-sm text-text-strong-950">{t("ps.protocol")}</span>
             <SegmentControl
               size="small"
               value={proto}
@@ -174,7 +174,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
             options={[{ value: "", label: t("common.any") }, ...countries.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))]}
           />
           <label className="flex flex-col gap-1">
-            <span className="text-label-base font-medium text-text-strong-900">{t("ps.session")}</span>
+            <span className="text-label-sm text-text-strong-950">{t("ps.session")}</span>
             <SegmentControl
               size="small"
               value={session}
@@ -239,7 +239,7 @@ export function PsResiGenerator({ type, onClose }: { type: ResiType; onClose: ()
           {showAdvanced && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-1">
-                <span className="text-label-base font-medium text-text-strong-900">{t("ps.sessionMode")}</span>
+                <span className="text-label-sm text-text-strong-950">{t("ps.sessionMode")}</span>
                 <Tooltip
                   content={t("ps.sessionModeHelp")}
                   side="top"

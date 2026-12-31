@@ -24,7 +24,7 @@ export function Pair({
       : (o === "real" ? t("ui.real") : (onText ?? t("ui.autoNoise")));
   const control = (
     <label className="flex flex-col gap-1">
-      <span className="text-label-base font-medium text-text-strong-900">{label}</span>
+      <span className="text-label-sm text-text-strong-950">{label}</span>
       <SegmentControl
         size="small"
         className="w-full *:flex-1 flex-nowrap text-nowrap"
