@@ -43,7 +43,7 @@ export function FolderModal({
                   mode="stroke"
                   size="small"
                   className="w-full justify-start"
-                  leftIcon={<FolderIcon className="size-4 text-icon-soft-400" />}
+                  leftIcon={<FolderIcon className="size-4 text-text-soft-400" />}
                   onClick={() => onPick(f)}
                 >
                   {f}

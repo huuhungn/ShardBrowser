@@ -66,7 +66,7 @@ export function SyncPanel({ group }: { group: string }) {
         <button type="button" onMouseDown={(e) => e.stopPropagation()} disabled={busy}
                 onClick={() => run(() => syncStop(group))}
                 title={t("sync.closeEveryWindowInTheGroup")}
-                className="flex size-6 items-center justify-center rounded-6 text-error-base ring-1 ring-inset ring-stroke-soft-200 hover:bg-error-lighter disabled:opacity-50">
+                className="flex size-6 items-center justify-center rounded-6 text-error-base ring-1 ring-inset ring-stroke-soft-200 hover:bg-error-background disabled:opacity-50">
           <StopIcon className="size-3" />
         </button>
       </div>

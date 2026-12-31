@@ -263,7 +263,7 @@ function Palette({ onClose }: { onClose: () => void }) {
             onMouseMove={() => { if (i !== at) setActive(c.id); }}
             onClick={() => choose(c.run)}
           >
-            <span className="grid w-4 shrink-0 place-items-center text-icon-soft-400">{c.icon}</span>
+            <span className="grid w-4 shrink-0 place-items-center text-text-soft-400">{c.icon}</span>
             <span dir="auto" title={c.label} className="min-w-0 shrink-0 truncate text-label-xs [max-width:70%]">{c.label}</span>
             <span title={c.detail} className="min-w-0 flex-1 truncate text-paragraph-xs text-text-sub-600">{c.detail}</span>
             <span className={cn("shrink-0 text-paragraph-xs", i === at ? "text-text-strong-950" : "text-text-sub-600")}>{c.verb}</span>

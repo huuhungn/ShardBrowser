@@ -36,7 +36,7 @@ export function FingerprintLibrary() {
   return (
     <div className="flex flex-col gap-[22px]">
       {mismatched > 0 && (
-        <p role="status" className="m-0 flex items-start gap-2 rounded-10 bg-warning-alpha-16 px-3 py-2 text-paragraph-xs text-text-sub-600">
+        <p role="status" className="m-0 flex items-start gap-2 rounded-10 bg-warning-background px-3 py-2 text-paragraph-xs text-text-sub-600">
           <WarningIcon className="mt-px size-4 flex-none text-warning-base" />
           {t("fp.gpuMismatchSummary", { n: String(mismatched), total: String(items.length) })}
         </p>

@@ -178,7 +178,7 @@ curl -x host:port -U user:pass https://...
               {rows.map((r, i) => (
                 <div
                   key={`${r.entry.host}:${r.entry.port}:${i}`}
-                  className={`import-cols border-b border-stroke-soft-200 px-2.5 py-1.5 text-paragraph-xs last:border-b-0${r.status === "ok" ? " bg-success-alpha-16/20" : r.status === "fail" ? " bg-error-alpha-16/20 opacity-85" : ""}`}
+                  className={`import-cols border-b border-stroke-soft-200 px-2.5 py-1.5 text-paragraph-xs last:border-b-0${r.status === "ok" ? " bg-success-background" : r.status === "fail" ? " bg-error-background opacity-85" : ""}`}
                 >
                   <Checkbox
                     aria-label={t("proxyTable.selectProxy", { name: `${r.entry.host}:${r.entry.port}` })}

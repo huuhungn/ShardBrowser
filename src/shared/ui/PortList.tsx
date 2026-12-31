@@ -27,7 +27,7 @@ export function PortList({
   const remove = (p: number) => onChange(value.filter((x) => x !== p));
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-label-base font-medium text-text-strong-900">{label}</span>
+      <span className="text-label-sm text-text-strong-950">{label}</span>
       <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-8 bg-bg-white-0 px-2 py-1.5 ring-1 ring-inset ring-stroke-soft-200 transition focus-within:ring-primary-base">
         {value.map((p) => (
           <Tag key={p} variant="gray" onRemove={() => remove(p)}>

@@ -112,7 +112,7 @@ export function IncompatibleBadge({ compat }: { compat: GpuCompat }) {
           card is noise. The library states the count once above the cards. */}
       <button
         type="button"
-        className="grid size-5 flex-none cursor-pointer place-items-center rounded-md text-warning-base transition-colors hover:bg-warning-alpha-16"
+        className="grid size-5 flex-none cursor-pointer place-items-center rounded-md text-warning-base transition-colors hover:bg-warning-background"
         title={t("incompatibleNotice.badgeTitle")}
         aria-label={t("incompatibleNotice.badgeLabel")}
         onClick={(e) => {

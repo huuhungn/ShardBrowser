@@ -17,7 +17,7 @@ export function TitleBar() {
       {HOST_OS !== "macOS" && (
         <div className="absolute right-0 top-0 flex h-full">
           <button
-            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-icon-soft-400 hover:bg-bg-weak-50 hover:text-icon-strong-950"
+            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-text-soft-400 hover:bg-bg-weak-50 hover:text-text-strong-950"
             aria-label={t("titleBar.minimize")}
             onClick={() => getCurrentWindow().minimize()}
           >
@@ -26,7 +26,7 @@ export function TitleBar() {
             </svg>
           </button>
           <button
-            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-icon-soft-400 hover:bg-bg-weak-50 hover:text-icon-strong-950"
+            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-text-soft-400 hover:bg-bg-weak-50 hover:text-text-strong-950"
             aria-label={t("titleBar.maximize")}
             onClick={() => getCurrentWindow().toggleMaximize()}
           >
@@ -35,7 +35,7 @@ export function TitleBar() {
             </svg>
           </button>
           <button
-            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-icon-soft-400 hover:bg-error-base! hover:text-white!"
+            className="flex h-full w-[46px] cursor-default items-center justify-center border-none bg-transparent p-0 text-text-soft-400 hover:bg-error-base! hover:text-white!"
             aria-label={t("common.close")}
             onClick={() => getCurrentWindow().close()}
           >
