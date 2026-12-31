@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.19.2
+
+Fixes for logins that were lost when a browser closed on Windows.
+
+- Fixed: stopping a profile that runs headless (started through the API or MCP) killed its browser
+  after five seconds, and cookies set in the last half minute were lost. It is now asked to close,
+  saves them, and is gone in under a second on a computer that is not busy.
+- Fixed: since v2.17.0, a profile in a folder path longer than 120 characters kept no cookies,
+  extensions or service workers after its browser closed. Such a profile is back on the files it
+  had before v2.17.0. With so deep a folder, sites that use a service worker can again fail with
+  "Unexpected internal error": move the data to a shorter folder in Settings to avoid it.
+- Faster: Stop or Cancel on a browser that is only just starting closes it at once, not after five
+  seconds.
+- Fixed: a start through the API or an automation kept waiting for up to 30 seconds when its
+  browser was stopped meanwhile.
+- Fixed: with the launcher running as administrator, Stop right after a start could leave the
+  browser open.
+- Changed: `POST /profiles/{id}/stop` and the MCP tool `stop_profile` answer once the browser is
+  gone, so that a start, clone or edit sent next is not refused. After eight seconds they answer
+  anyway, with `closing: true`.
+
 ## v2.19.1
 
 Fixes for a launcher that stays open for days, and for proxies.

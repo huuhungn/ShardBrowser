@@ -519,14 +519,18 @@ paths:
       tags: [Profiles]
       summary: Stop a profile
       description: |
-        Sends the browser a graceful shutdown (SIGTERM on Unix; 5s grace
-        then SIGKILL). Temporary profiles are deleted as part of close.
+        Asks the browser to close, so that it can save its session, and ends
+        it when it has not closed after 10 seconds. On Windows, one that is
+        still starting is ended at once. The answer comes once the
+        browser is gone, or after 8 seconds with `closing: true` when it is
+        still closing: until it is gone, a start, edit or clone of the profile
+        is refused. Temporary profiles are deleted as part of close.
         `stopped` is `false` if the profile wasn't running.
       parameters:
         - $ref: "#/components/parameters/ProfileId"
       responses:
         "200":
-          description: Stop requested.
+          description: Stopped, or still closing.
           content:
             application/json:
               schema:
@@ -534,6 +538,7 @@ paths:
                 properties:
                   profile_id: { type: string }
                   stopped: { type: boolean }
+                  closing: { type: boolean }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /profiles/{id}/clone:

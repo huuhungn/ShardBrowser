@@ -321,6 +321,25 @@ pub fn detach(profile_id: &str) {
     }
 }
 
+/// Ask the browser at `ws_url` to close, on a connection of its own: the
+/// profile's session may not exist, or belong to a run. False when the command
+/// could not be sent.
+pub async fn close_browser(ws_url: &str) -> bool {
+    let ask = async {
+        let (mut stream, _) = tokio_tungstenite::connect_async(ws_url).await.ok()?;
+        let close = json!({ "id": 1, "method": "Browser.close" });
+        stream.send(Message::Text(close.to_string())).await.ok()?;
+        Some(stream)
+    };
+    let limit = std::time::Duration::from_secs(3);
+    let Ok(Some(mut stream)) = tokio::time::timeout(limit, ask).await else {
+        return false;
+    };
+    // Hung up on before it has read the command, the browser may drop it.
+    let _ = tokio::time::timeout(limit, stream.next()).await;
+    true
+}
+
 /// Send a command to the profile's page.
 pub async fn page_call(profile_id: &str, method: &str, params: Value) -> Result<Value> {
     let session = get(profile_id).context(crate::errcode::code("cdp.profileNotAttached"))?;
