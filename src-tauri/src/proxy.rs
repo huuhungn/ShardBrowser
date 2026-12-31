@@ -170,6 +170,20 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     Ok(entry)
 }
 
+/// Changes one stored proxy under the store lock, so a test that ends meanwhile
+/// does not lose its country. `None` when there is no such proxy.
+pub fn edit(id: &str, change: impl FnOnce(&mut ProxyEntry)) -> Result<Option<ProxyEntry>> {
+    let _stores = lock_stores();
+    let mut s = read()?;
+    let Some(slot) = s.proxies.iter_mut().find(|p| p.id == id) else {
+        return Ok(None);
+    };
+    change(slot);
+    let edited = slot.clone();
+    save(&s)?;
+    Ok(Some(edited))
+}
+
 /// Upsert that reuses an entry with the same connection tuple.
 pub fn upsert_dedup(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     let _stores = lock_stores();
@@ -1468,6 +1482,15 @@ pub fn latest_exits() -> std::collections::HashMap<String, LatestExit> {
                 },
             ))
         })
+        .collect()
+}
+
+/// Proxy id -> its latest test, one history read for all of them.
+pub fn latest_tests() -> HashMap<String, TestSnapshot> {
+    let by_proxy = load_history().map(|hs| hs.by_proxy).unwrap_or_default();
+    by_proxy
+        .into_iter()
+        .filter_map(|(id, mut snaps)| Some((id, snaps.pop()?)))
         .collect()
 }
 

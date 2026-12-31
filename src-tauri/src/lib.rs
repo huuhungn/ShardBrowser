@@ -1189,7 +1189,9 @@ async fn profile_clone_many(
 ) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _claim = profile::begin_clone_mutation(&id).map_err(|error| error.to_string())?;
-        profile::clone_many(&id, targets).map_err(|e| e.to_string())
+        profile::clone_many(&id, targets)
+            .map(|made| made.len())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
