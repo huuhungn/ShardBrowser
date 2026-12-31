@@ -1734,8 +1734,8 @@ fn proxy_history(id: String) -> Result<Vec<proxy::TestSnapshot>, String> {
 }
 
 #[tauri::command(async)]
-fn proxy_last_test(id: String) -> Option<proxy::TestSnapshot> {
-    proxy::latest_test(&id)
+fn proxy_latest_tests() -> std::collections::HashMap<String, proxy::TestSnapshot> {
+    proxy::latest_tests()
 }
 
 #[tauri::command(async)]
@@ -2611,7 +2611,7 @@ pub fn run() {
             proxy_geo,
             proxy_full_test,
             proxy_history,
-            proxy_last_test,
+            proxy_latest_tests,
             proxy_bulk_import,
             proxy_bulk_parse,
             proxy_bulk_save,

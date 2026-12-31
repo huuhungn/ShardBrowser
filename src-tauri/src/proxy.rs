@@ -161,12 +161,16 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     }
     let _stores = lock_stores();
     let mut s = read()?;
+    let moved = changed_since(&s.proxies, &entry);
     if let Some(slot) = s.proxies.iter_mut().find(|p| p.id == entry.id) {
         *slot = entry.clone();
     } else {
         s.proxies.push(entry.clone());
     }
     save(&s)?;
+    if moved {
+        forget_tests(&entry.id);
+    }
     Ok(entry)
 }
 
@@ -243,6 +247,8 @@ pub fn upsert_for_binding(entry: ProxyEntry, bound_id: Option<&str>) -> Result<P
     let (placed, changed) = place_for_binding(&mut s.proxies, entry, bound_id);
     if changed {
         save(&s)?;
+        // A bound proxy that took a new password; a new proxy has no tests.
+        forget_tests(&placed.id);
     }
     Ok(placed)
 }
@@ -580,18 +586,57 @@ fn parse_ports(text: &str) -> Option<(u16, u16)> {
     (first <= last).then_some((first, last))
 }
 
+/// `host:port`, or `host:first-last` for a range of ports.
+fn parse_address(text: &str) -> Option<(String, (u16, u16))> {
+    let (host, ports) = text.trim_end_matches('/').rsplit_once(':')?;
+    let ipv6 = (host.starts_with('[') && host.ends_with(']'))
+        || host.parse::<std::net::Ipv6Addr>().is_ok();
+    if host.is_empty() || host.contains('@') || (host.contains(':') && !ipv6) {
+        return None;
+    }
+    Some((host.to_string(), parse_ports(ports)?))
+}
+
+/// Tells an address from a login that ends in digits.
+fn looks_like_host(host: &str) -> bool {
+    host.contains(['.', ':']) || host == "localhost"
+}
+
+/// Where the comment of a pasted line starts. A password may hold a `#`, so it
+/// counts only at the start, after a space, or, as in share links, right after
+/// the address that ends the proxy.
+fn comment_start(line: &str) -> Option<usize> {
+    line.match_indices('#').map(|(i, _)| i).find(|&i| {
+        let (before, after) = (&line[..i], &line[i + 1..]);
+        if before.is_empty() || before.ends_with(char::is_whitespace) {
+            return true;
+        }
+        let address_follows = after
+            .rsplit_once('@')
+            .is_some_and(|(_, end)| parse_address(end).is_some());
+        let (has_scheme, rest) = match before.split_once("://") {
+            Some((_, rest)) => (true, rest),
+            None => (false, before),
+        };
+        let (login, end) = match rest.rsplit_once('@') {
+            Some((login, end)) => (login, end),
+            None => ("", rest),
+        };
+        // `host:port@user:123` ends in digits too, but its address comes first.
+        !address_follows
+            && parse_address(end).is_some_and(|(host, _)| {
+                has_scheme || looks_like_host(&host) || parse_address(login).is_none()
+            })
+    })
+}
+
 /// One pasted line, and the last port when the line names a range of them.
 fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> {
     if is_curl(line) {
         return parse_curl(line);
     }
-    // Optional trailing `# country=US name=foo note=bar`. A `#` inside a word
-    // is part of it: a password may have one.
-    let comment_at = line
-        .match_indices('#')
-        .map(|(i, _)| i)
-        .find(|&i| i == 0 || line[..i].ends_with(char::is_whitespace));
-    let (main, comment) = match comment_at {
+    // Optional trailing `# country=US name=foo note=bar`.
+    let (main, comment) = match comment_start(line) {
         Some(i) => (line[..i].trim(), Some(line[i + 1..].trim())),
         None => (line, None),
     };
@@ -614,15 +659,6 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         _ => (default_kind.clone(), main),
     };
 
-    let address = |text: &str| {
-        let (host, ports) = text.trim_end_matches('/').rsplit_once(':')?;
-        let ipv6 = (host.starts_with('[') && host.ends_with(']'))
-            || host.parse::<std::net::Ipv6Addr>().is_ok();
-        if host.is_empty() || host.contains('@') || (host.contains(':') && !ipv6) {
-            return None;
-        }
-        Some((host.to_string(), parse_ports(ports)?))
-    };
     let login = |text: &str| {
         let (user, pass) = text.split_once(':').unwrap_or((text, ""));
         (user.to_string(), pass.to_string())
@@ -630,11 +666,11 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
     // user:pass@host:port, where the password may hold an `@`.
     let usual = rest
         .rsplit_once('@')
-        .and_then(|(left, right)| Some((address(right)?, login(left))));
+        .and_then(|(left, right)| Some((parse_address(right)?, login(left))));
     // host:port@user:pass
     let swapped = rest
         .split_once('@')
-        .and_then(|(left, right)| Some((address(left)?, login(right))));
+        .and_then(|(left, right)| Some((parse_address(left)?, login(right))));
     // host:port or host:port:user:pass
     let login_last = || {
         // The colons inside `[...]` belong to an IPv6 address.
@@ -646,7 +682,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         let host = bracket + rest[bracket..].find(':')?;
         let fields: Vec<&str> = rest[host + 1..].splitn(3, ':').collect();
         match fields.as_slice() {
-            [_] => Some((address(rest)?, Default::default())),
+            [_] => Some((parse_address(rest)?, Default::default())),
             // One more `:` may as well be a bare IPv6 address, or a second proxy after a
             // space: not a guess to save.
             [_, _, pass]
@@ -657,7 +693,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
                 None
             }
             [port, user, pass] => Some((
-                address(&rest[..host + 1 + port.len()])?,
+                parse_address(&rest[..host + 1 + port.len()])?,
                 (user.to_string(), pass.to_string()),
             )),
             _ => None,
@@ -667,8 +703,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         // A password that ends in digits reads as a port. A URL has one order; without a
         // scheme the side whose host looks like one is the address.
         (Some(usual), Some(other)) => {
-            let known = |host: &str| host.contains(['.', ':']) || host == "localhost";
-            if !has_scheme && known(&other.0 .0) && !known(&usual.0 .0) {
+            if !has_scheme && looks_like_host(&other.0 .0) && !looks_like_host(&usual.0 .0) {
                 other
             } else {
                 usual
@@ -1948,11 +1983,37 @@ mod tests {
     }
 
     #[test]
+    fn a_new_password_from_the_editor_or_a_profile_drops_the_old_tests() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let mut p = upsert(entry("user", "one")).unwrap();
+        keep_test(&p, snap("1.1.1.1"));
+        p.name = "renamed".into();
+        upsert(p.clone()).unwrap();
+        let renamed = latest_exits().len();
+        p.password = "two".into();
+        upsert(p.clone()).unwrap();
+        let edited = latest_exits().len();
+        keep_test(&p, snap("1.1.1.1"));
+        let bound = upsert_for_binding(entry("user", "three"), Some(&p.id)).unwrap();
+        let rebound = latest_exits().len();
+        store::set_config_root(None);
+
+        assert_eq!(bound.id, p.id);
+        assert_eq!((renamed, edited, rebound), (1, 0, 0));
+    }
+
+    #[test]
     fn a_hash_inside_a_password_is_not_a_comment() {
         for line in [
             "socks5://u:pa#ss@h.example:1080",
             "h.example:1080:u:pa#ss",
             "h.example:1080:u:pa#ss # country=US name=box",
+            "h.example:1080@u:pa#ss",
+            "socks5://u:pa#ss@h.example:1080#shop",
         ] {
             assert_eq!(parse_single(line).unwrap().password, "pa#ss", "{line}");
         }
@@ -1961,6 +2022,37 @@ mod tests {
             (noted.password.as_str(), noted.country.as_str()),
             ("p", "US")
         );
+        assert_eq!(
+            parse_single("h.example:1080@u:12#34").unwrap().password,
+            "12#34"
+        );
+        assert_eq!(
+            parse_single("socks5://u:12#34@h.example:1080")
+                .unwrap()
+                .password,
+            "12#34"
+        );
+    }
+
+    #[test]
+    fn a_name_right_after_the_address_is_a_comment() {
+        for (line, pass) in [
+            // Digits that would read as a port, were the name part of the address.
+            ("socks5://u:12345@h.example:1080#shop", "12345"),
+            ("socks5://u:12345@h.example:1080#shop@home", "12345"),
+            ("u:12345@h.example:1080#shop", "12345"),
+            ("http://u:secret@box:1080/#shop", "secret"),
+            ("h.example:1080#shop", ""),
+            ("[2001:db8::1]:1080#shop", ""),
+        ] {
+            let found = parse_single(line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(
+                (found.port, found.password.as_str()),
+                (1080, pass),
+                "{line}"
+            );
+            assert!(found.name.starts_with("shop"), "{line}: {}", found.name);
+        }
     }
 
     #[test]

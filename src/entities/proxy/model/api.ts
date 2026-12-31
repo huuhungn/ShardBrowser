@@ -29,7 +29,8 @@ export const emptyProxy = (): ProxyEntry => ({
 });
 export const proxyDelete = (id: string) => inOrder<void>("proxy_delete", { id });
 export const proxyFullTest = (entry: ProxyEntry) => invoke<ProxyTestSnapshot>("proxy_full_test", { entry });
-export const proxyLastTest = (id: string) => invoke<ProxyTestSnapshot | null>("proxy_last_test", { id });
+/** The latest test of every tested proxy, by proxy id. */
+export const proxyLatestTests = () => invoke<Record<string, ProxyTestSnapshot>>("proxy_latest_tests");
 export const proxyHistory = (id: string) => invoke<ProxyTestSnapshot[]>("proxy_history", { id });
 /// The second item holds the numbers of the lines that gave no proxy.
 export const proxyBulkParse = (text: string, kind: ProxyEntry["kind"]) => invoke<[ProxyEntry[], number[]]>("proxy_bulk_parse", { text, kind });

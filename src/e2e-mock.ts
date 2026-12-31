@@ -239,7 +239,7 @@ const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy
   }] : []),
 ];
 
-// "proxy-ux": the latest test of each proxy, the way proxy_last_test returns it.
+// "proxy-ux": the latest test of each proxy, the way proxy_latest_tests returns it.
 const testedSnapshot = (ip: string, country_code: string, country: string, city: string) => ({
   first_seen: "@1767225000", last_seen: "@1767225600", ip, country_code, country, region: "",
   city, isp: "Fixture ISP", timezone: "", latitude: 0, longitude: 0, tcp_ms: 40, udp_ms: 55,
@@ -599,8 +599,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       proxySnapshots[entry.id] = fresh;
       return fresh;
     }
-    case "proxy_last_test":
-      return proxySnapshots[(payload as { id?: string } | undefined)?.id ?? ""] ?? null;
+    case "proxy_latest_tests":
+      return { ...proxySnapshots };
     case "settings_get":
       return { ...settings };
     case "settings_load_error":
@@ -848,6 +848,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         document.documentElement.dataset.e2eUpdateCheckPending = "false";
       }
       if (Number(params.get("updateDelay") ?? 0) > 0) await wait(Number(params.get("updateDelay")));
+      if (params.get("update") === "offline-first" && count("UpdateChecks") === 1) throw new Error("fixture offline");
       if (params.get("update") === "check-error") throw new Error("fixture update check failed");
       return updateInfo();
     case "launcher_update_download": {

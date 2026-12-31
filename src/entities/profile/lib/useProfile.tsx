@@ -201,7 +201,10 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     // load short-circuits. Retrying clears the previous error first.
     if (get().status === "loading") return;
     // Changes made while the page was closed reached the disk only.
-    if (get().status === "ready") return get().reload();
+    if (get().status === "ready") {
+      fingerprintList().then((fingerprints) => set({ fingerprints })).catch(() => {});
+      return get().reload();
+    }
     // Re-read the folder registry here rather than trusting the value captured
     // at module-eval time: the store module is imported before bootstrap runs,
     // so a registry written after that (another window, or the e2e fixture)
@@ -762,7 +765,8 @@ export const useProfile = create<ProfileStore>((set, get) => ({
       set({ startBusy: new Set([...get().startBusy, id]) });
       try { await launch(id); }
       catch (e) {
-        if (!String(e).includes("launch.cancelled")) failures.push(safeUiError(e));
+        // Cancelled, or running already: the poll had not seen that browser yet.
+        if (!/launch\.cancelled|profile\.stopRunningBrowser/.test(String(e))) failures.push(safeUiError(e));
       } finally {
         const busy = new Set(get().startBusy);
         busy.delete(id);

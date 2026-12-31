@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { ProxyEntry, ProxyTestSnapshot } from '../model/types'
-import { proxyFullTest, proxyLastTest, proxyList, proxyDelete, proxySave, proxyBulkImport, lineList } from '../model/api';
+import { proxyFullTest, proxyLatestTests, proxyList, proxyDelete, proxySave, proxyBulkImport, lineList } from '../model/api';
 import { profileBindProxy, profileList } from '../../profile/model/api';
 import { toast } from '../../../shared/lib/toast';
 import { clip } from '../../../shared/lib/clipboard';
@@ -84,16 +84,6 @@ function announceTested() {
     announceTimer = setTimeout(() => storeBus.emit('proxies'), 400);
 }
 
-/** The stored last test of each proxy that has one. */
-async function lastTests(proxies: ProxyEntry[]) {
-    const found: Record<string, ProxyTestSnapshot> = {};
-    await Promise.all(proxies.map(async ({ id }) => {
-        const snap = await proxyLastTest(id).catch(() => null);
-        if (snap) found[id] = snap;
-    }));
-    return found;
-}
-
 export type ProxyStore = {
 
     status: 'idle' | 'loading' | 'ready' | 'error';
@@ -122,8 +112,6 @@ export type ProxyStore = {
     init: () => Promise<void>,
     testProxy: (p: ProxyEntry) => Promise<'error' | 'ok'>,
     reload: () => Promise<void>,
-    /** `reload` and the last test of each proxy, for changes made outside this window. */
-    refresh: () => Promise<void>,
     setProxies: (proxies: ProxyEntry[]) => void,
     setSnapshots: (snapshots: Record<string, ProxyTestSnapshot>) => void,
     selectProxy: (isChecked: boolean, proxies: ProxyEntry[]) => void,
@@ -184,12 +172,13 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         // 'error' deliberately falls through.
         if (get().status === 'loading') return;
         // Changes made while the page was closed reached the disk only.
-        if (get().status === 'ready') return get().refresh();
+        if (get().status === 'ready') return get().reload();
         set({ status: 'loading', error: null });
         try {
             const proxies = await proxyList();
             const profiles = await profileList();
-            set({ proxies, profiles, status: 'ready' });
+            const snapshots = await proxyLatestTests().catch(() => ({}));
+            set({ proxies, profiles, snapshots, status: 'ready' });
             // A profile bound elsewhere changes the count in the Profiles column,
             // and a proxy added from the profile editor belongs in this table.
             // Reload never emits, so the two stores cannot ping-pong.
@@ -199,8 +188,6 @@ export const useProxy = create<ProxyStore>((set, get) => ({
                 storeBus.on('profiles', () => { void get().reload(); });
                 storeBus.on('proxies', () => { void get().reload(); });
             }
-
-            set({ snapshots: await lastTests(proxies) });
         } catch (e) {
             set({ status: 'error', error: safeUiError(e) });
         }
@@ -209,11 +196,12 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         try {
             set({ proxies: await proxyList() });
             set({ profiles: await profileList() });
+            const before = get().snapshots;
+            const stored = await proxyLatestTests();
+            // A test that ended during this read is newer than what it read.
+            const newer = Object.entries(get().snapshots).filter(([id, snap]) => before[id] !== snap);
+            set({ snapshots: { ...stored, ...Object.fromEntries(newer) } });
         } catch (e) { toast.err(safeUiError(e)); }
-    },
-    refresh: async () => {
-        await get().reload();
-        set({ snapshots: await lastTests(get().proxies) });
     },
     setProxies: (proxies: ProxyEntry[]) => set({ proxies }),
     setSnapshots: (snapshots: Record<string, ProxyTestSnapshot>) => set({ snapshots }),

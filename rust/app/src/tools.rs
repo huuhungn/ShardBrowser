@@ -898,7 +898,9 @@ impl Api {
             let msg = match (error, &data) {
                 (Some(e), _) => js::string(Some(e)),
                 // A body the launcher could not read: its answer is plain text.
-                (None, Value::String(why)) if !why.is_empty() => {
+                (None, Value::String(why))
+                    if matches!(status, 400 | 413 | 415 | 422) && !why.is_empty() =>
+                {
                     let why: String = why.chars().take(300).collect();
                     format!("HTTP {status}: {why}")
                 }

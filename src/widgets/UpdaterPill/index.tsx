@@ -41,12 +41,14 @@ export function UpdaterPill() {
   });
   const trigger = useRef<HTMLButtonElement>(null);
 
+  const checkedAt = useRef(0);
   const check = () => {
     setPhase("checking");
     setError(null);
     setProgress({ received: 0, total: null });
     invoke<RtUpdate>("launcher_update_check")
       .then((next) => {
+        checkedAt.current = Date.now();
         setInfo(next);
         setPhase(next.update_available ? "available" : "up_to_date");
       })
@@ -58,23 +60,21 @@ export function UpdaterPill() {
 
   useEffect(check, []);
 
-  const phaseNow = useRef(phase);
-  phaseNow.current = phase;
-  // Only finds an update: a quiet check never shows a spinner or an error.
-  useEffect(() => {
-    let last = Date.now();
-    return pollWhileVisible(() => {
-      if (phaseNow.current !== "up_to_date" || Date.now() - last < RECHECK_MS) return;
-      last = Date.now();
-      invoke<RtUpdate>("launcher_update_check")
-        .then((next) => {
-          if (!next.update_available || phaseNow.current !== "up_to_date") return;
-          setInfo(next);
-          setPhase("available");
-        })
-        .catch(() => {});
-    }, 30 * 60_000, null);
-  }, []);
+  // Also after a first check that failed: the launcher may start before the network is up.
+  const mayRecheck = useRef(false);
+  mayRecheck.current = phase === "up_to_date" || (phase === "error" && !info);
+  // A quiet check never shows a spinner or an error.
+  useEffect(() => pollWhileVisible(() => {
+    if (!mayRecheck.current || Date.now() - checkedAt.current < RECHECK_MS) return;
+    invoke<RtUpdate>("launcher_update_check")
+      .then((next) => {
+        if (!mayRecheck.current) return;
+        checkedAt.current = Date.now();
+        setInfo(next);
+        setPhase(next.update_available ? "available" : "up_to_date");
+      })
+      .catch(() => {});
+  }, 30 * 60_000, null), []);
 
   const busy = phase === "downloading" || phase === "installing";
 

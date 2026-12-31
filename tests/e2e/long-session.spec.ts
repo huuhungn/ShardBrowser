@@ -33,6 +33,14 @@ test("an update published while the launcher is open shows up without a restart"
   expect(await count(page, "UpdateChecks")).toBe(2);
 });
 
+test("a launcher that starts before the network is up finds the update later", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/?update=offline-first");
+  await expect(page.getByText("update check needs attention")).toBeVisible();
+  await page.clock.fastForward("00:31:00");
+  await expect(page.getByText("Update available → v0.1.29")).toBeVisible();
+});
+
 test("a proxy test made through the API shows on the page and after coming back to it", async ({ page }) => {
   await page.goto("/?e2e=proxy-ux");
   await open(page, "Proxies");
@@ -75,18 +83,17 @@ test("Stop also cancels the profile a bulk launch is starting", async ({ page })
 });
 
 test("ticking rows again does not bring a called-off bulk launch back", async ({ page }) => {
-  await page.goto("/?e2e=many-profiles");
+  await page.goto("/?e2e=slow-launch");
   const selectAll = page.getByLabel("Select all profiles on this page");
   await selectAll.check({ force: true });
-  await page.getByRole("button", { name: "Select all 1000" }).click();
-  const bar = page.getByText("1000 selected").locator("..");
+  const bar = page.getByText(/^\d+ selected$/).locator("..");
   await bar.getByRole("button", { name: "Launch" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "OK" }).click();
-  await expect.poll(() => count(page, "Launches")).toBeGreaterThan(0);
+  await expect.poll(() => count(page, "Launches")).toBe(1);
   await bar.getByRole("button", { name: "Clear" }).click();
   await selectAll.check({ force: true });
-  const atClear = await count(page, "Launches");
-  await page.waitForTimeout(600);
-  expect(await count(page, "Launches")).toBeLessThanOrEqual(atClear + 1);
-  await expect(page.getByText(/^\d+ selected$/)).toBeVisible();
+  // The launch that was under way ends only now, with its rows ticked again.
+  await backend(page, "launch_cancel", {});
+  await expect(page.getByRole("button", { name: /^Start profile/ }).filter({ hasText: "Cancel" })).toHaveCount(0);
+  expect(await count(page, "Launches")).toBe(1);
+  await expect(bar).toBeVisible();
 });

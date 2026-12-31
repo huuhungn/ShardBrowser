@@ -3,7 +3,7 @@ import { DialogModal, Input } from "@proxyshard/shardx-ui-kit";
 import { CopyIcon } from "../../../shared/icons";
 import { CSSelect } from "../../../shared/ui/CSSelect";
 import { useProfile, type ProfileMeta } from "../../../entities/profile";
-import { proxyLastTest, testFailed, type ProxyEntry } from "../../../entities/proxy";
+import { proxyLatestTests, testFailed, type ProxyEntry } from "../../../entities/proxy";
 import { useT } from "../../../shared/i18n";
 
 const MAX_COPIES = 100;
@@ -31,10 +31,9 @@ function ProfileCopiesDialog({ source }: { source: ProfileMeta }) {
   const [failed, setFailed] = useState<Set<string>>(new Set());
   useEffect(() => {
     let live = true;
-    void Promise.all(proxies.map(async (p) => {
-      const snap = await proxyLastTest(p.id).catch(() => null);
-      return snap && testFailed(snap) ? p.id : "";
-    })).then((ids) => { if (live) setFailed(new Set(ids)); });
+    proxyLatestTests().then((tests) => {
+      if (live) setFailed(new Set(Object.keys(tests).filter((id) => testFailed(tests[id]))));
+    }).catch(() => {});
     return () => { live = false; };
   }, [proxies]);
   const unused = useMemo(() => {

@@ -79,11 +79,17 @@ pub async fn launcher_update_check(
         },
     };
 
-    *lock_pending(&pending)? = Pending {
-        update,
-        bytes: None,
-        downloading: false,
-    };
+    // The answer of a slow check must not throw away a download begun meanwhile.
+    let mut state = lock_pending(&pending)?;
+    let same = |found: &Update| Some(&found.version) == state.update.as_ref().map(|u| &u.version);
+    let downloaded = state.bytes.is_some() && update.as_ref().is_none_or(same);
+    if !state.downloading && !downloaded {
+        *state = Pending {
+            update,
+            bytes: None,
+            downloading: false,
+        };
+    }
     Ok(info)
 }
 
