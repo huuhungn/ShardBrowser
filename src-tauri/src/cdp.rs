@@ -143,11 +143,9 @@ impl Session {
                 if let Ok(mut map) = self.tab_sessions.lock() {
                     map.insert(tab_id.to_string(), id.clone());
                 }
-                // Page and Runtime carry the events the runner waits on.
+                // Page carries the events the runner waits on. Runtime stays off:
+                // nothing here reads its events, and evaluating works without it.
                 let _ = self.call("Page.enable", json!({}), Some(id.clone())).await;
-                let _ = self
-                    .call("Runtime.enable", json!({}), Some(id.clone()))
-                    .await;
                 id
             }
         };
