@@ -70,6 +70,7 @@ mod startup;
 pub mod store;
 mod sync_bus;
 mod trash;
+mod two_factor;
 mod updater;
 
 use serde_json::Value;
@@ -1120,6 +1121,28 @@ async fn automation_run(
 #[tauri::command]
 fn automation_last_runs() -> std::collections::HashMap<String, schedule::LastRun> {
     schedule::last_runs()
+}
+
+// ---- Two-factor codes ----
+
+#[tauri::command]
+fn two_factor_profiles() -> Result<Vec<String>, String> {
+    two_factor::profiles().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn two_factor_set(id: String, secret: String) -> Result<two_factor::Code, String> {
+    two_factor::set(&id, &secret).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn two_factor_code(id: String) -> Result<two_factor::Code, String> {
+    two_factor::code(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn two_factor_remove(id: String) -> Result<(), String> {
+    two_factor::remove(&id).map_err(|e| e.to_string())
 }
 
 // ---- Bookmarks ----
@@ -2577,6 +2600,10 @@ pub fn run() {
             automation_save,
             automation_delete,
             automation_run,
+            two_factor_profiles,
+            two_factor_set,
+            two_factor_code,
+            two_factor_remove,
             automation_last_runs,
             bookmark_list,
             bookmark_save,

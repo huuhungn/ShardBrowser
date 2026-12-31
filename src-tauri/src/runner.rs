@@ -601,6 +601,26 @@ pub async fn run(
     })
 }
 
+/// Stands for the profile's two-factor code in the text of a `type` step, and
+/// nowhere else: a code in a variable or a request would reach the run report,
+/// the caller of the API or another site.
+const TWO_FACTOR_VARIABLE: &str = "2fa_code";
+
+/// The text of a `type` step that asks for the two-factor code, None for others.
+fn text_with_code(block: &Block, profile_id: &str, vars: &Variables) -> Result<Option<String>> {
+    let raw = block.params.get("text").and_then(|v| v.as_str());
+    let names = placeholder_names(raw.unwrap_or_default());
+    if !names.iter().any(|name| name == TWO_FACTOR_VARIABLE) {
+        return Ok(None);
+    }
+    let mut vars = vars.clone();
+    vars.set(
+        TWO_FACTOR_VARIABLE,
+        crate::two_factor::code(profile_id)?.code,
+    );
+    param_text(block, "text", &vars).map(Some)
+}
+
 /// Keeps the most recent [`MAX_STEP_REPORTS`] steps and counts the rest.
 fn push_step(steps: &mut VecDeque<StepReport>, dropped: &mut u64, step: StepReport) {
     if steps.len() == MAX_STEP_REPORTS {
@@ -940,6 +960,8 @@ async fn perform(
             let selector = param_text(block, "selector", vars)?;
             let text = param_text(block, "text", vars)?;
             wait_for_selector(profile_id, &selector).await?;
+            // After the wait, which can outlast a code.
+            let text = text_with_code(block, profile_id, vars)?.unwrap_or(text);
             // Set the value through the prototype setter, then fire the events
             // a framework listens for: assigning `.value` alone leaves React
             // and Vue believing the field is still empty.
@@ -2378,6 +2400,43 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    /// A code goes into a field and nowhere a report or a page can read it back.
+    #[test]
+    fn only_a_type_step_gets_the_two_factor_code() {
+        let _lock = crate::store::config_root_test_lock().lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(temp.path().join("config")));
+        crate::store::set_data_root(Some(temp.path().join("data")));
+        let id = "two-factor-run";
+        std::fs::write(crate::profile::path_for(id).unwrap(), "{}").unwrap();
+        let mut vars = Variables::default();
+        vars.set_from_outside("page", "{{2fa_code}}");
+        let typed = |text: &str| {
+            let step = block("t", "type", json!({ "selector": "#code", "text": text }));
+            text_with_code(&step, id, &vars)
+        };
+        let without = typed("{{ 2fa_code }}");
+        crate::two_factor::set(id, "JBSWY3DPEHPK3PXP").unwrap();
+        let with = typed("code {{ 2fa_code }}").unwrap().unwrap();
+        let from_page = typed("{{page}}").unwrap();
+        let set = block(
+            "v",
+            "setVariable",
+            json!({ "name": "copy", "value": "{{2fa_code}}" }),
+        );
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(run(&project(vec![set]), id, HashMap::new()))
+            .unwrap();
+        crate::store::set_data_root(None);
+        crate::store::set_config_root(None);
+        assert!(without.is_err());
+        let code = with.strip_prefix("code ").unwrap();
+        assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(from_page, None);
+        assert_eq!(report.variables["copy"], "{{2fa_code}}");
     }
 
     #[test]

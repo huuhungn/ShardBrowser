@@ -856,7 +856,7 @@ pub fn delete(id: &str) -> Result<()> {
     remove(id)?;
     // Not in the trash's `remove`: a trashed profile's cache comes back with it.
     store::remove_browser_cache(&store::user_data_root()?.join(id));
-    Ok(())
+    crate::two_factor::remove(id)
 }
 
 /// The record and data of `id`, once the trash has archived them, or for

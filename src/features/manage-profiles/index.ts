@@ -8,6 +8,7 @@ export { ProfileTemplatePicker } from "./ui/ProfileTemplatePicker";
 export { ProfileFolderModal } from "./ui/ProfileFolderModal";
 export { ProfileQuickEdit } from "./ui/ProfileQuickEdit";
 export { ProfileCopies } from "./ui/ProfileCopiesDialog";
+export { TwoFactor } from "./ui/TwoFactorDialog";
 
 export { ProfileRowActions } from "./ui/ProfileRowActions";
 export { BulkActionsBar } from "./ui/BulkActionsBar";

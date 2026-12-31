@@ -71,6 +71,7 @@ export type ProfileStore = {
   launchError: Record<string, string>;
   /// A browser that ended by itself right after its start.
   browserDied: (id: string, reason: string) => void;
+  setTwoFactorOf: (p: ProfileMeta | null) => void;
   /// Profiles whose `launch()` call is in-flight (pre-flight probes can be slow).
   startBusy: Set<string>;
   /// Profiles whose activate call is in-flight, so repeat clicks no-op.
@@ -93,6 +94,7 @@ export type ProfileStore = {
   templatePickerOpen: boolean;
   /// Profile the "make several copies" dialog is open for.
   copiesOf: ProfileMeta | null;
+  twoFactorOf: ProfileMeta | null;
   quickEdit: QuickEditTarget | null;
   filters: ProfileFilters;
   /// Column the list is sorted by; null = the launcher's own order.
@@ -193,6 +195,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   dropTarget: null,
   templatePickerOpen: false,
   copiesOf: null,
+  twoFactorOf: null,
   quickEdit: null,
   filters: emptyFilters(),
   sort: null,
@@ -330,6 +333,7 @@ export const useProfile = create<ProfileStore>((set, get) => ({
   setTemplatePickerOpen: (templatePickerOpen) => set({ templatePickerOpen }),
   setQuickEdit: (quickEdit) => set({ quickEdit }),
   setCopiesOf: (copiesOf) => set({ copiesOf }),
+  setTwoFactorOf: (twoFactorOf) => set({ twoFactorOf }),
   browserDied: (id, reason) => {
     const name = get().profiles.find((p) => p.id === id)?.name ?? id;
     toast.err(`${name}: ${safeUiError(reason)}`);

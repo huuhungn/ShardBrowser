@@ -13,6 +13,7 @@ import {
   ProfileFolderModal,
   ProfileQuickEdit,
   ProfileCopies,
+  TwoFactor,
 } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
 
@@ -76,6 +77,7 @@ export function BrowsersPage() {
       <ProfileFolderModal />
       <ProfileQuickEdit />
       <ProfileCopies />
+      <TwoFactor />
     </section>
   );
 }

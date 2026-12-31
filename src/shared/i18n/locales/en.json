@@ -1425,5 +1425,20 @@
   "updater.statusAria": "ShardX Launcher update status: {status}",
   "updater.upToDate": "up to date",
   "updater.waitForDownload": "Wait for the update to finish downloading before installing.",
-  "updater.closeBrowsersFirst": "Close the {n} browsers ShardX started before installing the update; quitting now would leave them running without the launcher."
+  "updater.closeBrowsersFirst": "Close the {n} browsers ShardX started before installing the update; quitting now would leave them running without the launcher.",
+  "twoFactor.menu": "Two-factor code…",
+  "twoFactor.title": "Two-factor code of {name}",
+  "twoFactor.secret": "Secret key",
+  "twoFactor.secretHelp": "Paste the key the site shows beside its QR code, or the otpauth:// address inside the code.",
+  "twoFactor.kept": "Kept on this computer only. Exports, copies and backups of the profile leave it out, so save the site's recovery codes too.",
+  "twoFactor.copyCode": "Copy code {code}",
+  "twoFactor.secondsLeft": "{n} seconds left",
+  "twoFactor.automationHint": "Write {name} as the text of a type step in Automation to enter the current code.",
+  "twoFactor.remove": "Remove key",
+  "twoFactor.removeAsk": "Remove the two-factor key of {name}? Make sure you can still sign in another way: the launcher keeps no copy.",
+  "twoFactor.badSecret": "This is not a two-factor key. Use the letters and digits the site shows, or an otpauth://totp address.",
+  "twoFactor.notSet": "This profile has no two-factor key",
+  "twoFactor.noProfile": "This profile no longer exists",
+  "twoFactor.cannotRead": "The stored key cannot be read by this Windows account. Add it again.",
+  "twoFactor.cannotSeal": "Windows refused to encrypt the key, so it was not saved"
 }

@@ -351,6 +351,12 @@ type MockUpdateChannel = {
 };
 
 const automations: { id: string }[] = [];
+const twoFactor = new Map<string, string>();
+const twoFactorNow = (id: string) => {
+  if (!twoFactor.has(id)) throw "[[shardx:twoFactor.notSet]]";
+  return { code: "287082", period: 30, left_ms: 21_000, label: "ACME: ops@example.com" };
+};
+
 
 function updateChannel(payload?: InvokeArgs) {
   return (payload as { onEvent?: MockUpdateChannel } | undefined)?.onEvent;
@@ -972,6 +978,19 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return automations;
     case "automation_last_runs":
       return Object.fromEntries(automations.map((a) => [a.id, { at: 1_766_628_000, ok: false, error: "[[shardx:runner.profileBusy]]" }]));
+    case "two_factor_profiles":
+      return [...twoFactor.keys()];
+    case "two_factor_code":
+      return twoFactorNow((payload as { id: string }).id);
+    case "two_factor_set": {
+      const { id, secret } = payload as { id: string; secret: string };
+      if (!/^[a-z2-7 ]+$/i.test(secret)) throw "[[shardx:twoFactor.badSecret]]";
+      twoFactor.set(id, secret);
+      return twoFactorNow(id);
+    }
+    case "two_factor_remove":
+      twoFactor.delete((payload as { id: string }).id);
+      return null;
     case "automation_save": {
       const project = (payload as { project: { id: string } }).project;
       const saved = { ...project, id: project.id || "automation-1" };

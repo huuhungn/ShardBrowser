@@ -101,3 +101,18 @@ export const profileBackupInspect = (srcPath: string) =>
   invoke<unknown>("profile_backup_inspect", { srcPath });
 export const profileBackupRestore = (profileId: string, srcPath: string, passphrase: string) =>
   invoke<number>("profile_backup_restore", { profileId, srcPath, passphrase });
+
+export type TwoFactorCode = {
+  code: string;
+  /** Seconds each code lasts. */
+  period: number;
+  left_ms: number;
+  /** Who it signs in to, when the secret came from a QR code's address. */
+  label: string;
+};
+/** Profiles that keep a two-factor secret. */
+export const twoFactorProfiles = () => invoke<string[]>("two_factor_profiles");
+export const twoFactorSet = (id: string, secret: string) =>
+  invoke<TwoFactorCode>("two_factor_set", { id, secret });
+export const twoFactorCode = (id: string) => invoke<TwoFactorCode>("two_factor_code", { id });
+export const twoFactorRemove = (id: string) => invoke<void>("two_factor_remove", { id });

@@ -14,6 +14,31 @@ const openCode = async (page: Page) => {
 };
 const html = (page: Page, name: string) => page.locator("html").getAttribute(`data-e2e-${name}`);
 
+test("a two-factor key is added, shows its code with the time left, and is removed", async ({ page }) => {
+  await open(page);
+  await openCode(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Secret key").fill("not a key!");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText("This is not a two-factor key")).toBeVisible();
+
+  await dialog.getByLabel("Secret key").fill("JBSW Y3DP EHPK 3PXP");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Copy code 287082" })).toHaveText("287 082");
+  await expect(dialog.getByRole("timer")).toHaveAccessibleName(/^(21|20|19) seconds left$/);
+  await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+  expect(await html(page, "clipboard")).toBe("287082");
+
+  // Still there after the dialog was closed.
+  await dialog.getByRole("button", { name: "Close" }).first().click();
+  await expect(dialog).toHaveCount(0);
+  await openCode(page);
+  await expect(dialog.getByText("ACME: ops@example.com")).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove key" }).click();
+  await page.getByRole("dialog").filter({ hasText: "keeps no copy" }).getByRole("button").last().click();
+  await expect(dialog.getByLabel("Secret key")).toBeVisible();
+});
+
 test("an extension that can change the proxy says so, and only that one", async ({ page }) => {
   await page.addInitScript(() => {
     const entry = { version: "1.0", description: "", icon: "", path: "", size_bytes: 1, added_at: "@1" };
