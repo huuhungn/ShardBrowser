@@ -22,13 +22,6 @@ import { linuxProxyCrashes, type Runtime } from "./runtime.js";
 import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "./screen.js";
 import { settleVoices } from "./voices.js";
 
-/** Switches a CDP launch adds. `--shardx-automation` gates the Motion domain,
- *  which every synthesised click and keystroke goes through. Without it
- *  `Motion.createPointer` comes back as "wasn't found": the domain is absent
- *  from Schema.getDomains and /json/protocol rather than merely disabled,
- *  which is what keeps it free when nobody uses it. The launcher passes the
- *  same flag. The last two keep a covered or minimized page answering on a
- *  busy computer. */
 /**
  * Autofill checks that end in a Windows password test: on a new user data folder the
  * browser tries an empty password on the account it runs under, so every new folder is
@@ -50,6 +43,13 @@ export function withDisabledFeatures(argv: readonly string[], features: readonly
   return all.length ? [...rest, prefix + all.join(",")] : rest;
 }
 
+/** Switches a CDP launch adds. `--shardx-automation` gates the Motion domain,
+ *  which every synthesised click and keystroke goes through. Without it
+ *  `Motion.createPointer` comes back as "wasn't found": the domain is absent
+ *  from Schema.getDomains and /json/protocol rather than merely disabled,
+ *  which is what keeps it free when nobody uses it. The launcher passes the
+ *  same flag. The last two keep a covered or minimized page answering on a
+ *  busy computer. */
 export const CDP_ARGS: readonly string[] = [
   "--remote-debugging-port=0",
   "--remote-allow-origins=*",
