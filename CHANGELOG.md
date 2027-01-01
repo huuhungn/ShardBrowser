@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.20.1
+
+Fixes profiles that showed pages the speech voices of this computer, and removes the import of
+AdsPower files.
 
 - Fixed: a macOS profile with an automatic language listed Windows voices ("Microsoft David") to every
   page. It now keeps the macOS voices of its fingerprint.
