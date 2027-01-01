@@ -300,7 +300,8 @@ fn strict_profile_records() -> Result<Vec<(PathBuf, StoredProfile)>> {
     strict_profile_records_in(&store::profiles_dir()?)
 }
 
-fn existing_profile_names() -> Result<Vec<(String, String)>> {
+/// Id and name of every profile.
+pub(crate) fn existing_profile_names() -> Result<Vec<(String, String)>> {
     Ok(names_of(&strict_profile_records()?))
 }
 
@@ -1292,7 +1293,7 @@ fn same_tag(a: &str, b: &str) -> bool {
 }
 
 /// Normalize, drop case-insensitive duplicates, and reuse the spelling in `known`.
-fn canonical_tags(tags: &[String], known: &[String]) -> Vec<String> {
+pub(crate) fn canonical_tags(tags: &[String], known: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tag in tags.iter().filter_map(|tag| normalize_tag(tag)) {
         if out.iter().any(|kept| same_tag(kept, &tag)) {
@@ -1305,7 +1306,7 @@ fn canonical_tags(tags: &[String], known: &[String]) -> Vec<String> {
 }
 
 /// Every tag on a profile or in tags.json; the first spelling seen wins.
-fn tag_names_in_use() -> Result<Vec<String>> {
+pub(crate) fn tag_names_in_use() -> Result<Vec<String>> {
     let on_profiles = strict_profile_records()?
         .into_iter()
         .flat_map(|(_, stored)| stored.meta.tags);

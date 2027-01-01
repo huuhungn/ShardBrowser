@@ -23,10 +23,12 @@ mod fingerprints;
 pub mod gpu_caps;
 mod hermes_mcp;
 pub mod http_session;
+mod import_table;
 mod last_launch;
 mod launch;
 mod platform_version;
 mod profile_icon;
+mod profile_import;
 pub mod runner;
 pub mod schedule;
 pub mod traffic;
@@ -1250,6 +1252,36 @@ fn profile_import(payloads: Vec<Value>) -> Result<usize, String> {
     Ok(stored_profiles.len())
 }
 
+/// What a table of profiles (CSV, or a file made for AdsPower) would create.
+#[tauri::command]
+async fn profile_file_preview(path: String) -> Result<profile_import::Preview, String> {
+    tauri::async_runtime::spawn_blocking(move || profile_import::preview(path.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Create the chosen rows of the file `profile_file_preview` read; progress
+/// goes out as `profile-import` events.
+#[tauri::command]
+async fn profile_file_import(
+    app: tauri::AppHandle,
+    path: String,
+    digest: String,
+    rows: Vec<usize>,
+) -> Result<profile_import::Report, String> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        let window = main_window();
+        profile_import::create(path.as_ref(), &digest, &rows, window.as_ref(), |done| {
+            let _ = app.emit("profile-import", done);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 // ---- Clipboard (via tauri-plugin-clipboard-manager; webview navigator.clipboard throws) ----
 
 #[tauri::command]
@@ -1366,7 +1398,10 @@ pub fn merge_library_fingerprint(
     let entry = fingerprints::get(template_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| crate::errcode::code_with("fp.unknownId", &[("id", template_id)]))?;
+    Ok(merge_library_entry(&entry))
+}
 
+fn merge_library_entry(entry: &fingerprints::LibraryEntry) -> serde_json::Map<String, Value> {
     let mut merged = serde_json::Map::new();
     merged.insert(
         "_meta".into(),
@@ -1387,7 +1422,7 @@ pub fn merge_library_fingerprint(
     }
 
     location_from_exit(&mut merged);
-    Ok(merged)
+    merged
 }
 
 /// Timezone, language and location on auto: the launch-time resolver fills them
@@ -1419,10 +1454,20 @@ pub fn build_fingerprint_config(
     window: Option<&tauri::WebviewWindow>,
     template_id: &str,
 ) -> Result<serde_json::Map<String, Value>, String> {
-    let mut merged = merge_library_fingerprint(template_id)?;
+    Ok(unique_config(
+        window,
+        merge_library_fingerprint(template_id)?,
+    ))
+}
+
+/// A merged library fingerprint made one of its own.
+fn unique_config(
+    window: Option<&tauri::WebviewWindow>,
+    mut merged: serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
     enrich_new_config(window, &mut merged);
     ensure_default_noise(&mut merged);
-    Ok(merged)
+    merged
 }
 
 /// Add the UI's default noise block (every vector present, disabled, seed 0 —
@@ -2620,6 +2665,8 @@ pub fn run() {
             profile_clone,
             profile_clone_many,
             profile_import,
+            profile_file_preview,
+            profile_file_import,
             clipboard_write,
             clipboard_read,
             profile_set_pin,

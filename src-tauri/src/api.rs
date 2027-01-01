@@ -1896,17 +1896,9 @@ fn random_fingerprint_for(platform: Option<&str>) -> Result<String, ApiError> {
         .unwrap_or_else(crate::host_platform);
     let all = crate::fingerprints::list_all()
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if all.is_empty() {
-        return Err(err(StatusCode::NOT_FOUND, "fingerprint library is empty"));
-    }
-    let matching: Vec<crate::fingerprints::LibraryEntry> = all
-        .iter()
-        .filter(|e| e.platform.eq_ignore_ascii_case(&want))
-        .cloned()
-        .collect();
-    let pool = if matching.is_empty() { all } else { matching };
-    let idx = (uuid::Uuid::new_v4().as_bytes()[0] as usize) % pool.len();
-    Ok(pool[idx].id.clone())
+    crate::fingerprints::pick(&all, &want)
+        .map(|e| e.id.clone())
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "fingerprint library is empty"))
 }
 
 // ---- server ----

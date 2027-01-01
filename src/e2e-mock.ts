@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 
@@ -583,6 +584,33 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       document.documentElement.dataset.e2eCopies = JSON.stringify(targets);
       return targets.length;
     }
+    case "profile_file_preview": {
+      const row = (n: number, name: string, more = {}) => ({
+        row: n, name, folder: "", tags: [], notes: "", proxy: null, cookies: 0, two_factor: false,
+        errors: [], warnings: [], ticked: true, ...more,
+      });
+      const rows = [
+        row(2, "Shop One", { folder: "QA", tags: ["shop"], notes: "first", proxy: "http://203.0.113.1:80", cookies: 2, two_factor: true }),
+        row(3, "Shop Two", { ticked: false, warnings: ["[[shardx:profileImport.cookiesUnreadable]]", "[[shardx:profileImport.realIp]]"] }),
+        row(4, "A very long profile name ".repeat(5).trim(), { ticked: false, errors: ["[[shardx:profileImport.proxyTypeUnsupported]]"] }),
+        row(5, "Shop Four", { proxy: "socks5://203.0.113.4:1080", warnings: ["[[shardx:profileImport.proxyTypeTaken|type=SOCKS5]]"] }),
+      ];
+      while (scenario === "profile-file-large" && rows.length < 1000) rows.push(row(rows.length + 2, `Row ${rows.length + 2}`));
+      return { digest: "fixture", by_line: false, unused: ["password", "ua"], rows };
+    }
+    case "profile_file_import": {
+      const { digest, rows } = payload as { digest: string; rows: number[] };
+      document.documentElement.dataset.e2eFileRows = JSON.stringify(rows);
+      if (digest !== "fixture") throw new Error("[[shardx:profileImport.fileChanged]]");
+      await emit("profile-import", 1);
+      await wait(Number(params.get("importDelay") ?? 0));
+      const made = rows.filter((n) => n !== 5);
+      for (const n of made) profiles.push({ ...profiles[0], id: `profile-created-${++createdProfiles}`, name: `Imported ${n}`, pinned: false });
+      return {
+        created: made.length,
+        failed: rows.includes(5) ? [{ row: 5, name: "Shop Four", error: "[[shardx:profileImport.rowFailed]]" }] : [],
+      };
+    }
     case "profile_delete": {
       count("ProfileDeletes");
       const at = profiles.findIndex((p) => p.id === (payload as { id?: string } | undefined)?.id);
@@ -671,6 +699,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "plugin:dialog|open":
       if (JSON.stringify(payload ?? {}).includes("shxrecovery")) return "C:\\Users\\Example\\a.shxrecovery";
       if (JSON.stringify(payload ?? {}).includes("shxbak")) return "E:\\Backups\\Shop.shxbak";
+      if (JSON.stringify(payload ?? {}).includes("xlsx")) return "C:\\Users\\Example\\shops.csv";
       return scenario === "mcp-adopt-cancelled"
         ? null
         : "C:\\Users\\Example\\Existing-MCP";

@@ -7,6 +7,14 @@
   `{{2fa_code}}`. On Windows the key is encrypted for your Windows account. On Linux it is only
   readable by your user, like the proxy logins. A key is not part of an export or a backup, and it
   is deleted for good with its profile.
+- New: Import on the Browsers page reads profiles from a file: a CSV, or the .txt or .xlsx file of
+  AdsPower's bulk create. It shows what every row would become, with its problems, and creates only
+  the rows you keep. Name, folder, tags, notes, proxy, cookies and two-factor key are taken, and
+  every profile gets a new fingerprint of its own. A row with a proxy that cannot be used is
+  refused, never created without a proxy; a row without one starts unticked unless nothing in the
+  file could be about a proxy. Proxies are not tested. The .xlsx columns follow
+  AdsPower's documentation and were not checked with a real export; untick the example row of its
+  template. Import from the clipboard is in the same dialog.
 - New: an automation can run over every profile of a folder or a tag, one after the other. Each
   row shows how it went, and "Retry failed" repeats only the ones that failed.
 - New: a browser that ends right after its start now says so, with the exit status. Before, Start

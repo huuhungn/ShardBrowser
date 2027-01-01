@@ -119,3 +119,25 @@ export const twoFactorSet = (id: string, secret: string) =>
   invoke<TwoFactorCode>("two_factor_set", { id, secret });
 export const twoFactorCode = (id: string) => invoke<TwoFactorCode>("two_factor_code", { id });
 export const twoFactorRemove = (id: string) => invoke<void>("two_factor_remove", { id });
+
+export type ProfileFileRow = {
+  row: number;
+  name: string;
+  folder: string;
+  tags: string[];
+  notes: string;
+  /** `socks5://host:port` without the login; null = no proxy. */
+  proxy: string | null;
+  cookies: number;
+  two_factor: boolean;
+  errors: string[];
+  warnings: string[];
+  /** Chosen from the start. */
+  ticked: boolean;
+};
+export type ProfileFilePreview = { digest: string; by_line: boolean; unused: string[]; rows: ProfileFileRow[] };
+export type ProfileFileReport = { created: number; failed: { row: number; name: string; error: string }[] };
+/// Reads a CSV or AdsPower file; writes nothing.
+export const profileFilePreview = (path: string) => invoke<ProfileFilePreview>("profile_file_preview", { path });
+export const profileFileImport = (path: string, digest: string, rows: number[]) =>
+  invoke<ProfileFileReport>("profile_file_import", { path, digest, rows });

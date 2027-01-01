@@ -142,7 +142,7 @@ pub fn defaults() -> Settings {
 /// Read the file as text whatever wrote it. `Set-Content -Encoding UTF8` puts a
 /// byte-order mark in front of UTF-8 and a plain PowerShell `>` writes UTF-16;
 /// both used to be a parse failure. Ported from upstream 6c3f65a.
-fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let big_endian = bytes[0] == 0xFE;
         let units: Vec<u16> = bytes[2..]

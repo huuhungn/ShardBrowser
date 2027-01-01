@@ -131,6 +131,19 @@ fn wrap_payload(id: &str, p: &Value) -> LibraryEntry {
     }
 }
 
+/// A random entry for `platform`, or any when the library has none for it.
+pub fn pick<'a>(all: &'a [LibraryEntry], platform: &str) -> Option<&'a LibraryEntry> {
+    let mut pool: Vec<&LibraryEntry> = all
+        .iter()
+        .filter(|e| e.platform.eq_ignore_ascii_case(platform))
+        .collect();
+    if pool.is_empty() {
+        pool = all.iter().collect();
+    }
+    let at = uuid::Uuid::new_v4().as_u128() % pool.len().max(1) as u128;
+    pool.get(at as usize).copied()
+}
+
 pub fn get(id: &str) -> Result<Option<LibraryEntry>> {
     Ok(list_all()?.into_iter().find(|e| e.id == id))
 }
