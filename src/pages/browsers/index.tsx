@@ -57,13 +57,14 @@ export function BrowsersPage() {
           <ProfileToolbar>
             {/* Only Windows can draw another program's window. */}
             {HOST_OS === "Windows" && (
-              <SegmentControl
-                size="small"
-                className="w-auto"
-                value={view}
-                items={[{ value: "list", label: t("live.list") }, { value: "live", label: t("live.live") }]}
-                onChange={(v) => setView(v as "list" | "live")}
-              />
+              <div className="w-max">
+                <SegmentControl
+                  size="small"
+                  value={view}
+                  items={[{ value: "list", label: t("live.list") }, { value: "live", label: t("live.live") }]}
+                  onChange={(v) => setView(v as "list" | "live")}
+                />
+              </div>
             )}
           </ProfileToolbar>
         </div>

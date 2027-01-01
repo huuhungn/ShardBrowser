@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 const PIXEL = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="5"/>').toString("base64");
 
-async function open(page: Page) {
+async function open(page: Page, url = "/") {
   await page.addInitScript(() => localStorage.setItem("shardx.lang", "en"));
-  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.goto(url, { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Beta Research")).toBeVisible();
 }
 const html = (page: Page, name: string) => page.locator("html").getAttribute(`data-e2e-${name}`);
@@ -14,6 +14,9 @@ test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
 test("the live view shows running profiles only, opens a window and keeps up with it", async ({ page }) => {
   await page.clock.install();
   await open(page);
+  const switchBox = (await page.getByRole("tab", { name: "Live" }).locator("..").boundingBox())!;
+  expect(switchBox.width).toBeLessThan(200); // as wide as its two words, on the row of the other buttons
+  expect(switchBox.y).toBeCloseTo((await page.getByRole("button", { name: "New profile" }).boundingBox())!.y, -1);
   await page.getByRole("tab", { name: "Live" }).click();
   const tile = page.locator('[data-live="profile-beta"]');
   await expect(tile.getByText("Beta Research")).toBeVisible();
@@ -57,4 +60,39 @@ test.describe("on Linux", () => {
     await open(page);
     await expect(page.getByRole("tab", { name: "Live" })).toHaveCount(0);
   });
+});
+
+test("the dark theme tints the Stop button and leaves error messages readable", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("shardx-ui-kit-theme", "dark"));
+  await open(page, "/?e2e=profile-gone");
+  await page.keyboard.press("Control+p");
+  await page.getByRole("combobox", { name: "Command palette" }).fill("vn");
+  await page.keyboard.press("Control+Enter");
+  const alert = page.getByRole("alert").filter({ hasText: "fixture profile is gone" });
+  await expect(alert).toBeVisible();
+  const { contrast, button, message } = await alert.evaluate((el) => {
+    const draw = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const over = (...colors: string[]) => {
+      for (const color of colors) {
+        draw.fillStyle = color;
+        draw.fillRect(0, 0, 1, 1);
+      }
+      return [...draw.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const light = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const words = [...el.querySelectorAll("div")].findLast((div) => div.textContent?.includes("fixture profile is gone"))!;
+    const back = getComputedStyle(el).backgroundColor;
+    const [a, b] = [over("black", back), over("black", back, getComputedStyle(words).color)].map(light).sort();
+    const pink = (host: Element) => getComputedStyle(host).getPropertyValue("--color-error-soft");
+    return {
+      contrast: (b + 0.05) / (a + 0.05),
+      button: pink(document.querySelector("button")!),
+      message: pink(el),
+    };
+  });
+  expect(contrast).toBeGreaterThan(4.5);
+  expect(button).not.toBe(message);
 });
