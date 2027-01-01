@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on Windows every new profile made Windows record a failed sign-in for your account (event
+  4625), because the browser tries an empty password on it. Ten in ten minutes can lock the account.
+  The launcher and the three SDKs now turn off the two Autofill checks that do this.
+- Fixed: a `--disable-features` among the extra arguments cancelled the one the launcher sends, which
+  brought WebGPU back in profiles without it. Both lists now go in one switch, in the SDKs too.
+
 ## v2.20.1
 
 Fixes profiles that showed pages the speech voices of this computer, and removes the import of

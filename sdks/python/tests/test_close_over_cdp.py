@@ -88,5 +88,15 @@ class StopTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
 
 
+class DisabledFeaturesTest(unittest.TestCase):
+    def test_disabled_features_travel_in_one_switch(self):
+        join = browser._with_disabled_features
+        self.assertEqual(
+            join(["--a", "--disable-features=Foo,Bar", "--b"], ["WebGPU"]),
+            ["--a", "--b", "--disable-features=WebGPU,Foo,Bar"],
+        )
+        self.assertEqual(join(["--a"], []), ["--a"])
+
+
 if __name__ == "__main__":
     unittest.main()

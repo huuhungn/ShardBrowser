@@ -197,6 +197,35 @@ fn fit_window_to_screen(raw: &mut serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+/// Autofill checks that end in a Windows password test. On a new user data folder the browser
+/// tries an empty password on the account it runs under: Windows logs a failed sign-in (event
+/// 4625) for every new profile, and ten of them in ten minutes lock the account.
+/// Found by aliasmode/aliasmode#351 (Apache-2.0); confirmed on engine 159.0.8154.58.
+const WINDOWS_SIGN_IN_CHECKS: [&str; 2] =
+    ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"];
+
+/// The one `--disable-features` switch of a launch, with the features the operator's own
+/// switches name taken out of `extra`: Chromium reads only the last switch of that name, so two
+/// of them would silently bring back what the first one turned off.
+fn disabled_features_arg(webgpu: bool, windows: bool, extra: &mut Vec<String>) -> Option<String> {
+    const SWITCH: &str = "--disable-features=";
+    let mut features: Vec<String> = Vec::new();
+    if !webgpu {
+        features.push("WebGPU".into());
+    }
+    if windows {
+        features.extend(WINDOWS_SIGN_IN_CHECKS.map(String::from));
+    }
+    extra.retain(|arg| match arg.strip_prefix(SWITCH) {
+        Some(named) => {
+            features.extend(named.split(',').filter(|f| !f.is_empty()).map(String::from));
+            false
+        }
+        None => true,
+    });
+    (!features.is_empty()).then(|| format!("{SWITCH}{}", features.join(",")))
+}
+
 /// Engines, as (Chromium version, engine build), that crash when a profile
 /// claiming Linux starts behind a proxy (ProxyShard/ShardBrowser#234: chrome.exe
 /// exits 0x80000003). A rebuild of the same Chromium has its own build, so a
@@ -491,12 +520,6 @@ pub async fn launch_profile_synced(
         Ok(_) => {}
         Err(e) => eprintln!("[launcher] bookmarks skipped: {e}"),
     }
-    // Disable WebGPU when profile omits `webgpu` (matches real Linux Chrome).
-    let webgpu_present = raw.get("webgpu").map(|v| !v.is_null()).unwrap_or(false);
-    if !webgpu_present {
-        cmd.arg("--disable-features=WebGPU");
-    }
-
     // Interactive launches: restore previous session, suppress crash bubble.
     // `launch.restore_session: false` opts a profile out — automation profiles
     // pile up tabs that nobody closes, and restoring them all at once is what
@@ -638,10 +661,16 @@ pub async fn launch_profile_synced(
         cmd.arg("--shardx-lean");
     }
 
+    // Disable WebGPU when profile omits `webgpu` (matches real Linux Chrome).
+    let webgpu_present = raw.get("webgpu").map(|v| !v.is_null()).unwrap_or(false);
+    let mut extra_args = settings::parse_extra_args(&s.extra_args);
+    cmd.args(disabled_features_arg(
+        webgpu_present,
+        cfg!(windows),
+        &mut extra_args,
+    ));
     // Operator's own switches, last so they win a repeat.
-    for a in settings::parse_extra_args(&s.extra_args) {
-        cmd.arg(a);
-    }
+    cmd.args(extra_args);
 
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(target_os = "windows")]
@@ -1680,6 +1709,25 @@ mod window_from_screen_tests {
             super::fit_window_to_screen(&mut raw);
             assert_eq!(raw, before);
         }
+    }
+
+    #[test]
+    fn disabled_features_travel_in_one_switch() {
+        let mut extra = vec![
+            "--mute-audio".to_string(),
+            "--disable-features=Foo,Bar".to_string(),
+        ];
+        assert_eq!(
+            super::disabled_features_arg(false, true, &mut extra).as_deref(),
+            Some("--disable-features=WebGPU,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill,Foo,Bar")
+        );
+        assert_eq!(extra, ["--mute-audio"]);
+        // Only Windows tests a password, and a launch with nothing to turn off has no switch.
+        assert_eq!(
+            super::disabled_features_arg(false, false, &mut extra).as_deref(),
+            Some("--disable-features=WebGPU")
+        );
+        assert_eq!(super::disabled_features_arg(true, false, &mut extra), None);
     }
 
     #[test]
