@@ -67,7 +67,7 @@ test("a project runs over every profile of a tag and repeats only the one that f
 
 test("an extension that can change the proxy says so, and only that one", async ({ page }) => {
   await page.addInitScript(() => {
-    const entry = { version: "1.0", description: "", icon: "", path: "", size_bytes: 1, added_at: "@1" };
+    const entry = { version: "1.0", description: "", icon: "", path: "", size_bytes: 1, added_at: "@1", store_id: "", everywhere: false, access: { all_sites: false, sites: [], permissions: [] } };
     (window as unknown as { __e2eExtensions: object[] }).__e2eExtensions = [
       { ...entry, id: "a", name: "Proxy Switcher", controls_proxy: true },
       { ...entry, id: "b", name: "Reader", controls_proxy: false },

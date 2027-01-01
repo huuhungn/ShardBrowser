@@ -14,6 +14,7 @@ type Profile = {
   total_runtime_ms: number;
   tags: string[];
   leak_check: boolean;
+  extensions?: string[];
   last_launch?: LastLaunch;
   exit?: { ip: string; country: string };
   shared_exit_key?: string;
@@ -328,7 +329,10 @@ type E2EWindow = Window & {
   __resolveUpdateCheck?: () => void;
   __e2eOpenLinks?: (string | null)[];
   __e2eStartedElsewhere?: string[];
-  __e2eExtensions?: object[];
+  __e2eExtensions?: { id: string; name: string; store_id: string; version: string; everywhere: boolean }[];
+  /** Library id → what the store has; `asks_for` makes the update wait for a yes. */
+  __e2eExtensionUpdates?: Record<string, { version: string; asks_for?: object }>;
+  __e2eMarket?: { id: string; name: string }[];
   __e2eLocationWarnings?: { profile_id: string; name: string; from: string; to: string }[];
 };
 
@@ -473,7 +477,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         if (Number(params.get("profilesDelay") ?? 0) > 0) await wait(Number(params.get("profilesDelay")));
         if (profileFailures-- > 0) throw new Error("fixture profile list failed");
         // A copy, as from the backend: a later change must not reach the page by itself.
-        return structuredClone(profiles);
+        return structuredClone(profiles.map((p) => ({ ...p, extensions: p.extensions ?? [] })));
       } finally {
         profileListsInFlight -= 1;
       }
@@ -1066,7 +1070,50 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return saved;
     }
     case "extension_list":
-      return (window as E2EWindow).__e2eExtensions ?? [];
+      return [...((window as E2EWindow).__e2eExtensions ?? [])];
+    case "extension_set_everywhere": {
+      const { id, on } = payload as { id: string; on: boolean };
+      for (const e of (window as E2EWindow).__e2eExtensions ?? []) if (e.id === id) e.everywhere = on;
+      return null;
+    }
+    case "extension_updates":
+      count("ExtensionUpdateChecks");
+      return Object.entries((window as E2EWindow).__e2eExtensionUpdates ?? {})
+        .map(([id, { version }]) => ({ id, version }));
+    case "extension_update": {
+      const { id, accept } = payload as { id: string; accept: boolean };
+      const { version, asks_for } = (window as E2EWindow).__e2eExtensionUpdates![id];
+      const none = { all_sites: false, sites: [], permissions: [] };
+      if (asks_for && !accept) return { entry: null, version, asks_for };
+      const entry = (window as E2EWindow).__e2eExtensions!.find((e) => e.id === id)!;
+      entry.version = version;
+      return { entry, version, asks_for: none };
+    }
+    case "extension_market_search":
+      if (!(window as E2EWindow).__e2eMarket) throw new Error("[[shardx:extensions.marketUnreadable]]");
+      return (window as E2EWindow).__e2eMarket;
+    case "extension_market_icons":
+      return {};
+    case "extension_import_url": {
+      const { url } = payload as { url: string };
+      const found = (window as E2EWindow).__e2eMarket?.find((m) => m.id === url);
+      const entry = {
+        id: `ext-${url.slice(0, 6)}`, name: found?.name ?? url, version: "1.0", description: "", icon: null,
+        size_bytes: 1024, controls_proxy: false, store_id: url, everywhere: false,
+        access: { all_sites: false, sites: [], permissions: [] },
+      };
+      const w = window as E2EWindow;
+      w.__e2eExtensions = [...(w.__e2eExtensions ?? []), entry];
+      return entry;
+    }
+    case "profile_set_extension": {
+      const { id, extension, on } = payload as { id: string; extension: string; on: boolean };
+      if (id === "profile-beta") throw new Error("fixture profile is running");
+      const profile = profiles.find((p) => p.id === id)!;
+      const rest = (profile.extensions ?? []).filter((x) => x !== extension);
+      profile.extensions = on ? [...rest, extension] : rest;
+      return null;
+    }
     case "trash_list":
     case "helper_profiles":
     case "sync_group_list":

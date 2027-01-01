@@ -16,6 +16,9 @@ export const profileSetPin = (id: string, pinned: boolean) => invoke("profile_se
 export const profileSetFolder = (id: string, folder: string) => invoke("profile_set_folder", { id, folder });
 /** Returns the tags as stored: trimmed, deduplicated, spelled like existing tags. */
 export const profileSetTags = (id: string, tags: string[]) => invoke<string[]>("profile_set_tags", { id, tags });
+/** Put one library extension on a profile or take it off. */
+export const profileSetExtension = (id: string, extension: string, on: boolean) =>
+  invoke("profile_set_extension", { id, extension, on });
 export const profileBindProxy = (profileId: string, proxyId: string | null) => invoke("profile_bind_proxy", { profileId, proxyId });
 export const profileImport = (payloads: any[]) => invoke<number>("profile_import", { payloads });
 export const profileCreateFromTemplate = (templateId: string) => invoke<ProfileMeta>("profile_create_from_template", { templateId });

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New: Extensions has a Market. It starts with a list of extensions for online sellers (Etsy, Amazon,
+  Shopify, ads, design, everyday work) and searches the whole Chrome Web Store, with rating, users and
+  what each one may do. Add downloads it and asks which profiles load it.
+- New: an extension can be loaded in every profile with one switch, or in the profiles picked in a
+  dialog, by name or folder. A running profile is left as it is.
+- New: extensions from the Chrome Web Store have their signature checked, keep their real store id in
+  the browser, and can be updated. An update that asks for more access waits for your yes. Extensions
+  added by an earlier version have neither: remove them and add them again.
+- New: each extension says in words what it may do, and whether it came from the Chrome Web Store.
+- Changed: adding a store extension that is already in the library returns the one that is there
+  instead of a second copy.
 - Fixed: a macOS profile with an automatic language listed Windows voices ("Microsoft David") to every
   page. It now keeps the macOS voices of its fingerprint.
 - Fixed: a profile whose fingerprint has no name was started without that fingerprint: pages saw this

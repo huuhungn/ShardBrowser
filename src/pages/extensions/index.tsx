@@ -1,58 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, DialogModal, fold } from "@proxyshard/shardx-ui-kit";
+import { useEffect, useState } from "react";
+import { Button, DialogModal, SegmentControl } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
-import { EmptyState } from "../../shared/ui/EmptyState";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
-import { AddIcon, DeleteIcon, FolderIcon, GlobeIcon, NavExtensionsIcon } from "../../shared/icons";
+import { AddIcon, FolderIcon, GlobeIcon } from "../../shared/icons";
 import { Field } from "../../shared/ui/Field";
-import { useExtensions, type ExtensionEntry } from "../../entities/extension";
-import { fmtBytes } from "../../shared/lib/utils";
+import { useExtensions } from "../../entities/extension";
+import { useProfile } from "../../entities/profile";
+import { AssignDialog, Library, Market } from "../../features/manage-extensions";
 import { useT } from "../../shared/i18n";
-
-function Card({ e }: { e: ExtensionEntry }) {
-  const t = useT();
-  const remove = useExtensions((s) => s.remove);
-  return (
-    <article className="flex flex-col gap-2.5 rounded-xl bg-bg-white-0 p-3.5 ring-1 ring-inset ring-stroke-soft-200">
-      <div className="flex items-start gap-2.5">
-        {e.icon ? (
-          <img src={e.icon} alt="" className="size-10 shrink-0 rounded-lg object-contain" />
-        ) : (
-          <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-alpha-10 text-primary-base">
-            <NavExtensionsIcon className="size-5" />
-          </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <h3 className="m-0 truncate text-label-xs text-text-strong-950" title={e.name}>{e.name}</h3>
-          <div className="mt-0.5 flex items-center gap-1.5 text-paragraph-xs text-text-soft-400">
-            {e.version && <span>v{e.version}</span>}
-            <span>·</span>
-            <span>{fmtBytes(e.size_bytes)}</span>
-          </div>
-        </div>
-      </div>
-      <p className="m-0 line-clamp-3 min-h-[2.4em] text-paragraph-xs text-text-sub-600" title={e.description}>
-        {e.description || <span className="text-text-soft-400">{t("extensions.noDescription")}</span>}
-      </p>
-      {e.controls_proxy && (
-        <p className="m-0 rounded-8 bg-warning-background px-2.5 py-1.5 text-paragraph-xs text-text-sub-600 ring-1 ring-inset ring-warning-base/30">
-          {t("extensions.controlsProxy")}
-        </p>
-      )}
-      <div className="mt-auto flex justify-end">
-        <Button
-          variant="error"
-          mode="ghost"
-          size="2xsmall"
-          leftIcon={<DeleteIcon className="size-3.5" />}
-          onClick={() => remove(e)}
-        >
-          {t("extensions.remove")}
-        </Button>
-      </div>
-    </article>
-  );
-}
 
 /** Add by address: a Web Store page, a bare id, or a .crx / .zip link. */
 function LinkDialog({ onClose }: { onClose: () => void }) {
@@ -105,17 +60,28 @@ export function ExtensionsPage() {
   // Pick up extensions added through the automation API.
   useStoreChanged(reload);
 
-  const shown = useMemo(() => {
-    const q = fold(search.trim());
-    if (!q) return items;
-    return items.filter(
-      (e) => fold(e.name).includes(q) || fold(e.description).includes(q),
-    );
-  }, [items, search]);
+  const initProfiles = useProfile((s) => s.init);
+  const startProcessPolling = useProfile((s) => s.startProcessPolling);
+  useEffect(() => { void initProfiles(); }, [initProfiles]);
+  // A running profile cannot change its extensions, so the dialog has to know.
+  useEffect(() => startProcessPolling(), [startProcessPolling]);
+
+  const checkUpdates = useExtensions((s) => s.checkUpdates);
+  const loaded = useExtensions((s) => s.status === "ready");
+  useEffect(() => { if (loaded) void checkUpdates(true); }, [loaded, checkUpdates]);
+
+  const [tab, setTab] = useState("library");
+  const assigning = useExtensions((s) => s.assigning);
+  const setAssigning = useExtensions((s) => s.setAssigning);
+  const assigned = items.find((e) => e.id === assigning);
 
   return (
     <section className="flex flex-col">
-      <Topbar crumbs={[t("nav.library"), t("extensions.title")]} search={search} onSearch={setSearch} />
+      <Topbar 
+        crumbs={[t("nav.library"), t("extensions.title")]}
+        // The market has a search of its own, for the store.
+        {...(tab === "library" ? { search, onSearch: setSearch } : {})}
+      />
 
       <div className="mb-3.5 flex items-end justify-between gap-4">
         <div>
@@ -149,20 +115,22 @@ export function ExtensionsPage() {
         </div>
       </div>
 
-      {shown.length === 0 ? (
-        <EmptyState
-          card
-          icon={<NavExtensionsIcon className="size-6" />}
-          title={items.length === 0 ? t("extensions.none.title") : t("extensions.none.noMatch")}
-          body={t("extensions.none.body")}
+      <div className="mb-3.5 w-[360px] max-w-full">
+        <SegmentControl
+          size="small"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: "library", label: t("extensions.tab.library", { n: items.length }) },
+            { value: "market", label: t("extensions.tab.market") },
+          ]}
         />
-      ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-2.5 pb-6">
-          {shown.map((e) => <Card key={e.id} e={e} />)}
-        </div>
-      )}
+      </div>
+
+      {tab === "market" ? <Market /> : <Library onBrowse={() => setTab("market")} />}
 
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
+      {assigned && <AssignDialog key={assigned.id} e={assigned} onClose={() => setAssigning(null)} />}
     </section>
   );
 }
