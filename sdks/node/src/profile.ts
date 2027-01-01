@@ -222,6 +222,15 @@ export function applyEngineVersion(
 const CHROME_BRAND = "Google Chrome";
 
 /**
+ * Name a profile that has no name: the engine refuses the whole fingerprint
+ * without one, says nothing, and shows pages this computer's own values.
+ * Mutates `config` in place.
+ */
+export function ensureName(config: Record<string, unknown>, id: string): void {
+  if (typeof config["name"] !== "string" || !config["name"]) config["name"] = id || "anonymous";
+}
+
+/**
  * Name the brand on a profile that names none, so the brand list is Chrome's and
  * not only "Chromium" and GREASE; a brand the profile names stays. Launch calls
  * it for phone profiles, whose library templates lacked the field. Mutates

@@ -342,6 +342,19 @@ pub(crate) fn reported_build<'a>(chromium: &'a str, claimed: Option<&'a str>) ->
 /// The brand Chrome lists in `userAgentData.brands` and `Sec-CH-UA`, Android included.
 const CHROME_BRAND: &str = "Google Chrome";
 
+/// Names a profile that has no name: the engine refuses the whole fingerprint without
+/// one, says nothing, and shows pages this computer's own values.
+pub(crate) fn ensure_name(config: &mut Value, id: &str) {
+    let named = config
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| !name.is_empty());
+    if let (false, Some(config)) = (named, config.as_object_mut()) {
+        let id = if id.is_empty() { "anonymous" } else { id };
+        config.insert("name".into(), id.into());
+    }
+}
+
 /// Names the brand on a profile that names none, so the brand list is Chrome's and
 /// not only "Chromium" and GREASE; a brand the profile names stays. Launch calls it
 /// for phone profiles, whose library templates lacked the field.
@@ -425,8 +438,8 @@ pub fn user_data_dir(runtime: &Runtime, profile_id: &str, base: Option<&Path>) -
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, reported_build,
-        Profile,
+        apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, ensure_name,
+        reported_build, Profile,
     };
     use serde_json::json;
 
@@ -487,6 +500,21 @@ mod tests {
                 "{android:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_profile_without_a_name_gets_one() {
+        for name in [json!(null), json!(""), json!(5)] {
+            let mut config = json!({ "name": name });
+            ensure_name(&mut config, "shop");
+            assert_eq!(config["name"], "shop");
+        }
+        let mut config = json!({});
+        ensure_name(&mut config, "");
+        assert_eq!(config["name"], "anonymous");
+        let mut named = json!({ "name": "Mine" });
+        ensure_name(&mut named, "shop");
+        assert_eq!(named["name"], "Mine");
     }
 
     #[test]

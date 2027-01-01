@@ -1,459 +1,306 @@
 // The voices a profile says it has installed.
 //
-// Why this exists
-// ---------------
-// The bundled Windows presets all carry the same two local SAPI voices,
-// `Microsoft Irina` and `Microsoft Pavel`, both ru-RU, with Irina as the
-// default. They were captured on one Russian donor machine and copied across
-// all 120 presets. Every other spoofed field follows the profile: timezone,
-// navigator.language, Accept-Language, the ICU locale, the browser's own UI
-// language. The voice list does not.
+// Any page can read `speechSynthesis.getVoices()` without a permission, so the
+// list has to fit the system and the language the profile claims. What the
+// engine (checked with 159.0.8154.58) does with `speech.voices`:
 //
-// That is a contradiction a page can read with no permission at all:
+// - no list, or an empty one: the page gets this computer's own voices;
+// - a Windows profile: the local voices come from the engine's own table, by
+//   `icu_locale`, and only the network voices come from the list. When that
+//   makes as many voices as this computer has, from the same first one on, the
+//   page gets this computer's own instead;
+// - a macOS or Linux profile: the list as it is;
+// - a phone: Android's own voices, without a list.
 //
-//     speechSynthesis.getVoices()
-//       .filter(v => v.localService)        -> [Irina ru-RU, Pavel ru-RU]
-//     navigator.language                    -> "en-US"
-//
-// A Windows machine whose UI language is English does not ship Russian SAPI
-// voices and nothing else. The pair names the donor, and it names it the same
-// way on every profile built from these presets -- so it also links them to
-// each other.
-//
-// What this module does
-// ----------------------
-// Replaces the LOCAL voices with the ones Windows actually installs for the
-// profile's own locale, and leaves the network voices alone. The network list
-// (Google *) comes from the browser and is the same everywhere, so rewriting
-// it would be inventing evidence rather than correcting it.
-//
-// The tables below are the voices Windows 10/11 installs with a given UI
-// language, in the order SAPI enumerates them. They are deliberately short:
-// a machine with extra language packs is a rarer machine than one without,
-// and a list that claims more than the default install is as distinctive as
-// the Russian one it replaces.
+// So the launcher never sends a desktop profile without a list, writes the
+// table's voices for Windows (the details of the last launch show them) with no
+// network voice missing, far more than a computer usually has of its own, and
+// leaves the voices of other systems alone.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-/// A local voice as the engine reports it.
-struct Voice {
-    name: &'static str,
-    lang: &'static str,
+/// The engine's table: locale, its label, and the voices in the order a page
+/// sees them. The first is the default. The first locale of a language also
+/// serves the regions that have no voices of their own.
+const WINDOWS_VOICES: &[(&str, &str, &[&str])] = &[
+    ("ar-SA", "Arabic (Saudi)", &["Naayf"]),
+    ("ar-EG", "Arabic (Egypt)", &["Hoda"]),
+    ("bg-BG", "Bulgarian (Bulgaria)", &["Ivan"]),
+    ("ca-ES", "Catalan (Catalan)", &["Herena"]),
+    ("cs-CZ", "Czech (Czech Republic)", &["Jakub"]),
+    ("da-DK", "Danish (Denmark)", &["Helle"]),
+    ("de-DE", "German (Germany)", &["Hedda", "Katja", "Stefan"]),
+    ("de-AT", "German (Austria)", &["Michael"]),
+    ("de-CH", "German (Switzerland)", &["Karsten"]),
+    ("el-GR", "Greek (Greece)", &["Stefanos"]),
+    (
+        "en-US",
+        "English (United States)",
+        &["David", "Mark", "Zira"],
+    ),
+    ("en-AU", "English (Australia)", &["Catherine", "James"]),
+    ("en-CA", "English (Canada)", &["Linda", "Richard"]),
+    (
+        "en-GB",
+        "English (United Kingdom)",
+        &["George", "Hazel", "Susan"],
+    ),
+    ("en-IE", "English (Ireland)", &["Sean"]),
+    ("en-IN", "English (India)", &["Heera", "Ravi"]),
+    ("es-ES", "Spanish (Spain)", &["Helena", "Laura", "Pablo"]),
+    ("es-MX", "Spanish (Mexico)", &["Raul", "Sabina"]),
+    ("fi-FI", "Finnish (Finland)", &["Heidi"]),
+    ("fr-FR", "French (France)", &["Hortense", "Julie", "Paul"]),
+    (
+        "fr-CA",
+        "French (Canada)",
+        &["Caroline", "Claude", "Nathalie"],
+    ),
+    ("fr-CH", "French (Switzerland)", &["Guillaume"]),
+    ("he-IL", "Hebrew (Israel)", &["Asaf"]),
+    ("hi-IN", "Hindi (India)", &["Hemant", "Kalpana"]),
+    ("hr-HR", "Croatian (Croatia)", &["Matej"]),
+    ("hu-HU", "Hungarian (Hungary)", &["Szabolcs"]),
+    ("id-ID", "Indonesian (Indonesia)", &["Andika"]),
+    ("it-IT", "Italian (Italy)", &["Cosimo", "Elsa"]),
+    ("ja-JP", "Japanese (Japan)", &["Ayumi", "Haruka", "Ichiro"]),
+    ("ko-KR", "Korean (Korea)", &["Heami"]),
+    ("ms-MY", "Malay (Malaysia)", &["Rizwan"]),
+    ("nb-NO", "Norwegian (Bokmål)", &["Jon"]),
+    ("nl-NL", "Dutch (Netherlands)", &["Frank"]),
+    ("nl-BE", "Dutch (Belgium)", &["Bart"]),
+    ("pl-PL", "Polish (Poland)", &["Adam", "Paulina"]),
+    ("pt-BR", "Portuguese (Brazil)", &["Daniel", "Maria"]),
+    ("pt-PT", "Portuguese (Portugal)", &["Helia"]),
+    ("ro-RO", "Romanian (Romania)", &["Andrei"]),
+    ("ru-RU", "Russian (Russia)", &["Irina", "Pavel"]),
+    ("sk-SK", "Slovak (Slovakia)", &["Filip"]),
+    ("sl-SI", "Slovenian (Slovenia)", &["Lado"]),
+    ("sv-SE", "Swedish (Sweden)", &["Bengt"]),
+    ("ta-IN", "Tamil (India)", &["Valluvar"]),
+    ("th-TH", "Thai (Thailand)", &["Pattara"]),
+    ("tr-TR", "Turkish (Turkey)", &["Tolga"]),
+    ("vi-VN", "Vietnamese (Vietnam)", &["An"]),
+    (
+        "zh-CN",
+        "Chinese (Simplified, PRC)",
+        &["Huihui", "Kangkang", "Yaoyao"],
+    ),
+    (
+        "zh-HK",
+        "Chinese (Traditional, Hong Kong S.A.R.)",
+        &["Danny", "Tracy"],
+    ),
+    (
+        "zh-TW",
+        "Chinese (Traditional, Taiwan)",
+        &["Hanhan", "Yating", "Zhiwei"],
+    ),
+];
+
+/// Chrome's network voices, the same on every desktop.
+const NETWORK_VOICES: &[(&str, &str)] = &[
+    ("Google Deutsch", "de-DE"),
+    ("Google US English", "en-US"),
+    ("Google UK English Female", "en-GB"),
+    ("Google UK English Male", "en-GB"),
+    ("Google español", "es-ES"),
+    ("Google español de Estados Unidos", "es-US"),
+    ("Google français", "fr-FR"),
+    ("Google हिन्दी", "hi-IN"),
+    ("Google Bahasa Indonesia", "id-ID"),
+    ("Google italiano", "it-IT"),
+    ("Google 日本語", "ja-JP"),
+    ("Google 한국의", "ko-KR"),
+    ("Google Nederlands", "nl-NL"),
+    ("Google polski", "pl-PL"),
+    ("Google português do Brasil", "pt-BR"),
+    ("Google русский", "ru-RU"),
+    ("Google 普通话（中国大陆）", "zh-CN"),
+    ("Google 粤語（香港）", "zh-HK"),
+    ("Google 國語（臺灣）", "zh-TW"),
+];
+
+fn voice(name: &str, lang: &str, local: bool, default: bool) -> Value {
+    json!({ "name": name, "lang": lang, "local_service": local, "is_default": default })
 }
 
-/// The default SAPI voices for a Windows UI language.
-///
-/// The first entry is the one SAPI makes default. Returns None for a locale
-/// whose voice names are not known, so the caller can leave the list alone
-/// rather than guess -- a wrong name is worse than an unchanged one.
-fn windows_voices(locale: &str) -> Option<&'static [Voice]> {
-    // Match on the language subtag first, then let a few region-specific
-    // lists override it, because es-ES and es-MX ship different voices.
-    let lower = locale.to_ascii_lowercase();
-    let lang = lower.split(['-', '_']).next().unwrap_or("");
-
-    const EN_US: &[Voice] = &[
-        Voice {
-            name: "Microsoft David - English (United States)",
-            lang: "en-US",
-        },
-        Voice {
-            name: "Microsoft Zira - English (United States)",
-            lang: "en-US",
-        },
-    ];
-    const EN_GB: &[Voice] = &[
-        Voice {
-            name: "Microsoft Hazel - English (Great Britain)",
-            lang: "en-GB",
-        },
-        Voice {
-            name: "Microsoft Susan - English (Great Britain)",
-            lang: "en-GB",
-        },
-    ];
-    const RU: &[Voice] = &[
-        Voice {
-            name: "Microsoft Irina - Russian (Russia)",
-            lang: "ru-RU",
-        },
-        Voice {
-            name: "Microsoft Pavel - Russian (Russia)",
-            lang: "ru-RU",
-        },
-    ];
-    const DE: &[Voice] = &[
-        Voice {
-            name: "Microsoft Hedda - German (Germany)",
-            lang: "de-DE",
-        },
-        Voice {
-            name: "Microsoft Stefan - German (Germany)",
-            lang: "de-DE",
-        },
-    ];
-    const FR: &[Voice] = &[
-        Voice {
-            name: "Microsoft Hortense - French (France)",
-            lang: "fr-FR",
-        },
-        Voice {
-            name: "Microsoft Paul - French (France)",
-            lang: "fr-FR",
-        },
-    ];
-    const ES_ES: &[Voice] = &[
-        Voice {
-            name: "Microsoft Helena - Spanish (Spain)",
-            lang: "es-ES",
-        },
-        Voice {
-            name: "Microsoft Laura - Spanish (Spain)",
-            lang: "es-ES",
-        },
-    ];
-    const ES_MX: &[Voice] = &[
-        Voice {
-            name: "Microsoft Sabina - Spanish (Mexico)",
-            lang: "es-MX",
-        },
-        Voice {
-            name: "Microsoft Raul - Spanish (Mexico)",
-            lang: "es-MX",
-        },
-    ];
-    const IT: &[Voice] = &[
-        Voice {
-            name: "Microsoft Elsa - Italian (Italy)",
-            lang: "it-IT",
-        },
-        Voice {
-            name: "Microsoft Cosimo - Italian (Italy)",
-            lang: "it-IT",
-        },
-    ];
-    const PT_BR: &[Voice] = &[
-        Voice {
-            name: "Microsoft Maria - Portuguese (Brazil)",
-            lang: "pt-BR",
-        },
-        Voice {
-            name: "Microsoft Daniel - Portuguese (Brazil)",
-            lang: "pt-BR",
-        },
-    ];
-    const PL: &[Voice] = &[
-        Voice {
-            name: "Microsoft Paulina - Polish (Poland)",
-            lang: "pl-PL",
-        },
-        Voice {
-            name: "Microsoft Adam - Polish (Poland)",
-            lang: "pl-PL",
-        },
-    ];
-    const NL: &[Voice] = &[Voice {
-        name: "Microsoft Frank - Dutch (Netherlands)",
-        lang: "nl-NL",
-    }];
-    const JA: &[Voice] = &[
-        Voice {
-            name: "Microsoft Haruka - Japanese (Japan)",
-            lang: "ja-JP",
-        },
-        Voice {
-            name: "Microsoft Ichiro - Japanese (Japan)",
-            lang: "ja-JP",
-        },
-    ];
-    const KO: &[Voice] = &[Voice {
-        name: "Microsoft Heami - Korean (Korean)",
-        lang: "ko-KR",
-    }];
-    const ZH_CN: &[Voice] = &[
-        Voice {
-            name: "Microsoft Huihui - Chinese (Simplified, PRC)",
-            lang: "zh-CN",
-        },
-        Voice {
-            name: "Microsoft Yaoyao - Chinese (Simplified, PRC)",
-            lang: "zh-CN",
-        },
-        Voice {
-            name: "Microsoft Kangkang - Chinese (Simplified, PRC)",
-            lang: "zh-CN",
-        },
-    ];
-    const ZH_TW: &[Voice] = &[
-        Voice {
-            name: "Microsoft Hanhan - Chinese (Traditional, Taiwan)",
-            lang: "zh-TW",
-        },
-        Voice {
-            name: "Microsoft Yating - Chinese (Traditional, Taiwan)",
-            lang: "zh-TW",
-        },
-        Voice {
-            name: "Microsoft Zhiwei - Chinese (Traditional, Taiwan)",
-            lang: "zh-TW",
-        },
-    ];
-    const TR: &[Voice] = &[Voice {
-        name: "Microsoft Tolga - Turkish (Turkey)",
-        lang: "tr-TR",
-    }];
-    const VI: &[Voice] = &[Voice {
-        name: "Microsoft An - Vietnamese (Vietnam)",
-        lang: "vi-VN",
-    }];
-    const ID: &[Voice] = &[Voice {
-        name: "Microsoft Andika - Indonesian (Indonesia)",
-        lang: "id-ID",
-    }];
-    const CS: &[Voice] = &[Voice {
-        name: "Microsoft Jakub - Czech (Czech Republic)",
-        lang: "cs-CZ",
-    }];
-    const SV: &[Voice] = &[Voice {
-        name: "Microsoft Bengt - Swedish (Sweden)",
-        lang: "sv-SE",
-    }];
-
-    // Region-specific lists that differ from their language default.
-    match lower.as_str() {
-        "en-gb" => return Some(EN_GB),
-        "es-mx" | "es-us" | "es-ar" | "es-co" | "es-cl" => return Some(ES_MX),
-        "zh-tw" | "zh-hk" | "zh-mo" => return Some(ZH_TW),
-        _ => {}
-    }
-
-    Some(match lang {
-        "en" => EN_US,
-        "ru" => RU,
-        "de" => DE,
-        "fr" => FR,
-        "es" => ES_ES,
-        "it" => IT,
-        "pt" => PT_BR,
-        "pl" => PL,
-        "nl" => NL,
-        "ja" => JA,
-        "ko" => KO,
-        "zh" => ZH_CN,
-        "tr" => TR,
-        "vi" => VI,
-        "id" => ID,
-        "cs" => CS,
-        "sv" => SV,
-        _ => return None,
-    })
-}
-
-/// Rewrite the profile's LOCAL voices to match its locale.
-///
-/// Network voices are left untouched: they come from the browser, not the
-/// machine, and are identical everywhere. A locale with no known voice list,
-/// or a profile with no speech block, is left alone.
-pub fn align_voices_with_locale(cfg: &mut serde_json::Map<String, Value>, locale: &str) {
-    let Some(voices) = windows_voices(locale) else {
-        return;
+/// The local voices of a Windows in this language; none when it has none.
+fn windows_voices(locale: &str) -> Vec<Value> {
+    let locale = locale.replace('_', "-").to_ascii_lowercase();
+    let language = match locale.split('-').next().unwrap_or("") {
+        "no" => "nb",
+        language => language,
     };
-    let Some(list) = cfg
-        .get_mut("speech")
-        .and_then(|v| v.as_object_mut())
-        .and_then(|s| s.get_mut("voices"))
-        .and_then(|v| v.as_array_mut())
-    else {
-        return;
+    let row = WINDOWS_VOICES
+        .iter()
+        .find(|row| row.0.eq_ignore_ascii_case(&locale))
+        .or_else(|| {
+            WINDOWS_VOICES
+                .iter()
+                .find(|row| row.0.split('-').next() == Some(language))
+        });
+    let Some((lang, label, names)) = row else {
+        return Vec::new();
     };
-
-    // Nothing local declared means nothing to correct -- and adding voices to
-    // a profile that deliberately has none would be a change of its own.
-    if !list
-        .iter()
-        .any(|v| v["local_service"].as_bool() == Some(true))
-    {
-        return;
-    }
-
-    let network: Vec<Value> = list
-        .iter()
-        .filter(|v| v["local_service"].as_bool() != Some(true))
-        .cloned()
-        .collect();
-
-    let mut rebuilt: Vec<Value> = voices
+    names
         .iter()
         .enumerate()
-        .map(|(i, v)| {
-            json!({
-                "name": v.name,
-                "lang": v.lang,
-                "local_service": true,
-                // SAPI makes the first installed voice the default, and the
-                // engine reports exactly one default.
-                "is_default": i == 0,
-            })
-        })
-        .collect();
+        .map(|(i, name)| voice(&format!("Microsoft {name} - {label}"), lang, true, i == 0))
+        .collect()
+}
 
-    // A network voice must not keep a default flag it inherited from the donor
-    // list, or the profile reports two defaults where a real browser reports
-    // one.
-    rebuilt.extend(network.into_iter().map(|mut v| {
-        if let Some(obj) = v.as_object_mut() {
-            obj.insert("is_default".into(), Value::Bool(false));
+/// Give a desktop profile the voices its system and language have. Runs after
+/// the language is settled.
+pub fn settle_voices(cfg: &mut Map<String, Value>) {
+    if crate::runtime::claims_mobile(cfg) {
+        return;
+    }
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let field = |group: &str, key: &str| text(cfg.get(group).and_then(|g| g.get(key)));
+    // A fingerprint from elsewhere can name its system in one of these only.
+    let system = [
+        field("navigator", "platform"),
+        field("client_hints", "platform"),
+        field("navigator", "user_agent"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    let windows = !["mac", "linux", "x11"].iter().any(|s| system.contains(s));
+    let mut list = cfg
+        .get("speech")
+        .and_then(|s| s["voices"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    // An entry the engine cannot use is no voice.
+    list.retain(|v| v["name"].is_string() && v["lang"].is_string());
+    if !list.is_empty() && !windows {
+        return;
+    }
+    if windows {
+        list.retain(|v| v["local_service"].as_bool() != Some(true));
+    }
+    for (name, lang) in NETWORK_VOICES {
+        if !list.iter().any(|v| v["name"] == *name) {
+            list.push(voice(name, lang, false, false));
         }
-        v
-    }));
-
-    *list = rebuilt;
+    }
+    if windows {
+        let mut local = windows_voices(&text(cfg.get("icu_locale")));
+        // A real browser has one default voice.
+        if !local.is_empty() {
+            for v in list.iter_mut().filter_map(Value::as_object_mut) {
+                v.insert("is_default".into(), Value::Bool(false));
+            }
+        }
+        local.append(&mut list);
+        list = local;
+    }
+    cfg.insert("speech".into(), json!({ "voices": list }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    /// The donor list every bundled win-* preset ships with.
-    fn donor_profile() -> serde_json::Map<String, Value> {
-        json!({
-            "speech": {
-                "voices": [
-                    { "name": "Microsoft Irina - Russian (Russia)", "lang": "ru-RU",
-                      "local_service": true, "is_default": true },
-                    { "name": "Microsoft Pavel - Russian (Russia)", "lang": "ru-RU",
-                      "local_service": true, "is_default": false },
-                    { "name": "Google US English", "lang": "en-US",
-                      "local_service": false, "is_default": false },
-                    { "name": "Google Deutsch", "lang": "de-DE",
-                      "local_service": false, "is_default": false }
-                ]
-            }
-        })
-        .as_object()
-        .unwrap()
-        .clone()
+    fn settled(cfg: Value) -> Vec<Value> {
+        let Value::Object(mut cfg) = cfg else {
+            panic!("an object")
+        };
+        settle_voices(&mut cfg);
+        cfg.get("speech")
+            .map(|s| s["voices"].as_array().unwrap().clone())
+            .unwrap_or_default()
     }
 
-    fn voices(cfg: &serde_json::Map<String, Value>) -> &Vec<Value> {
-        cfg["speech"]["voices"].as_array().unwrap()
-    }
-
-    #[test]
-    fn an_english_profile_stops_claiming_russian_voices() {
-        let mut cfg = donor_profile();
-        align_voices_with_locale(&mut cfg, "en-US");
-
-        let local: Vec<&str> = voices(&cfg)
+    fn local(voices: &[Value]) -> Vec<&str> {
+        voices
             .iter()
             .filter(|v| v["local_service"] == json!(true))
-            .map(|v| v["lang"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            local,
-            vec!["en-US", "en-US"],
-            "local voices must match the profile"
-        );
-        assert!(
-            !voices(&cfg)
-                .iter()
-                .any(|v| v["name"].as_str().unwrap().contains("Irina")),
-            "the donor's voice must be gone",
-        );
-    }
-
-    #[test]
-    fn the_network_voices_are_left_as_the_browser_reports_them() {
-        let mut cfg = donor_profile();
-        align_voices_with_locale(&mut cfg, "fr-FR");
-
-        let network: Vec<&str> = voices(&cfg)
-            .iter()
-            .filter(|v| v["local_service"] == json!(false))
             .map(|v| v["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(network, vec!["Google US English", "Google Deutsch"]);
+            .collect()
     }
 
-    #[test]
-    fn exactly_one_voice_is_the_default() {
-        let mut cfg = donor_profile();
-        align_voices_with_locale(&mut cfg, "de-DE");
-
-        let defaults: Vec<&Value> = voices(&cfg)
-            .iter()
-            .filter(|v| v["is_default"] == json!(true))
-            .collect();
-        assert_eq!(
-            defaults.len(),
-            1,
-            "a real browser reports one default voice"
-        );
-        assert_eq!(defaults[0]["lang"], json!("de-DE"));
-    }
-
-    #[test]
-    fn a_russian_profile_keeps_the_voices_it_should_have() {
-        let mut cfg = donor_profile();
-        align_voices_with_locale(&mut cfg, "ru-RU");
-
-        assert!(voices(&cfg)
-            .iter()
-            .any(|v| v["name"].as_str().unwrap().contains("Irina")));
-    }
-
-    #[test]
-    fn a_locale_with_no_known_voices_is_left_untouched() {
-        let mut cfg = donor_profile();
-        let before = cfg.clone();
-        // Icelandic ships no default SAPI voice; guessing a name would be
-        // worse than leaving the donor's list in place.
-        align_voices_with_locale(&mut cfg, "is-IS");
-        assert_eq!(cfg, before);
-    }
-
-    #[test]
-    fn a_profile_that_declares_no_local_voices_gains_none() {
-        let mut cfg = json!({
+    /// What a bundled Windows fingerprint carries: one donor's Russian voices.
+    fn donor(platform: &str, locale: &str) -> Value {
+        json!({
+            "navigator": { "platform": platform },
+            "icu_locale": locale,
             "speech": { "voices": [
-                { "name": "Google US English", "lang": "en-US",
-                  "local_service": false, "is_default": false }
+                voice("Microsoft Irina - Russian (Russia)", "ru-RU", true, true),
+                voice("Google Deutsch", "de-DE", false, true),
             ] }
         })
-        .as_object()
-        .unwrap()
-        .clone();
-        let before = cfg.clone();
-        align_voices_with_locale(&mut cfg, "en-US");
-        assert_eq!(
-            cfg, before,
-            "an empty local list is a choice, not an omission"
-        );
     }
 
     #[test]
-    fn a_profile_without_a_speech_block_is_not_given_one() {
-        let mut cfg = json!({ "navigator": { "language": "en-US" } })
-            .as_object()
-            .unwrap()
-            .clone();
-        align_voices_with_locale(&mut cfg, "en-US");
-        assert!(cfg.get("speech").is_none());
+    fn a_windows_profile_gets_the_voices_of_its_language() {
+        for (locale, first, count) in [
+            ("en-US", "Microsoft David - English (United States)", 3),
+            ("en-NZ", "Microsoft David - English (United States)", 3),
+            ("es-MX", "Microsoft Raul - Spanish (Mexico)", 2),
+            ("es-AR", "Microsoft Helena - Spanish (Spain)", 3),
+            ("no-NO", "Microsoft Jon - Norwegian (Bokmål)", 1),
+            ("en_gb", "Microsoft George - English (United Kingdom)", 3),
+        ] {
+            let voices = settled(donor("Windows", locale));
+            assert_eq!(local(&voices).len(), count, "{locale}");
+            assert_eq!(local(&voices)[0], first, "{locale}");
+            let defaults: Vec<_> = voices.iter().filter(|v| v["is_default"] == true).collect();
+            assert_eq!(defaults.len(), 1, "one default voice for {locale}");
+            assert_eq!(defaults[0]["name"], first);
+            // The fingerprint had one network voice; Chrome has them all.
+            assert_eq!(voices.len(), count + NETWORK_VOICES.len(), "{locale}");
+        }
+        // Windows has no Ukrainian voice; the donor's must not stay instead.
+        assert!(local(&settled(donor("Windows", "uk-UA"))).is_empty());
     }
 
     #[test]
-    fn regional_spanish_gets_its_own_voices() {
-        let mut cfg = donor_profile();
-        align_voices_with_locale(&mut cfg, "es-MX");
-        assert!(voices(&cfg)
-            .iter()
-            .any(|v| v["name"].as_str().unwrap().contains("Sabina")));
+    fn a_list_without_a_usable_voice_counts_as_none() {
+        for platform in ["Windows", "macOS", "Linux"] {
+            for speech in [json!("x"), json!({ "voices": ["x", {}, { "name": "x" }] })] {
+                let mut cfg = donor(platform, "uk-UA");
+                cfg["speech"] = speech;
+                assert_eq!(settled(cfg).len(), NETWORK_VOICES.len(), "{platform}");
+            }
+        }
+    }
 
-        let mut spain = donor_profile();
-        align_voices_with_locale(&mut spain, "es-ES");
-        assert!(voices(&spain)
-            .iter()
-            .any(|v| v["name"].as_str().unwrap().contains("Helena")));
+    #[test]
+    fn a_mac_or_linux_profile_keeps_its_own_voices() {
+        let mut by_hint = donor("", "en-US");
+        by_hint["client_hints"] = json!({ "platform": "macOS" });
+        let mut by_agent = donor("", "en-US");
+        by_agent["navigator"]["user_agent"] =
+            json!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+        let named = ["macOS", "MacIntel", "Linux", "X11"].map(|p| donor(p, "en-US"));
+        for cfg in named.into_iter().chain([by_hint, by_agent]) {
+            let before = cfg["speech"]["voices"].as_array().unwrap().clone();
+            assert_eq!(settled(cfg), before);
+        }
+    }
+
+    /// Without a list the engine shows the page this computer's own voices.
+    #[test]
+    fn a_desktop_profile_never_goes_without_a_list() {
+        for platform in ["Windows", "macOS", "Linux"] {
+            for speech in [json!(null), json!({}), json!({ "voices": [] }), json!("x")] {
+                let voices = settled(json!({
+                    "navigator": { "platform": platform }, "icu_locale": "en-US", "speech": speech
+                }));
+                let names = if platform == "Windows" { 3 } else { 0 };
+                assert_eq!(local(&voices).len(), names, "{platform} {speech}");
+                assert_eq!(voices.len(), names + NETWORK_VOICES.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_is_left_to_the_engine() {
+        let phone = json!({ "client_hints": { "mobile": true }, "icu_locale": "en-US" });
+        assert!(settled(phone).is_empty());
     }
 }

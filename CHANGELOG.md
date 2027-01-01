@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a macOS profile with an automatic language listed Windows voices ("Microsoft David") to every
+  page. It now keeps the macOS voices of its fingerprint.
+- Fixed: a profile whose fingerprint has no name was started without that fingerprint: pages saw this
+  computer's own graphics card, time zone and voices. The launcher and the SDKs now always send a name.
+- Fixed: a Windows, macOS or Linux profile started from the launcher showed pages the voices installed
+  on this computer when its fingerprint had no voice list.
+- Fixed: a Windows profile whose fingerprint came with too few of Chrome's network voices could show
+  pages the voices installed on this computer: the engine did so when both lists had the same length
+  and the same first voice. The launcher now adds the missing ones. Bundled fingerprints
+  were not affected.
+- Fixed: for a Windows, macOS or Linux profile, the voices shown for the last launch are now those a
+  page sees.
+
 ## v2.20.0
 
 Profiles from a file, automatic encrypted backups, two-factor codes, and automation over many

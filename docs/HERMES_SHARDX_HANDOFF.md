@@ -428,9 +428,9 @@ captured from one donor machine. `speechSynthesis.getVoices()` needs no
 permission, so any page could read that pair — identical across every profile
 built from those presets, which links them to each other, and implausible on a
 Windows box in any other language. `src-tauri/src/speech.rs` rewrites the local
-voices to the ones Windows actually installs for the profile's locale, leaves
-the network voices alone, and leaves a locale untouched when its voice names are
-not known rather than inventing one. An en-US profile now reports David, Mark
+voices of a Windows profile to the ones in the engine's own table for its
+locale, none when the table has none, completes the 19 network voices, and leaves
+the voices of other systems alone. An en-US profile now reports David, Mark
 and Zira.
 
 ### Motion domain: gated by `--shardx-automation` (corrected in 2.3.0)

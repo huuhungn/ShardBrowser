@@ -174,6 +174,14 @@ def apply_engine_version(
 _CHROME_BRAND = "Google Chrome"
 
 
+def ensure_name(config: dict, profile_id: str) -> None:
+    """Name a profile that has no name: the engine refuses the whole fingerprint
+    without one, says nothing, and shows pages this computer's own values.
+    Mutates `config` in place."""
+    if not isinstance(config.get("name"), str) or not config["name"]:
+        config["name"] = profile_id or "anonymous"
+
+
 def apply_chrome_brand(config: dict) -> None:
     """Name the brand on a profile that names none, so the brand list is
     Chrome's and not only "Chromium" and GREASE; a brand the profile names
