@@ -152,6 +152,26 @@ fn fill_window_from_screen(raw: &mut serde_json::Map<String, serde_json::Value>)
     );
 }
 
+/// Give one side of a window another length, keeping the space the browser's own bars take.
+fn set_window_side(
+    win: &mut serde_json::Map<String, Value>,
+    outer_key: &str,
+    inner_key: &str,
+    length: i64,
+    usual_bars: i64,
+) {
+    let size = |key: &str| win.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let (outer, inner) = (size(outer_key), size(inner_key));
+    win.insert(outer_key.into(), length.into());
+    if inner > 0 {
+        // Docked DevTools count as bars too: more than half the window is not the browser's.
+        let bars = Some(outer - inner)
+            .filter(|bars| (0..length / 2).contains(bars))
+            .unwrap_or(usual_bars);
+        win.insert(inner_key.into(), (length - bars).max(1).into());
+    }
+}
+
 /// Shrink a window that is larger than the claimed screen's work area: a page can compare the
 /// two, and no real browser reports a window its own screen cannot hold. Each side that does
 /// not fit takes the size `fill_window_from_screen` derives and keeps the space the browser's
@@ -179,20 +199,12 @@ fn fit_window_to_screen(raw: &mut serde_json::Map<String, serde_json::Value>) {
         ("outer_width", "inner_width", avail_w, avail_w, 0),
         ("outer_height", "inner_height", avail_h, avail_h - 1, 87),
     ] {
-        let size = |key: &str| win.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
-        let (outer, inner) = (size(outer_key), size(inner_key));
+        let outer = win.get(outer_key).and_then(|v| v.as_i64()).unwrap_or(0);
         if outer <= avail {
             continue;
         }
         let fitted = derived.max(1);
-        win.insert(outer_key.into(), fitted.into());
-        if inner > 0 {
-            // Docked DevTools count as bars too: more than half the window is not the browser's.
-            let bars = Some(outer - inner)
-                .filter(|bars| (0..fitted / 2).contains(bars))
-                .unwrap_or(usual_bars);
-            win.insert(inner_key.into(), (fitted - bars).max(1).into());
-        }
+        set_window_side(win, outer_key, inner_key, fitted, usual_bars);
         eprintln!("[launcher] display: {outer_key} {outer} is larger than the claimed screen, using {fitted}");
     }
 }
@@ -204,55 +216,88 @@ fn window_size(raw: &serde_json::Map<String, Value>) -> Option<(i64, i64)> {
     Some((side("outer_width")?, side("outer_height")?))
 }
 
-/// The size the browser saved for its window when it last closed.
-fn saved_window_size(preferences: &Value) -> Option<(i64, i64)> {
+/// How the browser window was when it last closed: `Some(None)` maximized, `None` unknown.
+fn closed_window(udd: &std::path::Path) -> Option<Option<(i64, i64)>> {
+    let preferences = std::fs::read(udd.join("Default").join("Preferences")).ok()?;
+    let preferences: Value = serde_json::from_slice(&preferences).ok()?;
     let placement = preferences.get("browser")?.get("window_placement")?;
+    if placement.get("maximized").and_then(Value::as_bool) == Some(true) {
+        return Some(None);
+    }
     let edge = |key: &str| placement.get(key).and_then(Value::as_i64);
     let w = edge("right")?.checked_sub(edge("left")?)?;
     let h = edge("bottom")?.checked_sub(edge("top")?)?;
     // Smaller than the browser lets a person make it: not a window somebody chose.
-    (w >= 300 && h >= 200).then_some((w, h))
+    (w >= 300 && h >= 200).then_some(Some((w, h)))
 }
 
-/// Reopen the window at the size it was closed with (ProxyShard/ShardBrowser#280). The engine
-/// already restores the position, then resizes to the profile's own window on every start.
-///
-/// `launcher-window` in the user data folder holds the size the profile asked for at its last
-/// start: a profile whose window or screen was edited since then opens at the new size.
-fn remember_window_size(raw: &mut serde_json::Map<String, Value>, udd: &std::path::Path) {
-    if crate::runtime::claims_mobile(raw) {
-        return;
-    }
-    let Some(asked) = window_size(raw) else {
-        return;
-    };
-    let marker = udd.join("launcher-window");
-    let asked_text = format!("{}x{}", asked.0, asked.1);
-    let unchanged = std::fs::read_to_string(&marker).is_ok_and(|last| last == asked_text);
-    if !unchanged {
-        if let Err(e) = std::fs::write(&marker, &asked_text) {
-            eprintln!("[launcher] display: window size not recorded: {e}");
+/// The window size a person gave a profile (ProxyShard/ShardBrowser#280), kept in the file
+/// `launcher-window.json` of its user data folder. The engine restores the position of a window
+/// by itself, then resizes it to the profile's own `window` on every start.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct WindowMemory {
+    /// The window and screen of the stored profile: after an edit of either, `chosen` is void.
+    asked: String,
+    /// The size the last start opened with; `None` when a script or a sync group had the window,
+    /// so the size it was left with is nobody's choice.
+    opened: Option<(i64, i64)>,
+    chosen: Option<(i64, i64)>,
+}
+
+impl WindowMemory {
+    const FILE: &'static str = "launcher-window.json";
+
+    fn load(config: &serde_json::Map<String, Value>, udd: &std::path::Path) -> Self {
+        let part = |key: &str| config.get(key).unwrap_or(&Value::Null).to_string();
+        let asked = format!("{} {}", part("window"), part("screen"));
+        let last = std::fs::read(udd.join(Self::FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(|last| last.asked == asked)
+            .unwrap_or_default();
+        let chosen = match last.opened.zip(closed_window(udd)) {
+            Some((_, None)) => None,
+            // The browser saves a pixel or two more than it was asked for: not a resize.
+            Some(((w, h), Some(closed)))
+                if (closed.0 - w).abs() > 2 || (closed.1 - h).abs() > 2 =>
+            {
+                Some(closed)
+            }
+            _ => last.chosen,
+        };
+        Self {
+            asked,
+            opened: None,
+            chosen,
         }
-        return;
     }
-    let Some((w, h)) = std::fs::read(udd.join("Default").join("Preferences"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|preferences| saved_window_size(&preferences))
-        .filter(|saved| *saved != asked)
-    else {
-        return;
-    };
-    let Some(win) = raw.get_mut("window").and_then(Value::as_object_mut) else {
-        return;
-    };
-    for (outer_key, inner_key, before, now) in [
-        ("outer_width", "inner_width", asked.0, w),
-        ("outer_height", "inner_height", asked.1, h),
-    ] {
-        win.insert(outer_key.into(), now.into());
-        if let Some(inner) = win.get(inner_key).and_then(Value::as_i64) {
-            win.insert(inner_key.into(), (now - (before - inner)).max(1).into());
+
+    /// Put the size into the profile about to start, for a window a person will use.
+    fn apply(&mut self, raw: &mut serde_json::Map<String, Value>, real_screen: bool) {
+        let maximized = raw.get("window").and_then(|win| win.get("maximized"));
+        if crate::runtime::claims_mobile(raw) || maximized.and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        if let (Some((w, h)), Some(win)) = (
+            self.chosen,
+            raw.get_mut("window").and_then(Value::as_object_mut),
+        ) {
+            set_window_side(win, "outer_width", "inner_width", w, 0);
+            set_window_side(win, "outer_height", "inner_height", h, 87);
+            if !real_screen {
+                fit_window_to_screen(raw);
+            }
+        }
+        self.opened = window_size(raw);
+    }
+
+    /// Written once the browser runs, so a cancelled start forgets nothing.
+    fn save(&self, udd: &std::path::Path) {
+        let saved = serde_json::to_vec(self)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| Ok(std::fs::write(udd.join(Self::FILE), json)?));
+        if let Err(e) = saved {
+            eprintln!("[launcher] display: window size not recorded: {e}");
         }
     }
 }
@@ -475,10 +520,6 @@ pub async fn launch_profile_synced(
     // A version Chrome could not report never reaches the engine, wherever the profile came from.
     crate::settle_platform_version(&mut raw);
     fill_window_from_screen(&mut raw);
-    // A window somebody uses, not one a script sizes its clicks for.
-    if !headless && !enable_cdp {
-        remember_window_size(&mut raw, &udd);
-    }
     // The claimed screen still has to fit this monitor: the profile may have
     // moved to a smaller machine since it was created, and a window cannot be
     // larger than the screen it opens on. A display that holds the claim
@@ -492,6 +533,11 @@ pub async fn launch_profile_synced(
         if let Some(w) = crate::main_window() {
             crate::clamp_screen_to_real_display(&w, &mut raw);
         }
+    }
+    let mut window_memory = WindowMemory::load(&stored.config, &udd);
+    // A window somebody uses, not one a script sizes its clicks for or a sync group tiles.
+    if !headless && !enable_cdp && sync_group.is_none() {
+        window_memory.apply(&mut raw, real_screen);
     }
     let json =
         serde_json::to_string(&raw).context(crate::errcode::code("launch.serializeProfile"))?;
@@ -750,6 +796,7 @@ pub async fn launch_profile_synced(
     let mut child = cmd
         .spawn()
         .context(crate::errcode::code("launch.spawnFailed"))?;
+    window_memory.save(&udd);
     if let Err(error) = profile::touch_launched(profile_id, None, last_launch) {
         let _ = child.kill().await;
         let _ = child.wait().await;
@@ -1780,49 +1827,86 @@ mod window_from_screen_tests {
         let dir = tempfile::tempdir().unwrap();
         let udd = dir.path();
         std::fs::create_dir(udd.join("Default")).unwrap();
-        let close_at = |right: i64, bottom: i64| {
-            let preferences = json!({ "browser": { "window_placement": {
-                "left": 300, "top": 120, "right": right, "bottom": bottom, "maximized": false
-            } } });
-            std::fs::write(
-                udd.join("Default").join("Preferences"),
-                preferences.to_string(),
-            )
-            .unwrap();
+        let preferences = udd.join("Default").join("Preferences");
+        let close_at = |w: i64, h: i64, maximized: bool| {
+            let placement = json!({ "left": 300, "top": 120, "right": 300 + w, "bottom": 120 + h,
+                "maximized": maximized });
+            let saved = json!({ "browser": { "window_placement": placement } });
+            std::fs::write(&preferences, saved.to_string()).unwrap();
         };
-        let start = |w: i64, h: i64, mobile: bool| {
-            let mut raw = json!({
-                "client_hints": { "mobile": mobile },
+        let profile = |w: i64, h: i64| {
+            json!({
+                "screen": { "width": 1920, "height": 1080, "avail_height": 1040 },
                 "window": {
                     "outer_width": w, "outer_height": h, "inner_width": w, "inner_height": h - 87
                 }
             })
-            .as_object()
-            .unwrap()
-            .clone();
-            super::remember_window_size(&mut raw, udd);
-            let win = &raw["window"];
+        };
+        // A start by hand or by a script; gives back width, height and inner height.
+        let start = |config: &Value, by_hand: bool| {
+            let config = config.as_object().unwrap();
+            let mut raw = config.clone();
+            let mut memory = super::WindowMemory::load(config, udd);
+            if by_hand {
+                memory.apply(&mut raw, false);
+            }
+            memory.save(udd);
+            let side = |key: &str| raw["window"][key].as_i64().unwrap();
             (
-                win["outer_width"].as_i64().unwrap(),
-                win["outer_height"].as_i64().unwrap(),
-                win["inner_height"].as_i64().unwrap(),
+                side("outer_width"),
+                side("outer_height"),
+                side("inner_height"),
             )
         };
-        // No record of an earlier start: the profile's own size.
-        close_at(1300, 820);
-        assert_eq!(start(1280, 900, false), (1280, 900, 813));
-        // The person's size from the second start on, with the same browser bars.
-        assert_eq!(start(1280, 900, false), (1000, 700, 613));
-        // The profile was edited: its new size wins once, then the saved one again.
-        assert_eq!(start(1400, 800, false), (1400, 800, 713));
-        assert_eq!(start(1400, 800, false), (1000, 700, 613));
-        // Nonsense on disk, and a phone, change nothing.
-        close_at(310, 130);
-        assert_eq!(start(1400, 800, false), (1400, 800, 713));
-        std::fs::write(udd.join("Default").join("Preferences"), "{").unwrap();
-        assert_eq!(start(1400, 800, false), (1400, 800, 713));
-        close_at(1300, 820);
-        assert_eq!(start(1400, 800, true), (1400, 800, 713));
+        let p = profile(1280, 900);
+
+        // No record of an earlier start: the profile's own size, whatever the browser saved.
+        close_at(1000, 700, false);
+        assert_eq!(start(&p, true), (1280, 900, 813));
+        // The browser rounds the size it saves. Nobody resized that window, and it must not grow.
+        close_at(1282, 901, false);
+        assert_eq!(start(&p, true), (1280, 900, 813));
+        // Resized by a person: kept, with the same browser bars, over as many starts as it takes.
+        close_at(1000, 700, false);
+        assert_eq!(start(&p, true), (1000, 700, 613));
+        close_at(1001, 702, false);
+        assert_eq!(start(&p, true), (1000, 700, 613));
+
+        // A script's window has the profile's size, and the size it leaves is nobody's choice.
+        assert_eq!(start(&p, false), (1280, 900, 813));
+        close_at(640, 480, false);
+        assert_eq!(start(&p, true), (1000, 700, 613));
+
+        // Larger than the claimed screen can hold, unreadable or absurd.
+        close_at(2400, 1200, false);
+        assert_eq!(start(&p, true), (1920, 1039, 952));
+        close_at(10, 10, false);
+        assert_eq!(start(&p, true).0, 1920);
+        // Closed maximized: back to the full size of the profile.
+        close_at(800, 600, true);
+        assert_eq!(start(&p, true), (1280, 900, 813));
+
+        // An edit of the window, or of the screen alone, voids the remembered size.
+        close_at(1000, 700, false);
+        assert_eq!(start(&p, true), (1000, 700, 613));
+        let edited = profile(1400, 800);
+        assert_eq!(start(&edited, true), (1400, 800, 713));
+        close_at(1000, 700, false);
+        assert_eq!(start(&edited, true), (1000, 700, 613));
+        let mut other_screen = edited.clone();
+        other_screen["screen"]["width"] = json!(2560);
+        assert_eq!(start(&other_screen, true), (1400, 800, 713));
+        std::fs::write(&preferences, "{").unwrap();
+        assert_eq!(start(&other_screen, true), (1400, 800, 713));
+
+        // A phone, and a window that claims to be maximized, keep the size of the profile.
+        for (block, key) in [("client_hints", "mobile"), ("window", "maximized")] {
+            let mut fixed = profile(1280, 900);
+            fixed[block][key] = json!(true);
+            assert_eq!(start(&fixed, true), (1280, 900, 813));
+            close_at(1000, 700, false);
+            assert_eq!(start(&fixed, true), (1280, 900, 813), "{key}");
+        }
     }
 
     #[test]

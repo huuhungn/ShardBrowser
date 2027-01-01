@@ -7,8 +7,9 @@
   The launcher and the three SDKs now turn off the two Autofill checks that do this.
 - Fixed: a `--disable-features` among the extra arguments cancelled the one the launcher sends, which
   brought WebGPU back in profiles without it. Both lists now go in one switch, in the SDKs too.
-- New: a browser window reopens at the size you closed it with, not only at the same place. Editing the
-  screen of a profile resets it. Starts for automation keep the size of the profile.
+- New: a browser window reopens at the size you closed it with, not only at the same place. Closing it
+  maximized, or editing the screen or window of the profile, goes back to the full size. Starts for
+  automation, sync groups and profiles set to a maximized window keep the size of the profile.
 - Fixed: the Stop button glared in pale pink in the dark theme, and the Profiles column of the proxy
   list cut its own title.
 - New, on Windows: Browsers has a Live view with a picture of every running profile, refreshed every
