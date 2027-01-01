@@ -1064,9 +1064,10 @@ mod tests {
         let (free, open) = (add_profile("Free"), add_profile("Open"));
         apply(rig.change(Some(PASSPHRASE))).unwrap();
         let claim = profile::begin_profile_backup(&open).unwrap();
+        // Read once: a new minute between two passes would make them due again.
+        let due = local(unix_seconds() / 60).unwrap();
         let run = || {
             let config = Config::load().unwrap();
-            let due = local(unix_seconds() / 60).unwrap();
             tokio::runtime::Runtime::new()
                 .unwrap()
                 .block_on(pass(&config, due))
