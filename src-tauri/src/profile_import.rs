@@ -21,6 +21,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
+/// No proxy is longer; reading one costs more than its length.
+const MAX_PROXY: usize = 2048;
+
 /// One row as the dialog shows it: no password, cookie or key in it.
 #[derive(Debug, Serialize)]
 pub struct PreviewRow {
@@ -61,6 +64,16 @@ pub struct Failure {
 pub struct Report {
     created: usize,
     failed: Vec<Failure>,
+}
+
+/// What a row says about a proxy outside the two fields that hold it.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Hint {
+    None,
+    /// Where to leave from: a country, or the id of a saved proxy.
+    Exit,
+    /// An address, or a part of one.
+    Address,
 }
 
 #[derive(Debug, Default)]
@@ -147,12 +160,15 @@ fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
         .into_iter()
         .map(|(_, name)| (name.to_lowercase(), None))
         .collect();
-    let mut tags_in_use = profile::tag_names_in_use()?;
+    let mut spelling: HashMap<String, String> = profile::tag_names_in_use()?
+        .into_iter()
+        .map(|tag| (tag.to_lowercase(), tag))
+        .collect();
     let mut unused = BTreeSet::new();
     let mut rows: Vec<Row> = table
         .records
         .iter()
-        .map(|record| read_record(record, &mut tags_in_use, &mut unused))
+        .map(|record| read_record(record, table.by_line, &mut spelling, &mut unused))
         .collect();
 
     for row in rows.iter_mut().filter(|row| !row.name.is_empty()) {
@@ -180,7 +196,10 @@ fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
     }
     // Last, so that no name written in the file is given away.
     let mut number = 0;
-    for row in rows.iter_mut().filter(|row| row.name.is_empty()) {
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.name.is_empty() && row.errors.is_empty())
+    {
         while row.name.is_empty() || taken.contains_key(&row.name.to_lowercase()) {
             number += 1;
             row.name = format!("Profile {number}");
@@ -193,7 +212,8 @@ fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
 
 fn read_record(
     record: &Record,
-    tags_in_use: &mut Vec<String>,
+    by_line: bool,
+    spelling: &mut HashMap<String, String>,
     unused: &mut BTreeSet<String>,
 ) -> Row {
     let mut row = Row {
@@ -201,18 +221,26 @@ fn read_record(
         errors: record.problem.iter().cloned().collect(),
         ..Default::default()
     };
-    let (mut kind, mut address, mut cookies, mut key) = ("", "", "", "");
-    let mut wants_exit = false;
+    let (mut kind, mut address, mut key) = ("", "", "");
+    let mut hint = Hint::None;
+    let mut unknown = false;
     let mut seen = HashSet::new();
     for (title, value) in &record.fields {
         let mut field = Field::of(title);
         // The first of two columns for one thing counts. A second proxy is then
         // like any other sign that the row wants one.
-        if !matches!(field, Field::Unused | Field::ExitHint) && !seen.insert(field as u8) {
+        let read_once = !matches!(
+            field,
+            Field::Unused | Field::Unknown | Field::ExitHint | Field::ProxyPart
+        );
+        if read_once && !seen.insert(field as u8) {
             field = match field {
-                Field::Proxy | Field::ProxyType => Field::ExitHint,
+                Field::Proxy | Field::ProxyType => Field::ProxyPart,
                 _ => Field::Unused,
             };
+        }
+        if matches!(field, Field::Unknown | Field::ExitHint) && holds_proxy(value) {
+            field = Field::ProxyPart;
         }
         match field {
             Field::Name => row.name = value.clone(),
@@ -221,52 +249,72 @@ fn read_record(
             Field::Tags => {
                 let tags: Vec<String> = value
                     .split([',', ';', '|', '\n'])
+                    .filter(|tag| !tag.trim().is_empty())
+                    .take(profile::MAX_TAGS_PER_PROFILE + 1)
                     .map(str::to_string)
                     .collect();
-                row.tags = profile::canonical_tags(&tags, tags_in_use);
-                for tag in &row.tags {
-                    if !tags_in_use.contains(tag) {
-                        tags_in_use.push(tag.clone());
-                    }
+                if tags.len() > profile::MAX_TAGS_PER_PROFILE {
+                    row.errors.push(code_with(
+                        "profile.tooManyTags",
+                        &[("max", &profile::MAX_TAGS_PER_PROFILE.to_string())],
+                    ));
+                    continue;
                 }
+                row.tags = profile::canonical_tags(&tags, &[])
+                    .into_iter()
+                    .map(|tag| spelling.entry(tag.to_lowercase()).or_insert(tag).clone())
+                    .collect();
             }
             Field::Proxy => address = value,
             Field::ProxyType => kind = value,
-            Field::Cookies => cookies = value,
+            Field::Cookies => match crate::cookie_import::parse(value) {
+                Ok(parsed) => {
+                    row.cookies = parsed.cookies;
+                    if !parsed.skipped.is_empty() {
+                        row.warnings.push(code_with(
+                            "profileImport.cookiesSkipped",
+                            &[("n", &parsed.skipped.len().to_string())],
+                        ));
+                    }
+                }
+                // Cut off, or with other fields inside. In a table the rest of
+                // the cookies is in the next columns: do not read, keep or show it.
+                Err(_) if value.starts_with(['[', '{']) || value.contains('\n') => {
+                    row.errors.push(code("profileImport.cookiesBroken"));
+                    if !by_line {
+                        return row;
+                    }
+                }
+                // Name=Value among them: it does not say which site they are for.
+                Err(_) => row.warnings.push(code("profileImport.cookiesUnreadable")),
+            },
             Field::TwoFactor => key = value,
-            Field::ExitHint | Field::Unused => {
-                wants_exit |= field == Field::ExitHint;
-                unused.insert(title.chars().take(40).collect());
+            // In a text this may be a secret that lost its key.
+            Field::Unknown if by_line => unknown = true,
+            Field::ExitHint | Field::ProxyPart | Field::Unused | Field::Unknown => {
+                let found = match field {
+                    Field::ProxyPart => Hint::Address,
+                    Field::ExitHint => Hint::Exit,
+                    _ => Hint::None,
+                };
+                if found > hint {
+                    hint = found;
+                }
+                if !by_line || Field::of(title) != Field::Unknown {
+                    unused.insert(title.chars().take(40).collect());
+                }
             }
         }
     }
-    if row.tags.len() > profile::MAX_TAGS_PER_PROFILE {
-        row.errors.push(code_with(
-            "profile.tooManyTags",
-            &[("max", &profile::MAX_TAGS_PER_PROFILE.to_string())],
-        ));
+    if unknown {
+        row.warnings.push(code("profileImport.unknownField"));
     }
-    match read_proxy(kind, address, wants_exit) {
+    match read_proxy(kind, address, hint) {
         Ok((proxy, warning)) => {
             row.proxy = proxy;
             row.warnings.extend(warning);
         }
         Err(error) => row.errors.push(error),
-    }
-    if !cookies.is_empty() {
-        match crate::cookie_import::parse(cookies) {
-            Ok(parsed) => {
-                row.cookies = parsed.cookies;
-                if !parsed.skipped.is_empty() {
-                    row.warnings.push(code_with(
-                        "profileImport.cookiesSkipped",
-                        &[("n", &parsed.skipped.len().to_string())],
-                    ));
-                }
-            }
-            // Name=Value among them: it does not say which site they are for.
-            Err(_) => row.warnings.push(code("profileImport.cookiesUnreadable")),
-        }
     }
     if !key.is_empty() {
         if two_factor::is_secret(key) {
@@ -278,12 +326,31 @@ fn read_record(
     row
 }
 
+/// A proxy whose host can be one: the proxy list takes any text there.
+fn parse_proxy(text: &str, default: ProxyKind) -> Option<ProxyEntry> {
+    if text.len() > MAX_PROXY || text.contains(char::is_control) {
+        return None;
+    }
+    proxy::parse_single_as(text, default).filter(|proxy| {
+        let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+        let ip = proxy.host.trim_matches(['[', ']']);
+        ip.parse::<std::net::IpAddr>().is_ok() || proxy.host.chars().all(name)
+    })
+}
+
+/// Whether a text nobody asked for is a proxy, and not a time such as `14:30`.
+fn holds_proxy(text: &str) -> bool {
+    parse_proxy(text, ProxyKind::Http).is_some_and(|proxy| {
+        proxy.host.contains(['.', ':']) || proxy.host == "localhost" || !proxy.password.is_empty()
+    })
+}
+
 /// The proxy of a row and what had to be assumed about it, or why the row
 /// cannot be created. None only when nothing in the row asks for a proxy.
 fn read_proxy(
     kind: &str,
     address: &str,
-    wants_exit: bool,
+    hint: Hint,
 ) -> Result<(Option<ProxyEntry>, Option<String>), String> {
     let kind: String = kind
         .chars()
@@ -297,9 +364,12 @@ fn read_proxy(
         address
     };
     let wanted = match kind.as_str() {
-        "noproxy" | "none" | "direct" if address.is_empty() => return Ok((None, None)),
+        // An export may still name the last exit of such a profile.
+        "noproxy" | "none" | "direct" if address.is_empty() && hint != Hint::Address => {
+            return Ok((None, None))
+        }
         "noproxy" | "none" | "direct" => return Err(code("profileImport.proxyContradicts")),
-        "" if address.is_empty() && !wants_exit => return Ok((None, None)),
+        "" if address.is_empty() && hint == Hint::None => return Ok((None, None)),
         "http" => Some(ProxyKind::Http),
         "https" => Some(ProxyKind::Https),
         "socks5" | "socks5h" => Some(ProxyKind::Socks5),
@@ -314,9 +384,7 @@ fn read_proxy(
     if address.is_empty() {
         return Err(code("profileImport.proxyMissing"));
     }
-    let read = |default: ProxyKind| {
-        proxy::parse_single_as(address, default).filter(|_| !address.contains(char::is_control))
-    };
+    let read = |default: ProxyKind| parse_proxy(address, default);
     let (Some(proxy), Some(as_http)) = (
         read(wanted.clone().unwrap_or(ProxyKind::Socks5)),
         read(ProxyKind::Http),
@@ -349,18 +417,6 @@ pub fn create(
     window: Option<&tauri::WebviewWindow>,
     done: impl Fn(usize),
 ) -> Result<Report> {
-    create_with(path, digest, chosen, done, |row, id, template| {
-        save(row, id, template, window)
-    })
-}
-
-fn create_with(
-    path: &Path,
-    digest: &str,
-    chosen: &[usize],
-    done: impl Fn(usize),
-    save: impl Fn(&Row, &str, &LibraryEntry) -> Result<()>,
-) -> Result<Report> {
     let (found, table) = read_file(path)?;
     if found != digest {
         bail!(code("profileImport.fileChanged"));
@@ -385,7 +441,7 @@ fn create_with(
         let result = match row.errors.first() {
             Some(error) => Err(anyhow!(error.clone())),
             None => match fingerprints::pick(&library, &platform) {
-                Some(template) => save(row, id, template),
+                Some(template) => save(row, id, template, window),
                 None => bail!(code("profileImport.noFingerprints")),
             },
         };
@@ -422,18 +478,20 @@ fn save(
 ) -> Result<()> {
     let proxy = row.proxy.clone().map(proxy::upsert_dedup).transpose()?;
     let proxy_id = proxy.map(|proxy| proxy.id);
-    let result = write(row, id, template, window, proxy_id.clone());
-    if result.is_err() {
-        if let Err(error) = profile::delete(id) {
-            eprintln!("[profile-import] {id} of a failed row is left behind: {error:#}");
-        }
-        // An entry that kept the id drawn for this row was not there before it.
-        let added = proxy_id.filter(|id| row.proxy.as_ref().is_some_and(|new| new.id == *id));
-        if let Some(Err(error)) = added.map(|id| proxy::delete(&id)) {
-            eprintln!("[profile-import] the proxy of a failed row is left behind: {error:#}");
-        }
+    let Err(error) = write(row, id, template, window, proxy_id.clone()) else {
+        return Ok(());
+    };
+    let removed = profile::remove(id);
+    // Fails only when the keys cannot be read, and then none was added.
+    let _ = two_factor::remove(id);
+    // An entry that kept the id drawn for this row was not there before it.
+    let added = proxy_id.filter(|id| row.proxy.as_ref().is_some_and(|new| new.id == *id));
+    let proxy_removed = added.map_or(Ok(()), |id| proxy::delete(&id));
+    if let Err(left) = removed.and(proxy_removed) {
+        eprintln!("[profile-import] {id} failed: {error:#}; and is left behind: {left:#}");
+        bail!(code("profileImport.rowLeftBehind"));
     }
-    result
+    Err(error)
 }
 
 fn write(
@@ -516,8 +574,9 @@ mod tests {
         }
     }
 
-    fn proxy_outcome(kind: &str, address: &str, wants_exit: bool) -> String {
-        match read_proxy(kind, address, wants_exit) {
+    fn proxy_outcome(kind: &str, address: &str, hint: bool) -> String {
+        let hint = if hint { Hint::Exit } else { Hint::None };
+        match read_proxy(kind, address, hint) {
             Ok((None, None)) => "none".into(),
             Ok((proxy, warning)) => {
                 let proxy = proxy.unwrap();
@@ -675,6 +734,117 @@ mod tests {
             1
         );
         assert!(proxy::list().unwrap().is_empty());
+    }
+
+    fn first_row(root: &Root, body: &str) -> PreviewRow {
+        preview(&root.file(body)).unwrap().rows.remove(0)
+    }
+
+    #[test]
+    fn a_proxy_in_the_wrong_place_is_an_error_of_its_row() {
+        let root = Root::new();
+        let long = format!("203.0.113.1:80:u:{}", "p".repeat(2048));
+        for (titles, cells, expected) in [
+            ("ip:port", "203.0.113.1:80", "proxyMissing"),
+            ("server", "203.0.113.1", "proxyMissing"),
+            ("hostname", "gate.example.com", "proxyMissing"),
+            ("IP address", "203.0.113.1", "proxyMissing"),
+            ("exit", "203.0.113.1:80", "proxyMissing"),
+            ("exit", "gate:80:user:pass", "proxyMissing"),
+            ("exit", "socks5://gate.example.com:80", "proxyMissing"),
+            (
+                "proxytype,host,port",
+                "noproxy,203.0.113.1,80",
+                "proxyContradicts",
+            ),
+            (
+                "proxytype,exit",
+                "noproxy,203.0.113.1:80",
+                "proxyContradicts",
+            ),
+            ("proxytype,ip", "noproxy,203.0.113.1:80", "proxyContradicts"),
+            (
+                "proxytype,proxy,proxy",
+                "noproxy,,203.0.113.1:80",
+                "proxyContradicts",
+            ),
+            ("proxy", "a=b:80", "proxyUnreadable"),
+            ("proxy", "my host:80", "proxyUnreadable"),
+            ("proxy", &long, "proxyUnreadable"),
+        ] {
+            let row = first_row(&root, &format!("name,{titles}\nA,{cells}\n"));
+            assert_eq!(
+                row.errors,
+                [code(&format!("profileImport.{expected}"))],
+                "{titles}: {cells:.40}"
+            );
+        }
+        // Not proxies, and the last exit of a profile that had none.
+        for (titles, cells) in [
+            ("time", "14:30"),
+            ("created", "2026-01-01 14:30"),
+            ("tab", "https://example.com:8443"),
+            ("proxytype,ip,countrycode", "noproxy,203.0.113.1,us"),
+        ] {
+            let row = first_row(&root, &format!("name,{titles}\nA,{cells}\n"));
+            assert!(row.errors.is_empty(), "{titles}: {:?}", row.errors);
+        }
+    }
+
+    #[test]
+    fn cookies_that_ran_into_other_fields_refuse_the_row_and_show_nothing() {
+        let root = Root::new();
+        let spilled = "name,cookie,notes,folder\n\
+                       A,[{\"name\":\"a\",\"value\":\"hidden-1\",\"domain\":\"example.com\"}]\n";
+        let swallowed = "name=A\ncookie=[\nproxy: 203.0.113.1:80\n";
+        for body in [spilled, swallowed] {
+            let row = first_row(&root, body);
+            assert!(row.errors.contains(&code("profileImport.cookiesBroken")));
+            assert_eq!(row.name, "A");
+            assert!(!serde_json::to_string(&row).unwrap().contains("hidden"));
+        }
+        // A key that lost its name.
+        let stray = preview(&root.file(format!("name=A\n{KEY}=\n{KEY}==\n"))).unwrap();
+        assert!(!serde_json::to_string(&stray).unwrap().contains(KEY));
+        assert_eq!(stray.rows[0].warnings, [code("profileImport.unknownField")]);
+    }
+
+    #[test]
+    fn a_row_holds_as_many_tags_as_a_profile() {
+        let root = Root::new();
+        let tags = |n: usize| {
+            (0..n)
+                .map(|i| format!("t{i}"))
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        let row = first_row(&root, &format!("name,tags\nA,{}||\n", tags(64)));
+        assert_eq!((row.tags.len(), row.errors.len()), (64, 0));
+        let row = first_row(&root, &format!("name,tags\nA,{}\n", tags(65)));
+        assert!(row.errors[0].contains("profile.tooManyTags"));
+        assert!(row.tags.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_row_that_cannot_be_removed_says_so() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = Root::new();
+        let (_, table) = read_file(&root.file(format!("name,2fa\nA,{KEY}\n"))).unwrap();
+        let (rows, _) = plan(&table).unwrap();
+        let library = fingerprints::list_all().unwrap();
+        std::fs::create_dir_all(store::two_factor_path().unwrap()).unwrap();
+        let data = store::user_data_root().unwrap().join("held");
+        std::fs::create_dir_all(&data).unwrap();
+        let _held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .share_mode(0)
+            .open(data.join("file"))
+            .unwrap();
+        let error = save(&rows[0], "held", &library[0], None).unwrap_err();
+        assert!(told(&error).contains("profileImport.rowLeftBehind"));
     }
 
     #[test]

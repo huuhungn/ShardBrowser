@@ -30,7 +30,9 @@ test("a file is previewed with its problems and only the ticked rows are created
   expect(await html(page, "file-rows")).toBeNull();
 
   await dialog.getByRole("button", { name: "Create 2 profiles" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Created 1 of 2…");
+  await expect(dialog.getByRole("status")).toHaveText("Rows done: 1 of 2");
+  await expect(dialog.getByRole("progressbar", { name: "Import profiles" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /Cancel|Close/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
 

@@ -133,6 +133,9 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
       maxWidthClassName="w-[880px] max-w-[calc(100vw-2rem)]"
       confirmLabel={t(chosen.size === 1 ? "profileImport.createOne" : "profileImport.createMany", { n: chosen.size })}
       onConfirm={create}
+      // Nothing can stop the rows once they are being created.
+      hideCancel={creating}
+      showClose={!creating}
       isLoading={creating || reading}
       isDisabled={!chosen.size}
     >
@@ -228,7 +231,7 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
             <span role="status" className="text-paragraph-xs text-text-sub-600">
               {t("profileImport.creating", { done, total: chosen.size })}
             </span>
-            <ProgressBar value={done} max={chosen.size} />
+            <ProgressBar aria-label={t("profileImport.title")} value={done} max={chosen.size} />
           </div>
         )}
       </div>

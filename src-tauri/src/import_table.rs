@@ -17,6 +17,8 @@ use std::str::Chars;
 pub const MAX_FILE: u64 = 32 << 20;
 pub const MAX_ROWS: usize = 1000;
 const MAX_CELL: usize = 1 << 20;
+/// Bytes of a column title or a key: every row carries them along.
+const MAX_TITLE: usize = 256;
 const MAX_COLUMNS: usize = 256;
 /// Unpacked size of one part of an .xlsx, and of all its cells together: a few
 /// kilobytes can unpack to gigabytes, and every cell may repeat one long text.
@@ -34,7 +36,11 @@ pub enum Field {
     TwoFactor,
     /// Says the row wants another exit without giving a proxy we can use.
     ExitHint,
+    /// Holds a proxy, or a part of one, where we do not read it.
+    ProxyPart,
     Unused,
+    /// A title nobody knows; what it holds may still be a proxy.
+    Unknown,
 }
 
 impl Field {
@@ -57,23 +63,26 @@ impl Field {
             "proxytype" => Self::ProxyType,
             "cookie" | "cookies" => Self::Cookies,
             "fakey" | "2fa" | "2fakey" | "twofactor" | "twofactorkey" => Self::TwoFactor,
-            "proxyid" | "proxyurl" | "ip" | "host" | "port" | "countrycode" | "regioncode"
-            | "citycode" => Self::ExitHint,
+            "proxyid" | "proxyurl" | "ip" | "countrycode" | "regioncode" | "citycode" => {
+                Self::ExitHint
+            }
+            "host" | "port" | "hostname" | "hostport" | "server" | "ipaddress" | "ipport" => {
+                Self::ProxyPart
+            }
             "tab" | "platform" | "username" | "password" | "ipchecker" | "ua" | "resolution"
             | "id" | "accid" | "serialnumber" => Self::Unused,
             _ => return None,
         })
     }
 
-    /// A title nobody knows is not used, but a misspelled proxy column must not
-    /// end in a profile without a proxy.
+    /// A misspelled proxy column must not end in a profile without a proxy.
     pub fn of(title: &str) -> Self {
         Self::known(title).unwrap_or_else(|| {
             let title = title.to_lowercase();
             if title.contains("prox") || title.contains("sock") {
-                Self::ExitHint
+                Self::ProxyPart
             } else {
-                Self::Unused
+                Self::Unknown
             }
         })
     }
@@ -109,17 +118,12 @@ pub fn read(bytes: &[u8]) -> Result<Table> {
     if text.contains(['\u{fffd}', '\0']) {
         bail!(code("profileImport.notUtf8"));
     }
-    if let Some(separator) = separator(&text)? {
-        return table(delimited(&text, separator)?);
+    if !is_blocks(&text) {
+        if let Some(separator) = separator(&text)? {
+            return table(delimited(&text, separator)?);
+        }
     }
     blocks(&text)
-}
-
-fn too_large() -> anyhow::Error {
-    anyhow!(code_with(
-        "profileImport.fileTooLarge",
-        &[("max", &(MAX_FILE >> 20).to_string())]
-    ))
 }
 
 fn too_many_rows() -> anyhow::Error {
@@ -142,9 +146,12 @@ fn table(rows: Vec<(usize, Vec<String>)>) -> Result<Table> {
     let mut rows = rows.into_iter();
     let titles = rows
         .next()
-        .map(|(_, titles)| titles)
-        .filter(|titles| titles.iter().any(|title| Field::known(title).is_some()))
+        .filter(|(_, titles)| titles.iter().any(|title| Field::known(title).is_some()))
         .ok_or_else(|| anyhow!(code("profileImport.noHeader")))?;
+    let (number, titles) = titles;
+    if titles.iter().any(|title| title.len() > MAX_TITLE) {
+        bail!(at_row("profileImport.cellTooLong", number));
+    }
     let records = rows
         .map(|(number, cells)| {
             let mut record = Record {
@@ -263,13 +270,35 @@ fn next_row(
 
 // ---- AdsPower text: blocks of `key=value` between lines of asterisks ----
 
+fn is_separator(line: &str) -> bool {
+    line.len() >= 6 && line.chars().all(|c| c == '*')
+}
+
+/// `key=value`, when the key may be one.
+fn key_value(line: &str) -> Option<(&str, &str)> {
+    line.split_once('=').filter(|(key, _)| {
+        key.len() <= MAX_TITLE
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+    })
+}
+
+/// Asked before the header of a CSV is looked for: a first line such as
+/// `remark=a, proxy` has the title of a column in it.
+fn is_blocks(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let keyed = |line: &str| key_value(line).is_some_and(|(key, _)| Field::known(key).is_some());
+    lines.clone().next().is_some_and(keyed) || (lines.clone().any(is_separator) && lines.any(keyed))
+}
+
 fn blocks(text: &str) -> Result<Table> {
     let mut records: Vec<Record> = Vec::new();
     let mut record = Record::default();
     let mut any_key = false;
     for (line, number) in text.lines().zip(1..) {
         let trimmed = line.trim();
-        if trimmed.len() >= 6 && trimmed.chars().all(|c| c == '*') {
+        if is_separator(trimmed) {
             close_block(&mut records, std::mem::take(&mut record))?;
             continue;
         }
@@ -279,10 +308,7 @@ fn blocks(text: &str) -> Result<Table> {
         if record.number == 0 {
             record.number = number;
         }
-        let key = trimmed.split_once('=').filter(|(key, _)| {
-            key.chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'))
-        });
+        let key = key_value(trimmed);
         let known = key.filter(|(key, _)| Field::known(key).is_some());
         any_key |= known.is_some();
         if let (None, Some((title, cookies))) = (known, record.fields.last_mut()) {
@@ -297,6 +323,9 @@ fn blocks(text: &str) -> Result<Table> {
         }
         // An unknown key is one word; "1. If you use ... ip=" is a sentence.
         match known.or_else(|| key.filter(|(key, _)| !key.trim().contains(' '))) {
+            Some(_) if record.fields.len() >= MAX_COLUMNS => {
+                bail!(at_row("profileImport.tooManyColumns", record.number))
+            }
             Some((key, value)) if value.len() <= MAX_CELL => {
                 record.fields.push((key.trim().into(), value.trim().into()));
             }
@@ -331,12 +360,12 @@ fn close_block(records: &mut Vec<Record>, mut record: Record) -> Result<()> {
 }
 
 /// Whether `line` belongs to the cookies above it: JSON up to its last bracket,
-/// or one more tab-separated line of a cookies.txt.
+/// or one more line of a cookies.txt, which has seven fields.
 fn goes_on(cookies: &str, line: &str) -> bool {
     let close = match cookies.trim_start().chars().next() {
         Some('[') => ']',
         Some('{') => '}',
-        _ => return line.contains('\t') || line.starts_with('#'),
+        _ => return line.matches('\t').count() >= 6 || line.starts_with('#'),
     };
     !cookies.trim_end().ends_with(close)
 }
@@ -375,7 +404,7 @@ fn part(zip: &mut Zip, name: &str) -> Result<Option<String>> {
         .read_to_end(&mut bytes)
         .map_err(|_| bad_excel())?;
     if bytes.len() > MAX_UNPACKED {
-        return Err(too_large());
+        return Err(bad_excel());
     }
     Ok(Some(crate::settings::decode_text(&bytes)))
 }
@@ -463,7 +492,12 @@ fn shared_strings(xml: &str) -> Result<Vec<String>> {
             },
             Event::Empty(e) if e.local_name().as_ref() == "si" => all.push(String::new()),
             Event::Eof => return Ok(all),
-            event if inside => push_text(&mut text, &event)?,
+            event if inside => {
+                push_text(&mut text, &event)?;
+                if text.len() > MAX_CELL {
+                    return Err(bad_excel());
+                }
+            }
             _ => {}
         }
     }
@@ -527,6 +561,10 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
                             .ok_or_else(bad_excel)?,
                         _ => &text,
                     };
+                    unpacked += value.len();
+                    if unpacked > MAX_UNPACKED {
+                        return Err(bad_excel());
+                    }
                     if value.trim().is_empty() {
                         continue;
                     }
@@ -535,10 +573,6 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
                     }
                     if value.len() > MAX_CELL {
                         bail!(at_row("profileImport.cellTooLong", number));
-                    }
-                    unpacked += value.len();
-                    if unpacked > MAX_UNPACKED {
-                        return Err(too_large());
                     }
                     if cells.len() <= at {
                         cells.resize(at + 1, String::new());
@@ -687,6 +721,31 @@ pub(crate) mod tests {
         assert!(error(long.as_bytes()).contains("cellTooLong|row=2"));
         let wide = format!("name{}\n", ",".repeat(MAX_COLUMNS + 1));
         assert!(error(wide.as_bytes()).contains("tooManyColumns|row=1"));
+        // Every row carries the titles along.
+        let title = "a".repeat(257);
+        assert!(error(format!("name,{title}\nA,B\n").as_bytes()).contains("cellTooLong|row=1"));
+        let key = read(format!("name=A\n{title}=1\n").as_bytes()).unwrap();
+        assert!(key.records[0].problem.as_ref().unwrap().contains("badLine"));
+        let fields = "name=A\n".repeat(MAX_COLUMNS + 1);
+        assert!(error(fields.as_bytes()).contains("tooManyColumns|row=1"));
+    }
+
+    #[test]
+    fn adspower_text_is_not_taken_for_a_csv() {
+        let many = ",".repeat(MAX_COLUMNS + 1);
+        for text in [
+            format!("remark=a{many}\nproxy=203.0.113.1:80\n"),
+            "remark=a, proxy, name\nproxy=203.0.113.1:80\n".into(),
+            "Fill in name, proxy, remark\n******\nremark=a\nproxy=203.0.113.1:80\n".into(),
+        ] {
+            let read = read(text.as_bytes()).unwrap();
+            assert!(read.by_line, "{text}");
+            let last = read.records.last().unwrap();
+            assert_eq!(last.fields[1].0, "proxy");
+        }
+        // A note of a CSV may look like one of its lines.
+        let note = read(b"name,notes\nA,\"x\npassword=1\"\n").unwrap();
+        assert!(!note.by_line);
     }
 
     #[test]
@@ -739,11 +798,11 @@ pub(crate) mod tests {
         assert!(described.problem.unwrap().contains("badLine|line=1"));
         let open = read("cookie=[{\nproxy=203.0.113.1:80\n");
         assert_eq!(open.fields[1].0, "proxy");
+        let row = ".example.com\tTRUE\t/\tTRUE\t0\ta\t1";
+        let tab = read(&format!("cookie={row}\nproxy:\t203.0.113.1:80\n"));
+        assert!(tab.problem.unwrap().contains("badLine|line=2"));
         let after = read("cookie=a=1; b=2\nproxi=203.0.113.1:80\n");
-        assert_eq!(Field::of(&after.fields[1].0), Field::ExitHint);
-        for title in ["Proxy host", "SOCKS5", "host", "Port", "proxyid"] {
-            assert_eq!(Field::of(title), Field::ExitHint, "{title}");
-        }
+        assert_eq!(Field::of(&after.fields[1].0), Field::ProxyPart);
     }
 
     #[test]
@@ -778,7 +837,7 @@ b</t></is></c></row>
         // One part far over the limit, in a file of a few kilobytes.
         let bomb = workbook("", &" ".repeat(MAX_UNPACKED + 1));
         assert!(bomb.len() < 1 << 20);
-        assert!(error(&bomb).contains("fileTooLarge"));
+        assert!(error(&bomb).contains("badExcel"));
         // One text under it, used by every cell.
         let text = format!(
             "<si><t>name</t></si><si><t>{}</t></si>",
@@ -786,7 +845,13 @@ b</t></is></c></row>
         );
         let cells = "<c t=\"s\"><v>1</v></c>".repeat(MAX_COLUMNS);
         let rows = format!("<row><c t=\"s\"><v>0</v></c></row><row>{cells}</row>");
-        assert!(error(&workbook(&text, &rows)).contains("fileTooLarge"));
+        assert!(error(&workbook(&text, &rows)).contains("badExcel"));
+        // Spaces cost as much to read as letters.
+        let blank = text.replace('A', " ");
+        assert!(error(&workbook(&blank, &rows)).contains("badExcel"));
+        let long = text.replacen('A', "  ", 1);
+        let once = "<row><c t=\"s\"><v>0</v></c></row><row><c t=\"s\"><v>1</v></c></row>";
+        assert!(error(&workbook(&long, once)).contains("badExcel"));
         // An entity of its own is not followed.
         let entity = workbook("<si><t>name&lol;</t></si>", "");
         assert!(error(&entity).contains("badExcel"));
