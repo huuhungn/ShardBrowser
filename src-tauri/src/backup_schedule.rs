@@ -1024,6 +1024,40 @@ mod tests {
             .contains(PASSPHRASE));
     }
 
+    /// A browser of an earlier launcher run is not in the tracker, but still
+    /// holds the folder.
+    #[test]
+    fn a_profile_held_by_a_browser_the_launcher_lost_waits() {
+        let rig = Rig::new();
+        let id = add_profile("Held");
+        let udd = profile::user_data_dir(&id).unwrap();
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .share_mode(1)
+                .open(udd.join("lockfile"))
+                .unwrap()
+        };
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            format!("host-{}", std::process::id()),
+            udd.join("SingletonLock"),
+        )
+        .unwrap();
+
+        assert!(back_up(&job(&rig, &id, None)).unwrap().is_none());
+        assert!(rig.files().is_empty());
+
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        std::fs::remove_file(udd.join("SingletonLock")).unwrap();
+        assert!(back_up(&job(&rig, &id, None)).unwrap().is_some());
+    }
+
     #[test]
     fn a_pass_backs_up_every_profile_that_is_free() {
         let rig = Rig::new();

@@ -33,6 +33,8 @@ profiles.
   import, browser switches are left out. Files of older versions still open on an existing profile.
 - Fixed: updating the MCP server on Windows failed with "Access is denied" when a program still
   used the server from two updates ago, and the launcher then showed the old server as up to date.
+- Fixed: a profile could be backed up while a browser from before a restart of the launcher still had
+  it open. Back up now asks to close it first.
 - Changed: the launcher no longer enables the CDP `Runtime` domain, a known sign of automation.
 - Changed: on Linux, profile files and the two-factor keys are created readable by your user only.
 
