@@ -75,11 +75,7 @@ pub async fn profile_backup_create(
 ) -> Result<BackupResult, String> {
     // Same claim as delete/clone: a torn backup of a live profile is worse
     // than no backup, because it looks like a valid one.
-    let _claim = profile::begin_user_mutation(
-        [&profile_id],
-        &crate::errcode::code("profile.actionBackUpProfile"),
-    )
-    .map_err(|error| error.to_string())?;
+    let _claim = profile::begin_profile_backup(&profile_id).map_err(|error| error.to_string())?;
 
     let udd = profile::user_data_dir(&profile_id).map_err(|e| e.to_string())?;
     if !udd.exists() {
@@ -237,13 +233,16 @@ mod tests {
     fn both_mutating_backup_commands_claim_the_profile_first() {
         let src = include_str!("backup_cmd.rs");
 
-        for cmd in ["profile_backup_create", "profile_backup_restore"] {
+        for (cmd, claim_call) in [
+            ("profile_backup_create", "begin_profile_backup"),
+            ("profile_backup_restore", "begin_user_mutation"),
+        ] {
             let body = src
                 .split(&format!("pub async fn {cmd}("))
                 .nth(1)
                 .unwrap_or_else(|| panic!("{cmd} not found"));
             let claim = body
-                .find("begin_user_mutation")
+                .find(claim_call)
                 .unwrap_or_else(|| panic!("{cmd} does not claim the profile"));
             // The claim must come before any filesystem work.
             for io_call in ["user_data_dir", "backup_file::"] {

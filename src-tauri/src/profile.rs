@@ -507,11 +507,16 @@ where
 /// Claim one profile to read its data, or to fill the folder of one to come.
 /// Unlike [`begin_user_mutation`] other profiles can change meanwhile.
 pub(crate) fn begin_profile_backup(profile_id: &str) -> Result<ProfileClaimGuard> {
-    begin_claim(
-        [profile_id],
-        &crate::errcode::code("profile.actionBackUpProfile"),
-        ProfileClaimKind::Mutation,
-    )
+    let action = crate::errcode::code("profile.actionBackUpProfile");
+    let claim = begin_claim([profile_id], &action, ProfileClaimKind::Mutation)?;
+    // A browser of an earlier launcher run is not in the tracker.
+    if crate::process::lock_is_live(&store::user_data_root()?.join(profile_id)) {
+        return Err(profile_error(
+            ProfileErrorKind::Running,
+            crate::errcode::code_with("profile.stopRunningBrowser", &[("action", &action)]),
+        ));
+    }
+    Ok(claim)
 }
 
 pub fn begin_profile_creation(action: &str) -> Result<ProfileClaimGuard> {
