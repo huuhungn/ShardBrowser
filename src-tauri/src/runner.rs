@@ -2042,9 +2042,13 @@ fn turns(profile_id: &str) -> Arc<tokio::sync::Mutex<()>> {
 }
 
 fn take_turn(profile_id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
-    turns(profile_id)
-        .try_lock_owned()
-        .map_err(|_| refuse(RunRefusal::Busy, errcode::code("runner.profileBusy")))
+    try_turn(profile_id)
+        .ok_or_else(|| refuse(RunRefusal::Busy, errcode::code("runner.profileBusy")))
+}
+
+/// The turn in a profile, None while a run has it.
+pub(crate) fn try_turn(profile_id: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    turns(profile_id).try_lock_owned().ok()
 }
 
 /// Run a project that was handed to us rather than saved.

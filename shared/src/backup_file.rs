@@ -81,8 +81,9 @@ pub fn create(
     udd: &Path,
     dest: &Path,
     passphrase: &str,
+    record: Option<&[u8]>,
 ) -> Result<BackupFileInfo> {
-    let sealed = seal_profile(profile_id, udd, passphrase)?;
+    let sealed = seal_profile(profile_id, udd, passphrase, record)?;
     write_atomic(dest, &sealed.bytes)
         .with_context(|| format!("write backup to {}", dest.display()))?;
     Ok(sealed.info)
@@ -95,11 +96,16 @@ pub struct SealedProfile {
 }
 
 /// Pack and seal `udd` under a key derived from `passphrase`, returning the
-/// container rather than writing it.
-pub fn seal_profile(profile_id: &str, udd: &Path, passphrase: &str) -> Result<SealedProfile> {
+/// container rather than writing it. `record` travels as [`snapshot::RECORD_FILE`].
+pub fn seal_profile(
+    profile_id: &str,
+    udd: &Path,
+    passphrase: &str,
+    record: Option<&[u8]>,
+) -> Result<SealedProfile> {
     let salt: [u8; BACKUP_SALT_LEN] = os_random()?;
     let fkek = derive_backup_fkek(passphrase, &salt).map_err(|e| anyhow!("{e}"))?;
-    seal_with_fkek(profile_id, udd, &fkek, salt)
+    seal_with_fkek(profile_id, udd, &fkek, salt, record)
 }
 
 fn seal_with_fkek(
@@ -107,9 +113,10 @@ fn seal_with_fkek(
     udd: &Path,
     fkek: &[u8; 32],
     salt: [u8; BACKUP_SALT_LEN],
+    record: Option<&[u8]>,
 ) -> Result<SealedProfile> {
     let plaintext = zeroize::Zeroizing::new(
-        snapshot::pack_with_os_crypt_key(udd).context("pack profile for backup")?,
+        snapshot::pack_with_os_crypt_key(udd, record).context("pack profile for backup")?,
     );
     // A copy of the passphrase-derived key must not outlive this call.
     let fkek = zeroize::Zeroizing::new(*fkek);
@@ -305,7 +312,7 @@ mod tests {
         fs::create_dir_all(&dst).expect("mkdir");
         LocalCrypt::open(&dst).expect("a key of the destination's own");
 
-        let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        let sealed = seal_profile("p1", &src, "correct horse", None).expect("seal");
         // The key sits in the payload as JSON digits, so look for that form too, and prove the
         // file is sealed rather than a bare snapshot.
         let as_json = serde_json::to_vec(&key).unwrap();
@@ -343,13 +350,34 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         sample_profile(&src);
 
-        let sealed = seal_profile("p1", &src, "correct horse").expect("seal");
+        let sealed = seal_profile("p1", &src, "correct horse", None).expect("seal");
         assert!(open_profile(&sealed.bytes, &dst, "wrong horse").is_err());
         assert!(!dst.exists(), "a refused backup restores nothing");
         open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
 
         let restored = fs::read(dst.join("Default").join("Preferences")).expect("read");
         assert_eq!(restored, b"{\"k\":1}", "restored profile must match");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// The record comes back beside the data, and one left in the folder by an earlier restore
+    /// is not packed a second time.
+    #[test]
+    fn a_backup_carries_the_profile_record() {
+        let tmp = std::env::temp_dir().join(format!("shx-backup-rec-{}", std::process::id()));
+        let (src, dst) = (tmp.join("src"), tmp.join("dst"));
+        sample_profile(&src);
+        fs::write(src.join(snapshot::RECORD_FILE), b"stale").expect("write");
+
+        let sealed = seal_profile("p1", &src, "correct horse", Some(b"{\"a\":1}")).expect("seal");
+        assert!(!sealed.bytes.windows(7).any(|w| w == b"{\"a\":1}"));
+        open_profile(&sealed.bytes, &dst, "correct horse").expect("open");
+        let record = fs::read(dst.join(snapshot::RECORD_FILE)).expect("record");
+        assert_eq!(record, b"{\"a\":1}");
+
+        let bare = seal_profile("p1", &src, "correct horse", None).expect("seal");
+        open_profile(&bare.bytes, &dst, "correct horse").expect("open");
+        assert!(!dst.join(snapshot::RECORD_FILE).exists());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

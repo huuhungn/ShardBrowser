@@ -15,11 +15,34 @@
 //! 2. **The passphrase is never persisted.** It arrives, derives a key, and is
 //!    dropped. There is no recovery path if the user forgets it — that is the
 //!    cost of a backup that opens on a machine which has never seen this one.
+//!    The one exception is the operator's choice: automatic backups
+//!    (`backup_schedule`) keep theirs, sealed for the current user.
 
-use serde::Serialize;
-use std::path::PathBuf;
+use anyhow::{anyhow, Result as AnyResult};
+use serde::{Deserialize, Serialize};
+use shardx_core::snapshot::RECORD_FILE;
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
-use crate::profile;
+use crate::{errcode, profile, proxy, store};
+
+/// The profile itself, as a backup carries it beside the browser's data.
+#[derive(Serialize, Deserialize)]
+struct Record {
+    profile: profile::StoredProfile,
+    /// The proxy it is bound to, with its login.
+    proxy: Option<proxy::ProxyEntry>,
+}
+
+pub(crate) fn record_of(profile_id: &str) -> AnyResult<Zeroizing<Vec<u8>>> {
+    let profile = profile::load_raw(profile_id)?;
+    let proxy = match &profile.meta.proxy_id {
+        Some(id) => proxy::get(id)?,
+        None => None,
+    };
+    let record = Record { profile, proxy };
+    Ok(Zeroizing::new(serde_json::to_vec(&record)?))
+}
 
 /// Result of a completed backup, for display and for the user to record.
 #[derive(Debug, Serialize)]
@@ -68,7 +91,8 @@ pub async fn profile_backup_create(
     // Argon2id is deliberately slow, and packing a profile is IO-bound, so this
     // must not run on the UI thread.
     let info = tokio::task::spawn_blocking(move || {
-        shardx_core::backup_file::create(&profile_id, &udd, &dest, &passphrase)
+        let record = record_of(&profile_id)?;
+        shardx_core::backup_file::create(&profile_id, &udd, &dest, &passphrase, Some(&record))
     })
     .await
     .map_err(|e| {
@@ -111,15 +135,80 @@ pub async fn profile_backup_restore(
         return Err(crate::errcode::code("profile.backupFileNotFound"));
     }
 
-    tokio::task::spawn_blocking(move || shardx_core::backup_file::restore(&src, &udd, &passphrase))
+    tokio::task::spawn_blocking(move || {
+        let bytes = shardx_core::backup_file::restore(&src, &udd, &passphrase)?;
+        // This profile keeps its own fingerprint and proxy.
+        remove_record(&udd)?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(|e| {
+        crate::errcode::code_with(
+            "profile.backupRestoreTaskFailed",
+            &[("error", &e.to_string())],
+        )
+    })?
+    .map_err(|e: anyhow::Error| format!("{e:#}"))
+}
+
+/// It holds a proxy login, so it does not stay in the browser's folder.
+fn remove_record(udd: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(udd.join(RECORD_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Make a profile out of a backup: on another computer, or after the profile
+/// was deleted. Answers its name.
+#[tauri::command]
+pub async fn profile_backup_restore_new(
+    src_path: String,
+    passphrase: String,
+) -> Result<String, String> {
+    let passphrase = Zeroizing::new(passphrase);
+    let name = tokio::task::spawn_blocking(move || restore_new(Path::new(&src_path), &passphrase))
         .await
         .map_err(|e| {
-            crate::errcode::code_with(
+            errcode::code_with(
                 "profile.backupRestoreTaskFailed",
                 &[("error", &e.to_string())],
             )
         })?
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| format!("{e:#}"))?;
+    crate::notify_store_changed("profiles");
+    Ok(name)
+}
+
+pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    // Keeps the data folder from being moved meanwhile.
+    let _claim = profile::begin_profile_backup(&id)?;
+    let udd = store::user_data_root()?.join(&id);
+    let made = (|| {
+        shardx_core::backup_file::restore(src, &udd, passphrase)?;
+        let record = match std::fs::read(udd.join(RECORD_FILE)) {
+            Ok(bytes) => Zeroizing::new(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(anyhow!(errcode::code("profile.backupWithoutProfile")));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        remove_record(&udd)?;
+        let Record { mut profile, proxy } = serde_json::from_slice(&record)?;
+        let _names =
+            profile::begin_profile_creation(&errcode::code("profile.actionRestoreFromBackup"))?;
+        if let Some(mut entry) = proxy {
+            // Its id may be another proxy's here.
+            entry.id.clear();
+            profile.meta.proxy_id = Some(proxy::upsert_dedup(entry)?.id);
+        }
+        profile::save_restored(profile, &id)
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&udd);
+    }
+    made
 }
 
 /// Check that a file looks like a ShardX backup, without a passphrase.

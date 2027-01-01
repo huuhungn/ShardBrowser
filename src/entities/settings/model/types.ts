@@ -35,6 +35,28 @@ export type Settings = {
 };
 
 /** Where profiles, user-data, extensions and the trash live. */
+/** Automatic backups, without their passphrase. */
+export type BackupSchedule = {
+  enabled: boolean;
+  folder: string;
+  /** Local time, `HH:MM`. */
+  at: string;
+  /** 0 = Sunday … 6 = Saturday; empty means every day. */
+  days: number[];
+  /** How many backups of one profile stay. */
+  keep: number;
+  has_passphrase: boolean;
+  running: boolean;
+  /** Why no profile at all can be backed up. */
+  problem: string | null;
+  /** Profiles that wait for their browser to close. */
+  waiting: number;
+  backed_up: number;
+  /** When the newest backup was made, in unix seconds. */
+  last_at: number | null;
+  failed: { name: string; error: string }[];
+};
+
 export type DataRootInfo = {
   path: string;
   /** False while the data still sits in the config dir. */

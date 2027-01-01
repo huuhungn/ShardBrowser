@@ -101,6 +101,9 @@ export const profileBackupInspect = (srcPath: string) =>
   invoke<unknown>("profile_backup_inspect", { srcPath });
 export const profileBackupRestore = (profileId: string, srcPath: string, passphrase: string) =>
   invoke<number>("profile_backup_restore", { profileId, srcPath, passphrase });
+/** Makes a profile out of a backup; answers its name. */
+export const profileBackupRestoreNew = (srcPath: string, passphrase: string) =>
+  invoke<string>("profile_backup_restore_new", { srcPath, passphrase });
 
 export type TwoFactorCode = {
   code: string;

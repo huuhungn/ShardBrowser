@@ -352,6 +352,11 @@ type MockUpdateChannel = {
 
 let automationIds = 0;
 const automations: { id: string }[] = [];
+let backups = {
+  enabled: false, folder: "", at: "03:00", days: [] as number[], keep: 7, has_passphrase: false,
+  running: false, problem: null as string | null, waiting: 0, backed_up: 0, last_at: null as number | null,
+  failed: [] as { name: string; error: string }[],
+};
 const twoFactor = new Map<string, string>();
 const twoFactorNow = (id: string) => {
   if (!twoFactor.has(id)) throw "[[shardx:twoFactor.notSet]]";
@@ -665,6 +670,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     // would have chosen so the adopt path stays exercisable headlessly.
     case "plugin:dialog|open":
       if (JSON.stringify(payload ?? {}).includes("shxrecovery")) return "C:\\Users\\Example\\a.shxrecovery";
+      if (JSON.stringify(payload ?? {}).includes("shxbak")) return "E:\\Backups\\Shop.shxbak";
       return scenario === "mcp-adopt-cancelled"
         ? null
         : "C:\\Users\\Example\\Existing-MCP";
@@ -990,6 +996,26 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         stopped_because: failed ? "step b stopped the run" : null,
       };
     }
+    case "backup_schedule_get":
+      return { ...backups };
+    case "backup_schedule_set": {
+      const { passphrase, ...change } = (payload as { change: { passphrase: string | null; enabled: boolean; folder: string } }).change;
+      if (change.enabled && change.folder.includes("fixture")) throw "[[shardx:backupSchedule.folderIsOurs|path=C:\\fixture]]";
+      backups = { ...backups, ...change, has_passphrase: backups.has_passphrase || passphrase !== null };
+      return { ...backups };
+    }
+    case "backup_schedule_run_now":
+      count("BackupRuns");
+      backups = {
+        ...backups, backed_up: 1, last_at: 1_766_628_000, waiting: 1,
+        failed: [{ name: "Beta Research", error: "[[shardx:backupSchedule.notRestorable|error=disk full]]" }],
+      };
+      return null;
+    case "profile_backup_inspect":
+      return {};
+    case "profile_backup_restore_new":
+      if ((payload as { passphrase: string }).passphrase !== "correct horse") throw "could not open backup";
+      return "Shop";
     case "two_factor_profiles":
       return [...twoFactor.keys()];
     case "two_factor_code":

@@ -57,26 +57,26 @@ fn save(all: &Sealed) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn seal(plain: &[u8]) -> Result<String> {
+pub(crate) fn seal(plain: &[u8]) -> Result<String> {
     let blob = crate::dpapi::protect(plain)
         .ok_or_else(|| anyhow!(errcode::code("twoFactor.cannotSeal")))?;
     Ok(STANDARD.encode(blob))
 }
 
 #[cfg(windows)]
-fn unseal(blob: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unseal(blob: &[u8]) -> Option<Vec<u8>> {
     crate::dpapi::unprotect(blob)
 }
 
 // shortcut: only encoded on Linux, as the proxy logins beside it are; seal it
 // with the desktop keyring when those are.
 #[cfg(not(windows))]
-fn seal(plain: &[u8]) -> Result<String> {
+pub(crate) fn seal(plain: &[u8]) -> Result<String> {
     Ok(STANDARD.encode(plain))
 }
 
 #[cfg(not(windows))]
-fn unseal(blob: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unseal(blob: &[u8]) -> Option<Vec<u8>> {
     Some(blob.to_vec())
 }
 

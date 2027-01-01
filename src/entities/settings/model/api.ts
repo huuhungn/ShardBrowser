@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Settings, ApiInfo, DataRootInfo, StartupStatus, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "./types";
+import type { Settings, ApiInfo, BackupSchedule, DataRootInfo, StartupStatus, McpStatus, ClaudeMcpStatus, CodexMcpStatus, HermesMcpStatus } from "./types";
 
 export const settingsGet = () => invoke<Settings>("settings_get");
 /** Why settings.json could not be read; null while it reads fine. */
@@ -23,3 +23,10 @@ export const hermesMcpStatus = () => invoke<HermesMcpStatus>("hermes_mcp_status"
 export const dataRootGet = () => invoke<DataRootInfo>("data_root_get");
 /** Moves the data; progress arrives as `data-migration` events. */
 export const dataRootMigrate = (path: string) => invoke<number>("data_root_migrate", { path });
+
+export const backupScheduleGet = () => invoke<BackupSchedule>("backup_schedule_get");
+/** `passphrase: null` keeps the one there is. */
+export const backupScheduleSet = (
+  change: Pick<BackupSchedule, "enabled" | "folder" | "at" | "days" | "keep"> & { passphrase: string | null },
+) => invoke<BackupSchedule>("backup_schedule_set", { change });
+export const backupScheduleRunNow = () => invoke<void>("backup_schedule_run_now");

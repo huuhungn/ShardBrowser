@@ -13,7 +13,7 @@ import type { ProxyEntry } from "../../entities/proxy";
 import { settingsGet, settingsLoadError, settingsSave, apiInfo, apiRegenerateToken, mcpDownload, mcpSetPath,
   startupStatus, startupReregister, mcpStatus as mcpStatusGet, claudeMcpStatus, codexMcpStatus, hermesMcpStatus } from "../../entities/settings";
 import {
-  StartupCard, McpCard, TagsCard, SettingsCard, SettingsNav, jumpToCard, startupChip, mcpChip,
+  StartupCard, McpCard, TagsCard, BackupCard, SettingsCard, SettingsNav, jumpToCard, startupChip, mcpChip,
 } from "../../features/manage-settings";
 import type { CardStatus } from "../../features/manage-settings";
 import { useNav } from "../../shared/model/navigation";
@@ -208,6 +208,7 @@ export function SettingsPage() {
     { id: "settings-api", label: t("settings.nav.api") },
     { id: "settings-tags", label: t("settings.nav.tags") },
     { id: "settings-data", label: t("settings.nav.data") },
+    { id: "settings-backups", label: t("settings.nav.backups") },
     { id: "settings-advanced", label: t("settings.nav.advanced") },
   ], [lang]); // eslint-disable-line react-hooks/exhaustive-deps -- t only changes with lang
   // The Advanced group is closed until asked for, so a jump opens it first.
@@ -479,6 +480,8 @@ export function SettingsPage() {
       <SettingsCard id="settings-data" title={t("settings.dataRoot.title")}>
         <DataRootCard />
       </SettingsCard>
+
+      <BackupCard />
 
       <details
         id="settings-advanced"

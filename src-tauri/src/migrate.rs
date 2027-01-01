@@ -218,7 +218,7 @@ fn finish(dst: &Path) -> Result<()> {
 
 /// Fail before copying rather than half-way through: an external disk mounted
 /// read-only looks like an ordinary directory until something is written.
-fn writable(dir: &Path) -> Result<()> {
+pub(crate) fn writable(dir: &Path) -> Result<()> {
     let probe = dir.join(".shardx-write-test");
     std::fs::write(&probe, b"ok").with_context(|| {
         crate::errcode::code_with(

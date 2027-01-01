@@ -495,7 +495,7 @@ test("the section nav jumps to a card, marks it, and opens Advanced on demand", 
   await page.getByRole("button", { name: "Settings" }).click();
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole("button")).toHaveCount(8);
+  await expect(nav.getByRole("button")).toHaveCount(9);
   await expect(nav.getByRole("button", { name: "Startup" })).toHaveAttribute("aria-current", "location");
 
   await nav.getByRole("button", { name: "Automation API" }).click();

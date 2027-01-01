@@ -256,6 +256,11 @@ pub fn two_factor_path() -> Result<PathBuf> {
     Ok(config_root()?.join("two-factor.json"))
 }
 
+/// Automatic backups: when, where to, and how each profile's last one went.
+pub fn backup_schedule_path() -> Result<PathBuf> {
+    Ok(config_root()?.join("backup-schedule.json"))
+}
+
 /// ProxyShard billing-API config (Bearer key). Kept in its own file so the
 /// Settings page (which round-trips the whole Settings struct) can never
 /// clobber the saved key.

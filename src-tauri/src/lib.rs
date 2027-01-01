@@ -3,6 +3,7 @@
 pub mod api;
 pub mod automation;
 mod backup_cmd;
+mod backup_schedule;
 mod bookmarks;
 pub mod cdp;
 mod chrome_languages;
@@ -2587,6 +2588,10 @@ pub fn run() {
             profile_delete,
             backup_cmd::profile_backup_create,
             backup_cmd::profile_backup_restore,
+            backup_cmd::profile_backup_restore_new,
+            backup_schedule::backup_schedule_get,
+            backup_schedule::backup_schedule_set,
+            backup_schedule::backup_schedule_run_now,
             backup_cmd::profile_backup_inspect,
             trash_list,
             trash_restore,
@@ -2807,6 +2812,7 @@ pub fn run() {
             });
             tauri::async_runtime::spawn(exit_guard::watch_loop());
             tauri::async_runtime::spawn(schedule::watch_loop());
+            tauri::async_runtime::spawn(backup_schedule::watch_loop());
 
             // Trash older than its week.
             match trash::purge_expired() {
