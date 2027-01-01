@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.20.0
+
+Profiles from a file, automatic encrypted backups, two-factor codes, and automation over many
+profiles.
 
 - New: a profile can keep a two-factor key (More actions > Two-factor code). The dialog shows the
   current code with the time left, and a `type` step of an automation can enter it with
@@ -30,8 +33,6 @@
   import, browser switches are left out. Files of older versions still open on an existing profile.
 - Fixed: updating the MCP server on Windows failed with "Access is denied" when a program still
   used the server from two updates ago, and the launcher then showed the old server as up to date.
-- Fixed: when a page refuses a two-factor code, the run report no longer repeats the page's own error
-  text, which could hold the code.
 - Changed: the launcher no longer enables the CDP `Runtime` domain, a known sign of automation.
 - Changed: on Linux, profile files and the two-factor keys are created readable by your user only.
 
