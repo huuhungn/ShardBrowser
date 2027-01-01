@@ -374,11 +374,18 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
 /// is. Held to the rules of an import. Answers the name it got: another one when
 /// its own is taken.
 pub(crate) fn save_restored(mut stored: StoredProfile, id: &str) -> Result<String> {
-    let name = stored_profile_name(&stored).to_string();
-    if ensure_profile_name_available(&name, None).is_err() {
-        let free = next_available_clone_name(&name)?;
-        stored.config.insert("name".into(), free.into());
+    let mut name = stored_profile_name(&stored).to_string();
+    if normalize_profile_name(&name).is_err() {
+        // A name from before the rules, which the old profile could keep.
+        name = name.replace(['/', '\\', '<', '>', ':', '"', '|', '?', '*'], "_");
+        if normalize_profile_name(&name).is_err() {
+            name = "Profile".into();
+        }
     }
+    if ensure_profile_name_available(&name, None).is_err() {
+        name = next_available_clone_name(&name)?;
+    }
+    stored.config.insert("name".into(), name.into());
     prepare_import_batch(std::slice::from_mut(&mut stored))?;
     ensure_tag_count(&stored.meta.tags)?;
     stored.meta.tags = canonical_tags(&stored.meta.tags, &tag_names_in_use()?);

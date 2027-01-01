@@ -13,6 +13,7 @@ use crate::{errcode, store};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -49,6 +50,8 @@ struct Done {
     /// The newest proven file, by name, and when it was made.
     file: Option<String>,
     file_at: u64,
+    /// SHA-256 of that file, hex.
+    sha256: String,
     /// What the profile looked like then, to leave one that did not change alone.
     source: String,
     error: Option<String>,
@@ -107,6 +110,14 @@ fn status() -> MutexGuard<'static, Status> {
         waiting: 0,
     });
     S.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Shown from the first profile that is really packed, and not for a look that
+/// finds every profile still open: the window reloads its lists each time.
+fn show_running() {
+    if !std::mem::replace(&mut status().running, true) {
+        crate::notify_store_changed("backups");
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -248,6 +259,9 @@ fn apply(change: Change) -> Result<()> {
     if new.enabled {
         usable_folder(&new.folder)?;
         open_passphrase(&new)?;
+    } else {
+        // Not kept longer than it is needed.
+        new.passphrase = None;
     }
     // Another folder, or files the new passphrase does not open: start over.
     if new.folder != old.folder || change.passphrase.is_some() {
@@ -294,9 +308,11 @@ fn stamp_in<'a>(name: &'a str, id: &str, suffix: &str) -> Option<&'a str> {
 }
 
 /// Leave the `keep` newest backups of a profile, `newest` among them whatever
-/// the clock says. Touches nothing this module did not name.
-fn prune(folder: &Path, id: &str, keep: u32, newest: &str) -> Result<()> {
-    let mut old: Vec<(String, PathBuf)> = Vec::new();
+/// the clock says. A file stamped after `limit` was made while the clock was
+/// ahead: it goes first, or it would take the place of every newer one. Touches
+/// nothing this module did not name.
+fn prune(folder: &Path, id: &str, keep: u32, newest: &str, limit: &str) -> Result<()> {
+    let mut old: Vec<(bool, String, PathBuf)> = Vec::new();
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -304,19 +320,19 @@ fn prune(folder: &Path, id: &str, keep: u32, newest: &str) -> Result<()> {
             // Left by a launcher that was ended while it wrote.
             let _ = std::fs::remove_file(entry.path());
         } else if let Some(stamp) = stamp_in(&name, id, SUFFIX).filter(|_| name != newest) {
-            old.push((stamp.to_string(), entry.path()));
+            old.push((stamp <= limit, stamp.to_string(), entry.path()));
         }
     }
     old.sort_by(|a, b| b.cmp(a));
-    for (_, path) in old.into_iter().skip(keep.saturating_sub(1) as usize) {
+    for (_, _, path) in old.into_iter().skip(keep.saturating_sub(1) as usize) {
         std::fs::remove_file(path)?;
     }
     Ok(())
 }
 
-/// Changes whenever a file of the profile does: how many there are, and when
-/// the newest was written.
-fn source_of(id: &str, udd: &Path) -> Result<String> {
+/// Changes whenever the profile, its proxy or a file of its browser does: how
+/// many files there are, and when the newest was written.
+fn source_of(record: &str, udd: &Path) -> Result<String> {
     fn walk(dir: &Path, newest: &mut u128, count: &mut u64) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -339,8 +355,8 @@ fn source_of(id: &str, udd: &Path) -> Result<String> {
     }
     let (mut newest, mut count) = (0, 0);
     walk(udd, &mut newest, &mut count)?;
-    let record = nanos(&std::fs::metadata(profile::path_for(id)?)?);
-    Ok(format!("{record}-{newest}-{count}"))
+    let record = Sha256::digest(record.as_bytes());
+    Ok(format!("{record:x}-{newest}-{count}"))
 }
 
 /// Where backups are restored on trial: beside the settings, and readable by
@@ -360,13 +376,12 @@ fn trial_dir() -> Result<PathBuf> {
 }
 
 /// Restore `file` into a throwaway folder and compare what came out.
-fn prove(file: &Path, passphrase: &str, plaintext_bytes: u64, record: &[u8]) -> Result<()> {
+fn prove(file: &Path, passphrase: &str, plaintext_bytes: u64, record: &str) -> Result<()> {
     let dir = trial_dir()?;
     let out = dir.join("profile");
-    let restored = shardx_core::backup_file::restore(file, &out, passphrase).and_then(|bytes| {
-        let same = std::fs::read(out.join(shardx_core::snapshot::RECORD_FILE))? == record;
+    let restored = shardx_core::backup_file::restore(file, &out, passphrase).and_then(|got| {
         anyhow::ensure!(
-            bytes == plaintext_bytes && same,
+            got.plaintext_bytes == plaintext_bytes && got.record.is_some_and(|r| r.0 == record),
             "the restored copy differs"
         );
         Ok(())
@@ -384,12 +399,12 @@ struct Job {
     id: String,
     name: String,
     folder: PathBuf,
-    keep: u32,
     passphrase: Zeroizing<String>,
     last: Option<Done>,
 }
 
 /// Back one profile up. None when it is in use; then it is tried again soon.
+/// The older files stay: see [`record_done`].
 fn back_up(job: &Job) -> Result<Option<Done>> {
     let Some(turn) = crate::runner::try_turn(&job.id) else {
         return Ok(None);
@@ -409,12 +424,13 @@ fn back_up(job: &Job) -> Result<Option<Done>> {
     }
     let at = unix_seconds();
     let udd = profile::user_data_dir(&job.id)?;
+    let record = crate::backup_cmd::record_of(&job.id)?;
     if let Some(last) = &job.last {
-        let kept = last
-            .file
-            .as_ref()
-            .is_some_and(|f| job.folder.join(f).is_file());
-        if kept && last.source == source_of(&job.id, &udd)? {
+        let intact = |file: &String| {
+            shardx_core::backup_file::inspect(&job.folder.join(file))
+                .is_ok_and(|info| info.sha256 == last.sha256)
+        };
+        if last.source == source_of(&record, &udd)? && last.file.as_ref().is_some_and(intact) {
             return Ok(Some(Done {
                 at,
                 error: None,
@@ -422,18 +438,19 @@ fn back_up(job: &Job) -> Result<Option<Done>> {
             }));
         }
     }
-    let record = crate::backup_cmd::record_of(&job.id)?;
+    show_running();
     let sealed =
         shardx_core::backup_file::seal_profile(&job.id, &udd, &job.passphrase, Some(&record))?;
     // After the packing, which can itself touch the browser's databases.
-    let source = source_of(&job.id, &udd)?;
+    let source = source_of(&record, &udd)?;
     // The browser may start again: what follows works on the copy.
     drop(claim);
     drop(turn);
 
     let name = file_name(&job.name, &stamp(at)?, &job.id);
     let fresh = job.folder.join(format!("{name}.part"));
-    let written = write_synced(&fresh, &sealed.bytes)
+    let _ = std::fs::remove_file(&fresh);
+    let written = crate::migrate::write_new(&fresh, &sealed.bytes)
         .with_context(|| {
             errcode::code_with(
                 "migrate.notWritable",
@@ -444,35 +461,53 @@ fn back_up(job: &Job) -> Result<Option<Done>> {
             let bytes = sealed.info.plaintext_bytes;
             prove(&fresh, &job.passphrase, bytes, &record)
         })
-        .and_then(|()| Ok(std::fs::rename(&fresh, job.folder.join(&name))?));
+        .and_then(|()| {
+            Ok(crate::durable::replace_file(
+                &fresh,
+                &job.folder.join(&name),
+            )?)
+        });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&fresh);
         return Err(e);
-    }
-    if let Err(e) = prune(&job.folder, &job.id, job.keep, &name) {
-        eprintln!("[launcher] old backups not removed: {e:#}");
     }
     Ok(Some(Done {
         at,
         file: Some(name),
         file_at: at,
+        sha256: sealed.info.sha256,
         source,
         error: None,
     }))
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+/// Write down what came of one profile, and only then let go of its oldest
+/// files. False when the settings changed so that the rest is not wanted.
+fn record_done(config: &Config, folder: &Path, id: &str, done: Done) -> Result<bool> {
+    let _lock = lock();
+    let mut now = Config::load()?;
+    if !config.same_target(&now) {
+        return Ok(false);
+    }
+    now.done.insert(id.into(), done.clone());
+    now.save()?;
+    if let (Some(newest), None) = (&done.file, &done.error) {
+        // A day of room, for the change from summer time.
+        let limit = stamp(done.at + 24 * 60 * 60)?;
+        if let Err(e) = prune(folder, id, now.keep, newest, &limit) {
+            eprintln!("[launcher] old backups not removed: {e:#}");
+        }
+    }
+    Ok(true)
 }
 
-/// Whether a profile last tried at `done` is due again. An attempt from the
-/// future was made while the clock was wrong, and tells nothing.
+/// Whether a profile last tried at `done` is due again. A moment from the
+/// future was noted while the clock was wrong, and tells nothing.
 fn is_due(done: Option<&Done>, now: u64, asked_at: u64, due_minute: u64) -> Result<bool> {
     let Some(done) = done else { return Ok(true) };
-    Ok(done.at > now || done.at < asked_at || local(done.at / 60)? < due_minute)
+    Ok(done.at > now
+        || (done.at < asked_at && asked_at <= now)
+        || local(done.at / 60)? < due_minute)
 }
 
 /// Back up what is due. Answers how many profiles are still waiting.
@@ -489,8 +524,11 @@ async fn pass(config: &Config, due_minute: u64) -> Result<usize> {
     }
     let folder = usable_folder(&config.folder)?;
     let passphrase = open_passphrase(config)?;
-    status().running = true;
-    crate::notify_store_changed("backups");
+    {
+        // What cannot be written down would be made again every minute.
+        let _lock = lock();
+        Config::load()?.save()?;
+    }
     let mut waiting = 0;
     for p in due {
         if crate::migrate::in_progress() {
@@ -500,7 +538,6 @@ async fn pass(config: &Config, due_minute: u64) -> Result<usize> {
         let job = Job {
             last: config.done.get(&p.id).cloned(),
             folder: folder.clone(),
-            keep: config.keep,
             passphrase: passphrase.clone(),
             id: p.id,
             name: p.name,
@@ -516,20 +553,20 @@ async fn pass(config: &Config, due_minute: u64) -> Result<usize> {
                 waiting += 1;
                 continue;
             }
-            Err(e) => Done {
-                at: unix_seconds(),
-                error: Some(format!("{e:#}")),
-                ..job.last.unwrap_or_default()
-            },
+            Err(e) => {
+                // A disk unplugged meanwhile is not this profile's fault: all
+                // that is left goes on when it is back.
+                usable_folder(&config.folder)?;
+                Done {
+                    at: unix_seconds(),
+                    error: Some(format!("{e:#}")),
+                    ..job.last.unwrap_or_default()
+                }
+            }
         };
-        let _lock = lock();
-        let mut now = Config::load()?;
-        // Switched off or pointed elsewhere meanwhile: the rest is not wanted.
-        if !config.same_target(&now) {
+        if !record_done(config, &folder, &job.id, done)? {
             return Ok(0);
         }
-        now.done.insert(job.id, done);
-        now.save()?;
     }
     Ok(waiting)
 }
@@ -586,12 +623,13 @@ pub async fn watch_loop() {
     }
 }
 
-#[tauri::command]
+// Off the window's thread: the folder may be on a share that does not answer.
+#[tauri::command(async)]
 pub fn backup_schedule_get() -> Result<View, String> {
     view().map_err(|e| format!("{e:#}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_schedule_set(change: Change) -> Result<View, String> {
     apply(change).map_err(|e| format!("{e:#}"))?;
     *status() = Status::default();
@@ -600,7 +638,7 @@ pub fn backup_schedule_set(change: Change) -> Result<View, String> {
 }
 
 /// Everything is due now, the failed ones too.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_schedule_run_now() -> Result<(), String> {
     let asked = || -> Result<()> {
         let _lock = lock();
@@ -702,7 +740,6 @@ mod tests {
             id: id.into(),
             name: "Shop: 1".into(),
             folder: rig.folder(),
-            keep: 2,
             passphrase: Zeroizing::new(PASSPHRASE.into()),
             last,
         }
@@ -764,7 +801,9 @@ mod tests {
         let newest = file_name("Shop", "20260101-030000", "id-1");
         put(&newest);
 
-        prune(dir.path(), "id-1", 2, &newest).unwrap();
+        // Of the others the newest stays, but not one from a clock a year ahead.
+        put(&file_name("Shop", "20280103-030000", "id-1"));
+        prune(dir.path(), "id-1", 2, &newest, "20270105-030000").unwrap();
         let mut left: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -802,8 +841,39 @@ mod tests {
             .unwrap()
             .join("Default/Preferences");
         std::fs::write(preferences, b"{\"changed\":1}").unwrap();
-        let udd = profile::user_data_dir(&id).unwrap();
-        assert_ne!(source_of(&id, &udd).unwrap(), first.source);
+        // The new file does not restore (here: there is no place to try it): the
+        // old one stays, and no half of a new one.
+        let name = rig.files().remove(0);
+        let trial = store::config_root().unwrap().join("backup-check");
+        std::fs::write(&trial, b"in the way").unwrap();
+        assert!(back_up(&job(&rig, &id, Some(first.clone()))).is_err());
+        assert_eq!(rig.files(), [name]);
+        std::fs::remove_file(&trial).unwrap();
+        let second = back_up(&job(&rig, &id, Some(first.clone())))
+            .unwrap()
+            .unwrap();
+        assert_ne!(second.source, first.source);
+
+        // So does a new password of its proxy, which is in no file of the profile.
+        let bound = profile::load_raw(&id).unwrap().meta.proxy_id.unwrap();
+        let mut proxy = crate::proxy::get(&bound).unwrap().unwrap();
+        proxy.password = "another".into();
+        crate::proxy::upsert(proxy).unwrap();
+        let third = back_up(&job(&rig, &id, Some(second.clone())))
+            .unwrap()
+            .unwrap();
+        assert_ne!(third.source, second.source);
+
+        // And a file that is there but cut short.
+        let file = rig.folder().join(third.file.as_ref().unwrap());
+        std::fs::write(&file, b"").unwrap();
+        let fourth = back_up(&job(&rig, &id, Some(third))).unwrap().unwrap();
+        assert!(
+            std::fs::metadata(rig.folder().join(fourth.file.unwrap()))
+                .unwrap()
+                .len()
+                > 0
+        );
 
         // In use: not an error, and tried again later.
         let claim = profile::begin_profile_backup(&id).unwrap();
@@ -823,7 +893,7 @@ mod tests {
         let good = std::fs::read(&file).unwrap();
         for damaged in [&good[..good.len() - 1], &good[..40]] {
             std::fs::write(&file, damaged).unwrap();
-            let error = prove(&file, PASSPHRASE, 1, b"").unwrap_err().to_string();
+            let error = prove(&file, PASSPHRASE, 1, "").unwrap_err().to_string();
             assert!(
                 errcode::has_code(&error, "backupSchedule.notRestorable"),
                 "{error}"
@@ -831,7 +901,7 @@ mod tests {
         }
         std::fs::write(&file, &good).unwrap();
         assert!(
-            prove(&file, PASSPHRASE, 1, b"").is_err(),
+            prove(&file, PASSPHRASE, 1, "").is_err(),
             "not what was packed"
         );
         assert!(!store::config_root().unwrap().join("backup-check").exists());
@@ -874,7 +944,6 @@ mod tests {
         assert_eq!(proxy.password, "proxy-password");
         let udd = profile::user_data_dir(&made.id).unwrap();
         assert!(udd.join("Default/Preferences").exists());
-        assert!(!udd.join(shardx_core::snapshot::RECORD_FILE).exists());
 
         // A wrong passphrase leaves nothing behind.
         let count = || {
@@ -885,6 +954,22 @@ mod tests {
         let had = count();
         assert!(crate::backup_cmd::restore_new(&file, "wrong horse").is_err());
         assert_eq!(count(), had);
+    }
+
+    #[test]
+    fn a_name_from_before_the_rules_still_becomes_a_profile() {
+        let rig = Rig::new();
+        let id = add_profile("Shop");
+        let restored_as = |name: &str| {
+            let mut stored = profile::load_raw(&id).unwrap();
+            stored.config.insert("name".into(), name.into());
+            let path = profile::path_for(&id).unwrap();
+            std::fs::write(path, serde_json::to_vec(&stored).unwrap()).unwrap();
+            let done = back_up(&job(&rig, &id, None)).unwrap().unwrap();
+            crate::backup_cmd::restore_new(&rig.folder().join(done.file.unwrap()), PASSPHRASE)
+        };
+        assert_eq!(restored_as("old/shop: 1").unwrap(), "old_shop_ 1");
+        assert_eq!(restored_as("CON").unwrap(), "Profile");
     }
 
     #[test]
@@ -944,5 +1029,33 @@ mod tests {
         apply(rig.change(Some("another horse"))).unwrap();
         assert!(Config::load().unwrap().done.is_empty());
         assert_eq!(view().unwrap().backed_up, 0);
+
+        // Fewer are to stay: that goes for a profile that did not change too.
+        for day in 1..=3 {
+            let name = file_name("Free", &format!("2026010{day}-030000"), &free);
+            std::fs::write(rig.folder().join(name), b"older").unwrap();
+        }
+        assert_eq!(run(), 0);
+        let of_free = || {
+            rig.files()
+                .iter()
+                .filter(|name| name.contains(&free))
+                .count()
+        };
+        assert_eq!(of_free(), 2);
+        let mut fewer = rig.change(None);
+        fewer.keep = 1;
+        apply(fewer).unwrap();
+        let mut config = Config::load().unwrap();
+        config.done.get_mut(&free).unwrap().at = 1;
+        config.save().unwrap();
+        assert_eq!(run(), 0);
+        assert_eq!(of_free(), 1);
+
+        // Off: the passphrase is not kept.
+        let mut off = rig.change(None);
+        off.enabled = false;
+        apply(off).unwrap();
+        assert!(Config::load().unwrap().passphrase.is_none());
     }
 }

@@ -177,6 +177,28 @@ pub struct PortableState {
     /// only from a platform whose key is per profile. Absent in every older snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_crypt: Option<PortableOsCrypt>,
+    /// What the launcher knows about the profile (fingerprint, proxy with its login), only in
+    /// a backup that was given it. It lives here and not in a file of its own, so that no
+    /// version of the launcher, older ones included, unpacks it to disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+/// JSON the launcher wrote. Not for a log line: it holds a proxy login.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Record(pub String);
+
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<{} bytes redacted>", self.0.len())
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
 }
 
 /// Filename of the portable state blob inside a snapshot archive.
@@ -199,6 +221,7 @@ mod tests {
     fn the_key_round_trips_and_never_reaches_a_log_line() {
         let state = PortableState {
             os_crypt: Some(PortableOsCrypt::windows(vec![0xAB; 32])),
+            record: Some(Record("proxy-password".into())),
             ..Default::default()
         };
         let back: PortableState =
@@ -210,6 +233,7 @@ mod tests {
         );
         assert_eq!(key.key, vec![0xAB; 32]);
         let shown = format!("{state:?} {key:?}");
+        assert!(!shown.contains("proxy-password"), "{shown}");
         assert!(shown.contains("redacted"), "{shown}");
         assert!(!shown.contains("171"), "the key leaked: {shown}");
     }

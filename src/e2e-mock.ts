@@ -1001,7 +1001,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "backup_schedule_set": {
       const { passphrase, ...change } = (payload as { change: { passphrase: string | null; enabled: boolean; folder: string } }).change;
       if (change.enabled && change.folder.includes("fixture")) throw "[[shardx:backupSchedule.folderIsOurs|path=C:\\fixture]]";
-      backups = { ...backups, ...change, has_passphrase: backups.has_passphrase || passphrase !== null };
+      backups = { ...backups, ...change, has_passphrase: change.enabled && (backups.has_passphrase || passphrase !== null) };
       return { ...backups };
     }
     case "backup_schedule_run_now":

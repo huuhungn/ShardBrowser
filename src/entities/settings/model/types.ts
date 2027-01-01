@@ -34,7 +34,6 @@ export type Settings = {
   launcher_proxy_id?: string | null;
 };
 
-/** Where profiles, user-data, extensions and the trash live. */
 /** Automatic backups, without their passphrase. */
 export type BackupSchedule = {
   enabled: boolean;
@@ -57,6 +56,7 @@ export type BackupSchedule = {
   failed: { name: string; error: string }[];
 };
 
+/** Where profiles, user-data, extensions and the trash live. */
 export type DataRootInfo = {
   path: string;
   /** False while the data still sits in the config dir. */

@@ -24,12 +24,8 @@ use flate2::Compression;
 use crate::cookies;
 use crate::logins;
 use crate::oscrypt::{self, LocalCrypt};
-use crate::portable::{PortableState, PORTABLE_FILE};
+use crate::portable::{PortableState, Record, PORTABLE_FILE};
 use crate::webdata;
-
-/// What the launcher knows about a profile (fingerprint, proxy), beside its data in a backup.
-/// Unpacking leaves it as a plain file in the profile folder, for the launcher to take out.
-pub const RECORD_FILE: &str = "shardx-profile.json";
 
 /// Relative-path prefixes excluded from snapshots (cache, transient state, and
 /// machine-bound files we reconstruct on restore).
@@ -118,12 +114,12 @@ pub fn pack(udd: &Path) -> Result<Vec<u8>> {
 /// [`pack`] that also carries the profile's raw os_crypt key (Windows only; elsewhere the same
 /// as `pack`), so a restore can give the destination the key the profile's data was sealed
 /// with. The bytes then hold a secret: only for a payload that is sealed before it is stored.
-/// `record` goes in as [`RECORD_FILE`].
-pub fn pack_with_os_crypt_key(udd: &Path, record: Option<&[u8]>) -> Result<Vec<u8>> {
+/// `record` travels in the portable state.
+pub fn pack_with_os_crypt_key(udd: &Path, record: Option<&str>) -> Result<Vec<u8>> {
     pack_inner(udd, true, record)
 }
 
-fn pack_inner(udd: &Path, with_os_crypt_key: bool, record: Option<&[u8]>) -> Result<Vec<u8>> {
+fn pack_inner(udd: &Path, with_os_crypt_key: bool, record: Option<&str>) -> Result<Vec<u8>> {
     // A missing dir would pack as an empty profile (and `LocalCrypt::open`
     // would mint a `Local State` in it) instead of failing.
     if !udd.is_dir() {
@@ -152,6 +148,7 @@ fn pack_inner(udd: &Path, with_os_crypt_key: bool, record: Option<&[u8]>) -> Res
         logins,
         web_secrets,
         os_crypt: with_os_crypt_key.then(|| crypt.portable_key()).flatten(),
+        record: record.map(|json| Record(json.into())),
     };
     // Wiped when dropped. Best-effort: the serializer may grow the buffer, and a freed
     // earlier allocation is not wiped.
@@ -165,18 +162,11 @@ fn pack_inner(udd: &Path, with_os_crypt_key: bool, record: Option<&[u8]>) -> Res
     tar.sparse(false);
 
     // Embed the portable plaintext state first.
-    let embedded = [
-        (PORTABLE_FILE, Some(&state_json[..])),
-        (RECORD_FILE, record),
-    ];
-    for (name, body) in embedded {
-        let Some(body) = body else { continue };
-        let mut header = tar::Header::new_gnu();
-        header.set_size(body.len() as u64);
-        header.set_mode(0o600);
-        header.set_cksum();
-        tar.append_data(&mut header, name, body)?;
-    }
+    let mut header = tar::Header::new_gnu();
+    header.set_size(state_json.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append_data(&mut header, PORTABLE_FILE, &state_json[..])?;
 
     add_dir(&mut tar, udd, udd)?;
     let gz = tar.into_inner()?;
@@ -191,8 +181,7 @@ fn add_dir(tar: &mut tar::Builder<GzEncoder<Vec<u8>>>, root: &Path, dir: &Path) 
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
-        // A record a restore left behind is not this profile's data.
-        if is_excluded(&rel) || rel.eq_ignore_ascii_case(RECORD_FILE) {
+        if is_excluded(&rel) {
             continue;
         }
         let meta = std::fs::symlink_metadata(&path)?;
@@ -919,7 +908,7 @@ mod tests {
             cookies: vec![],
             logins: vec![],
             web_secrets: vec![],
-            os_crypt: None,
+            ..Default::default()
         };
         let state_json = serde_json::to_vec(&state).unwrap();
         let mut ph = tar::Header::new_gnu();

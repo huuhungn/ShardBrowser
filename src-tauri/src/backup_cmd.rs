@@ -20,7 +20,6 @@
 
 use anyhow::{anyhow, Result as AnyResult};
 use serde::{Deserialize, Serialize};
-use shardx_core::snapshot::RECORD_FILE;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -34,14 +33,14 @@ struct Record {
     proxy: Option<proxy::ProxyEntry>,
 }
 
-pub(crate) fn record_of(profile_id: &str) -> AnyResult<Zeroizing<Vec<u8>>> {
+pub(crate) fn record_of(profile_id: &str) -> AnyResult<Zeroizing<String>> {
     let profile = profile::load_raw(profile_id)?;
     let proxy = match &profile.meta.proxy_id {
         Some(id) => proxy::get(id)?,
         None => None,
     };
     let record = Record { profile, proxy };
-    Ok(Zeroizing::new(serde_json::to_vec(&record)?))
+    Ok(Zeroizing::new(serde_json::to_string(&record)?))
 }
 
 /// Result of a completed backup, for display and for the user to record.
@@ -136,10 +135,8 @@ pub async fn profile_backup_restore(
     }
 
     tokio::task::spawn_blocking(move || {
-        let bytes = shardx_core::backup_file::restore(&src, &udd, &passphrase)?;
-        // This profile keeps its own fingerprint and proxy.
-        remove_record(&udd)?;
-        Ok(bytes)
+        // The record is not used: this profile keeps its own fingerprint and proxy.
+        Ok(shardx_core::backup_file::restore(&src, &udd, &passphrase)?.plaintext_bytes)
     })
     .await
     .map_err(|e| {
@@ -149,14 +146,6 @@ pub async fn profile_backup_restore(
         )
     })?
     .map_err(|e: anyhow::Error| format!("{e:#}"))
-}
-
-/// It holds a proxy login, so it does not stay in the browser's folder.
-fn remove_record(udd: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(udd.join(RECORD_FILE)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
 }
 
 /// Make a profile out of a backup: on another computer, or after the profile
@@ -185,28 +174,31 @@ pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
     // Keeps the data folder from being moved meanwhile.
     let _claim = profile::begin_profile_backup(&id)?;
     let udd = store::user_data_root()?.join(&id);
+    let mut added = None;
     let made = (|| {
-        shardx_core::backup_file::restore(src, &udd, passphrase)?;
-        let record = match std::fs::read(udd.join(RECORD_FILE)) {
-            Ok(bytes) => Zeroizing::new(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(anyhow!(errcode::code("profile.backupWithoutProfile")));
-            }
-            Err(e) => return Err(e.into()),
-        };
-        remove_record(&udd)?;
-        let Record { mut profile, proxy } = serde_json::from_slice(&record)?;
+        let record = shardx_core::backup_file::restore(src, &udd, passphrase)?
+            .record
+            .ok_or_else(|| anyhow!(errcode::code("profile.backupWithoutProfile")))?;
+        let Record { mut profile, proxy } = serde_json::from_str(&record.0)?;
         let _names =
             profile::begin_profile_creation(&errcode::code("profile.actionRestoreFromBackup"))?;
         if let Some(mut entry) = proxy {
             // Its id may be another proxy's here.
             entry.id.clear();
-            profile.meta.proxy_id = Some(proxy::upsert_dedup(entry)?.id);
+            let had = proxy::list()?;
+            let id = proxy::upsert_dedup(entry)?.id;
+            if !had.iter().any(|p| p.id == id) {
+                added = Some(id.clone());
+            }
+            profile.meta.proxy_id = Some(id);
         }
         profile::save_restored(profile, &id)
     })();
     if made.is_err() {
         let _ = std::fs::remove_dir_all(&udd);
+        if let Some(id) = added {
+            let _ = proxy::delete(&id);
+        }
     }
     made
 }
