@@ -1994,6 +1994,9 @@ async fn close_opened(
             .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
             .await?;
         wait_until_closed(profile_id, CLOSING_LIMIT).await;
+        if crate::process::Tracker::shared().is_closing(profile_id) {
+            eprintln!("[launcher] a browser opened for a run is still closing: {profile_id}");
+        }
     }
     Ok(())
 }
