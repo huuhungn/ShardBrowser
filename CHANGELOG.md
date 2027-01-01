@@ -11,7 +11,8 @@
   AdsPower's bulk create. It shows what every row would become, with its problems, and creates only
   the rows you keep. Name, folder, tags, notes, proxy, cookies and two-factor key are taken, and
   every profile gets a new fingerprint of its own. A row with a proxy that cannot be used is
-  refused, never created without a proxy. Proxies are not tested. The .xlsx columns follow
+  refused, never created without a proxy; in a file with proxies, a row without one starts
+  unticked. Proxies are not tested. The .xlsx columns follow
   AdsPower's documentation and were not checked with a real export; untick the example row of its
   template. Import from the clipboard is in the same dialog.
 - New: an automation can run over every profile of a folder or a tag, one after the other. Each

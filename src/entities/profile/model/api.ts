@@ -132,6 +132,8 @@ export type ProfileFileRow = {
   two_factor: boolean;
   errors: string[];
   warnings: string[];
+  /** Chosen from the start. */
+  ticked: boolean;
 };
 export type ProfileFilePreview = { digest: string; by_line: boolean; unused: string[]; rows: ProfileFileRow[] };
 export type ProfileFileReport = { created: number; failed: { row: number; name: string; error: string }[] };

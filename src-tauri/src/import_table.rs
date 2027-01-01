@@ -86,6 +86,10 @@ impl Field {
             }
         })
     }
+
+    fn is_proxy(self) -> bool {
+        matches!(self, Self::Proxy | Self::ProxyType | Self::ProxyPart)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -102,6 +106,8 @@ pub struct Record {
 pub struct Table {
     /// True when `Record::number` counts lines, not rows.
     pub by_line: bool,
+    /// True when it has a place for proxies, even an empty one.
+    pub has_proxies: bool,
     pub records: Vec<Record>,
 }
 
@@ -120,7 +126,12 @@ pub fn read(bytes: &[u8]) -> Result<Table> {
     }
     if !is_blocks(&text) {
         if let Some(separator) = separator(&text)? {
-            return table(delimited(&text, separator)?);
+            let (rows, cut_off) = delimited(&text, separator)?;
+            let mut table = table(rows)?;
+            if let (true, Some(last)) = (cut_off, table.records.last_mut()) {
+                last.problem = Some(code("profileImport.cookiesOpen"));
+            }
+            return Ok(table);
         }
     }
     blocks(&text)
@@ -141,8 +152,11 @@ fn is_blank(cells: &[String]) -> bool {
     cells.iter().all(|cell| cell.trim().is_empty())
 }
 
+/// The number of each row and its cells.
+type Rows = Vec<(usize, Vec<String>)>;
+
 /// Rows of cells under a row of titles.
-fn table(rows: Vec<(usize, Vec<String>)>) -> Result<Table> {
+fn table(rows: Rows) -> Result<Table> {
     let mut rows = rows.into_iter();
     let titles = rows
         .next()
@@ -164,7 +178,13 @@ fn table(rows: Vec<(usize, Vec<String>)>) -> Result<Table> {
                     continue;
                 }
                 match titles.get(at).map(|title| title.trim()) {
-                    Some(title) if !title.is_empty() => {
+                    Some(title) if !title.is_empty() && value == NO_RESULT => {
+                        record.problem = Some(code_with(
+                            "profileImport.formulaEmpty",
+                            &[("column", title)],
+                        ));
+                    }
+                    Some(title) if !title.is_empty() && title != NO_RESULT => {
                         record.fields.push((title.into(), value.into()));
                     }
                     // Usually a comma in a text without quotes: every cell
@@ -177,6 +197,7 @@ fn table(rows: Vec<(usize, Vec<String>)>) -> Result<Table> {
         .collect();
     Ok(Table {
         by_line: false,
+        has_proxies: titles.iter().any(|title| Field::of(title).is_proxy()),
         records,
     })
 }
@@ -191,8 +212,8 @@ fn separator(text: &str) -> Result<Option<char>> {
         let mut number = 1;
         let header = loop {
             match next_row(&mut chars, candidate, number)? {
-                Some(cells) if is_blank(&cells) => number += 1,
-                found => break found.unwrap_or_default(),
+                Some((cells, _)) if is_blank(&cells) => number += 1,
+                found => break found.unwrap_or_default().0,
             }
         };
         let known = header
@@ -206,35 +227,53 @@ fn separator(text: &str) -> Result<Option<char>> {
     Ok(best.1)
 }
 
-fn delimited(text: &str, separator: char) -> Result<Vec<(usize, Vec<String>)>> {
+/// The rows, and whether they end early: cookies without quotes around them run
+/// into the next columns and rows, and where they end is a guess.
+fn delimited(text: &str, separator: char) -> Result<(Rows, bool)> {
     let mut chars = text.chars().peekable();
     let mut rows = Vec::new();
     let mut number = 1;
-    while let Some(cells) = next_row(&mut chars, separator, number)? {
+    while let Some((mut cells, open)) = next_row(&mut chars, separator, number)? {
         if !is_blank(&cells) {
+            let open = open.filter(|_| !rows.is_empty());
+            cells.truncate(open.unwrap_or(cells.len()));
             rows.push((number, cells));
             // The titles are a row too.
             if rows.len() > MAX_ROWS + 1 {
                 return Err(too_many_rows());
             }
+            if open.is_some() {
+                return Ok((rows, true));
+            }
         }
         number += 1;
     }
-    Ok(rows)
+    Ok((rows, false))
+}
+
+/// Whether a cell is the start of JSON and not all of it; `[shop] A` is neither.
+fn opens_json(cell: &str) -> bool {
+    let cell = cell.trim();
+    let inside = cell.trim_start_matches(|c: char| matches!(c, '[' | '{') || c.is_whitespace());
+    inside.len() < cell.len()
+        && (inside.is_empty() || inside.starts_with('"'))
+        && serde_json::from_str::<serde::de::IgnoredAny>(cell).is_err()
 }
 
 /// One row as spreadsheets count them: a line break inside quotes stays in it.
+/// With it the first cell, if any, that has the start of JSON outside quotes.
 fn next_row(
     chars: &mut Peekable<Chars>,
     separator: char,
     number: usize,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<(Vec<String>, Option<usize>)>> {
     if chars.peek().is_none() {
         return Ok(None);
     }
     let mut cells = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
+    let mut had_quotes = Vec::new();
     while let Some(c) = chars.next() {
         if quoted {
             if c != '"' || chars.next_if_eq(&'"').is_some() {
@@ -244,6 +283,7 @@ fn next_row(
             }
         } else if c == '"' && cell.is_empty() {
             quoted = true;
+            had_quotes.push(cells.len());
         } else if c == separator {
             cells.push(std::mem::take(&mut cell));
             if cells.len() > MAX_COLUMNS {
@@ -265,7 +305,8 @@ fn next_row(
         bail!(at_row("profileImport.openQuote", number));
     }
     cells.push(cell);
-    Ok(Some(cells))
+    let open = (0..cells.len()).find(|at| !had_quotes.contains(at) && opens_json(&cells[*at]));
+    Ok(Some((cells, open)))
 }
 
 // ---- AdsPower text: blocks of `key=value` between lines of asterisks ----
@@ -285,17 +326,31 @@ fn key_value(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Asked before the header of a CSV is looked for: a first line such as
-/// `remark=a, proxy` has the title of a column in it.
+/// `remark=a, proxy`, or the words above the first block, may hold titles. In a
+/// CSV such a line is inside quotes, which open at the start of a cell.
 fn is_blocks(text: &str) -> bool {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let keyed = |line: &str| key_value(line).is_some_and(|(key, _)| Field::known(key).is_some());
-    lines.clone().next().is_some_and(keyed) || (lines.clone().any(is_separator) && lines.any(keyed))
+    let mut quoted = false;
+    text.lines().any(|line| {
+        let found =
+            !quoted && key_value(line.trim()).is_some_and(|(key, _)| Field::known(key).is_some());
+        let mut before = ',';
+        for c in line.chars() {
+            // A quote right after another is the second half of a `""`.
+            if c == '"' && (quoted || matches!(before, ',' | ';' | '\t' | '"')) {
+                quoted = !quoted;
+            }
+            before = c;
+        }
+        found
+    })
 }
 
 fn blocks(text: &str) -> Result<Table> {
     let mut records: Vec<Record> = Vec::new();
     let mut record = Record::default();
-    let mut any_key = false;
+    let (mut any_key, mut has_proxies) = (false, false);
+    // Brackets of the cookies above that are still open.
+    let mut open = 0;
     for (line, number) in text.lines().zip(1..) {
         let trimmed = line.trim();
         if is_separator(trimmed) {
@@ -312,7 +367,15 @@ fn blocks(text: &str) -> Result<Table> {
         let known = key.filter(|(key, _)| Field::known(key).is_some());
         any_key |= known.is_some();
         if let (None, Some((title, cookies))) = (known, record.fields.last_mut()) {
-            if Field::of(title) == Field::Cookies && goes_on(cookies, line) {
+            let json = cookies.starts_with(['[', '{']);
+            let more = if json {
+                open > 0
+            } else {
+                // One more line of a cookies.txt, which has seven fields.
+                line.matches('\t').count() >= 6 || line.starts_with('#')
+            };
+            if Field::of(title) == Field::Cookies && more {
+                open += brackets(line);
                 cookies.push('\n');
                 cookies.push_str(line);
                 if cookies.len() > MAX_CELL {
@@ -327,6 +390,8 @@ fn blocks(text: &str) -> Result<Table> {
                 bail!(at_row("profileImport.tooManyColumns", record.number))
             }
             Some((key, value)) if value.len() <= MAX_CELL => {
+                open = brackets(value);
+                has_proxies |= Field::of(key).is_proxy();
                 record.fields.push((key.trim().into(), value.trim().into()));
             }
             Some(_) => bail!(at_row("profileImport.cellTooLong", record.number)),
@@ -344,6 +409,7 @@ fn blocks(text: &str) -> Result<Table> {
     }
     Ok(Table {
         by_line: true,
+        has_proxies,
         records,
     })
 }
@@ -359,15 +425,21 @@ fn close_block(records: &mut Vec<Record>, mut record: Record) -> Result<()> {
     Ok(())
 }
 
-/// Whether `line` belongs to the cookies above it: JSON up to its last bracket,
-/// or one more line of a cookies.txt, which has seven fields.
-fn goes_on(cookies: &str, line: &str) -> bool {
-    let close = match cookies.trim_start().chars().next() {
-        Some('[') => ']',
-        Some('{') => '}',
-        _ => return line.matches('\t').count() >= 6 || line.starts_with('#'),
-    };
-    !cookies.trim_end().ends_with(close)
+/// Brackets a line of JSON opens, less those it closes. No text in JSON goes on
+/// over the end of its line.
+fn brackets(line: &str) -> i64 {
+    let (mut open, mut inside, mut escaped) = (0, false, false);
+    for c in line.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = inside,
+            '"' => inside = !inside,
+            '[' | '{' if !inside => open += 1,
+            ']' | '}' if !inside => open -= 1,
+            _ => {}
+        }
+    }
+    open
 }
 
 // ---- Excel ----
@@ -375,12 +447,16 @@ fn goes_on(cookies: &str, line: &str) -> bool {
 type Xml<'a> = quick_xml::Reader<&'a [u8]>;
 type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 
+/// Stands for the result of a formula that the file does not have. No text in
+/// XML can hold this character.
+const NO_RESULT: &str = "\0";
+
 fn bad_excel() -> anyhow::Error {
     anyhow!(code("profileImport.badExcel"))
 }
 
 /// Rows of the first sheet that shows.
-fn xlsx(bytes: &[u8]) -> Result<Vec<(usize, Vec<String>)>> {
+fn xlsx(bytes: &[u8]) -> Result<Rows> {
     let mut zip = Zip::new(Cursor::new(bytes)).map_err(|_| bad_excel())?;
     let workbook = part(&mut zip, "xl/workbook.xml")?.ok_or_else(bad_excel)?;
     let links = part(&mut zip, "xl/_rels/workbook.xml.rels")?.unwrap_or_default();
@@ -522,7 +598,7 @@ fn row_number(row: &quick_xml::events::BytesStart, before: usize) -> usize {
         .unwrap_or(before + 1)
 }
 
-fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>> {
+fn sheet_rows(xml: &str, shared: &[String]) -> Result<Rows> {
     use quick_xml::events::Event;
     let mut xml = Xml::from_str(xml);
     let mut rows = Vec::new();
@@ -530,6 +606,7 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
     let (mut at, mut next, mut kind) = (0, 0, String::new());
     let mut text = String::new();
     let (mut inside, mut phonetic) = (false, false);
+    let (mut formula, mut result) = (false, false);
     let mut unpacked = 0;
     loop {
         match next_event(&mut xml)? {
@@ -543,8 +620,10 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
                     next = at + 1;
                     kind = attribute(&e, "t").unwrap_or_default();
                     text.clear();
+                    (formula, result) = (false, false);
                 }
-                "v" | "t" => inside = !phonetic,
+                "f" => formula = true,
+                "v" | "t" => (inside, result) = (!phonetic, true),
                 "rPh" => phonetic = true,
                 _ => {}
             },
@@ -559,6 +638,10 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
                             .ok()
                             .and_then(|at| shared.get(at))
                             .ok_or_else(bad_excel)?,
+                        // Excel marks a result that is an empty text as one.
+                        _ if formula && text.trim().is_empty() && !(result && kind == "str") => {
+                            NO_RESULT
+                        }
                         _ => &text,
                     };
                     unpacked += value.len();
@@ -588,6 +671,8 @@ fn sheet_rows(xml: &str, shared: &[String]) -> Result<Vec<(usize, Vec<String>)>>
                 }
                 _ => {}
             },
+            Event::Empty(e) if e.local_name().as_ref() == "f" => formula = true,
+            Event::Empty(e) if e.local_name().as_ref() == "v" => result = true,
             // `<c/>` has no value, but the next cell stands after it.
             Event::Empty(e) if e.local_name().as_ref() == "c" => {
                 next = attribute(&e, "r").and_then(|r| column(&r)).unwrap_or(next) + 1;
@@ -737,6 +822,8 @@ pub(crate) mod tests {
             format!("remark=a{many}\nproxy=203.0.113.1:80\n"),
             "remark=a, proxy, name\nproxy=203.0.113.1:80\n".into(),
             "Fill in name, proxy, remark\n******\nremark=a\nproxy=203.0.113.1:80\n".into(),
+            "Fill in name, proxy, remark\nremark=a\nproxy=203.0.113.1:80\n".into(),
+            "Fill in name, proxy\nor remark\nremark=a\nproxy=203.0.113.1:80\n".into(),
         ] {
             let read = read(text.as_bytes()).unwrap();
             assert!(read.by_line, "{text}");
@@ -744,8 +831,14 @@ pub(crate) mod tests {
             assert_eq!(last.fields[1].0, "proxy");
         }
         // A note of a CSV may look like one of its lines.
-        let note = read(b"name,notes\nA,\"x\npassword=1\"\n").unwrap();
-        assert!(!note.by_line);
+        for note in [
+            "username=x\npassword=1\nip=2",
+            "a \"\"b\"\", c\n******\npassword=example",
+        ] {
+            let read = read(format!("name,notes,proxy\nA,\"{note}\",\n").as_bytes()).unwrap();
+            assert!(!read.by_line, "{note}");
+            assert_eq!(read.records.len(), 1);
+        }
     }
 
     #[test]
@@ -798,6 +891,10 @@ pub(crate) mod tests {
         assert!(described.problem.unwrap().contains("badLine|line=1"));
         let open = read("cookie=[{\nproxy=203.0.113.1:80\n");
         assert_eq!(open.fields[1].0, "proxy");
+        let whole = "{\n \"cookies\": [\n  {\n   \"value\": \"}]\\\"\"\n  }\n ]\n}";
+        let pretty = read(&format!("cookie={whole}\nname=A\n"));
+        assert_eq!(pretty.problem, None);
+        assert_eq!(pretty.fields[0].1, whole);
         let row = ".example.com\tTRUE\t/\tTRUE\t0\ta\t1";
         let tab = read(&format!("cookie={row}\nproxy:\t203.0.113.1:80\n"));
         assert!(tab.problem.unwrap().contains("badLine|line=2"));
@@ -830,6 +927,31 @@ b</t></is></c></row>
                 (7, vec![("name", "42")]),
             ]
         );
+    }
+
+    /// Spreadsheet libraries write formulas and leave the results to Excel.
+    #[test]
+    fn a_formula_without_a_result_is_a_problem_of_its_row() {
+        let sheet = |cell: &str| {
+            let rows = format!(
+                r#"<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row><row><c><v>1</v></c>{cell}</row>"#
+            );
+            let shared = "<si><t>name</t></si><si><t>proxy</t></si>";
+            read(&workbook(shared, &rows)).unwrap().records.remove(0)
+        };
+        let formula = r#"<f>"http://203.0.113.1:80"</f>"#;
+        for cell in [
+            format!("<c>{formula}<v/></c>"),
+            format!("<c>{formula}<v></v></c>"),
+            format!("<c t=\"str\">{formula}</c>"),
+            "<c><f t=\"shared\" si=\"0\"/></c>".into(),
+        ] {
+            let problem = sheet(&cell).problem.unwrap_or_default();
+            assert!(problem.contains("formulaEmpty|column=proxy"), "{cell}");
+        }
+        // Excel did work this one out: to an empty text.
+        let blank = sheet("<c t=\"str\"><f>IF(A2=1,\"\",A2)</f><v></v></c>");
+        assert_eq!((blank.problem, blank.fields.len()), (None, 1));
     }
 
     #[test]

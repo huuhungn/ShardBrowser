@@ -26,7 +26,8 @@ test("a file is previewed with its problems and only the ticked rows are created
   await dialog.getByLabel("Only rows with problems (3)").check();
   await expect(row("Shop One")).toHaveCount(0);
   await dialog.getByLabel("Only rows with problems (3)").uncheck();
-  await dialog.getByLabel("Create Shop Two (row 3)").uncheck();
+  await expect(row("Shop Two")).toContainText("would use your real IP");
+  await expect(dialog.getByLabel("Create Shop Two (row 3)")).not.toBeChecked();
   expect(await html(page, "file-rows")).toBeNull();
 
   await dialog.getByRole("button", { name: "Create 2 profiles" }).click();
@@ -49,6 +50,7 @@ test("a thousand rows are paged and ticked together", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("row")).toHaveCount(51);
   await expect(dialog.getByText("Page 1 of 20 · 1000 profiles")).toBeVisible();
+  await dialog.getByLabel("998 of 999 selected").check();
   await dialog.getByLabel("999 of 999 selected").uncheck();
   await expect(dialog.getByRole("button", { name: "Create 0 profiles" })).toBeDisabled();
   await dialog.getByLabel("Create Shop One (row 2)").check();

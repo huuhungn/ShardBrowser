@@ -587,12 +587,12 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "profile_file_preview": {
       const row = (n: number, name: string, more = {}) => ({
         row: n, name, folder: "", tags: [], notes: "", proxy: null, cookies: 0, two_factor: false,
-        errors: [], warnings: [], ...more,
+        errors: [], warnings: [], ticked: true, ...more,
       });
       const rows = [
         row(2, "Shop One", { folder: "QA", tags: ["shop"], notes: "first", proxy: "http://203.0.113.1:80", cookies: 2, two_factor: true }),
-        row(3, "Shop Two", { warnings: ["[[shardx:profileImport.cookiesUnreadable]]"] }),
-        row(4, "A very long profile name ".repeat(5).trim(), { errors: ["[[shardx:profileImport.proxyTypeUnsupported]]"] }),
+        row(3, "Shop Two", { ticked: false, warnings: ["[[shardx:profileImport.cookiesUnreadable]]", "[[shardx:profileImport.realIp]]"] }),
+        row(4, "A very long profile name ".repeat(5).trim(), { ticked: false, errors: ["[[shardx:profileImport.proxyTypeUnsupported]]"] }),
         row(5, "Shop Four", { proxy: "socks5://203.0.113.4:1080", warnings: ["[[shardx:profileImport.proxyTypeTaken|type=SOCKS5]]"] }),
       ];
       while (scenario === "profile-file-large" && rows.length < 1000) rows.push(row(rows.length + 2, `Row ${rows.length + 2}`));

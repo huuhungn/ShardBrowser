@@ -40,6 +40,8 @@ pub struct PreviewRow {
     errors: Vec<String>,
     /// The row is created, but not quite as written.
     warnings: Vec<String>,
+    /// To be created unless the operator says otherwise.
+    ticked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,7 +74,9 @@ enum Hint {
     None,
     /// Where to leave from: a country, or the id of a saved proxy.
     Exit,
-    /// An address, or a part of one.
+    /// A host or a port in a column of its own.
+    Part,
+    /// A whole address in a cell that is not read for one.
     Address,
 }
 
@@ -133,6 +137,8 @@ pub fn preview(path: &Path) -> Result<Preview> {
                 proxy: row.proxy.as_ref().map(without_login),
                 cookies: row.cookies.len(),
                 two_factor: row.two_factor.is_some(),
+                ticked: row.errors.is_empty()
+                    && !row.warnings.contains(&code("profileImport.realIp")),
                 errors: row.errors,
                 warnings: row.warnings,
             })
@@ -168,7 +174,7 @@ fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
     let mut rows: Vec<Row> = table
         .records
         .iter()
-        .map(|record| read_record(record, table.by_line, &mut spelling, &mut unused))
+        .map(|record| read_record(record, table, &mut spelling, &mut unused))
         .collect();
 
     for row in rows.iter_mut().filter(|row| !row.name.is_empty()) {
@@ -212,7 +218,7 @@ fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
 
 fn read_record(
     record: &Record,
-    by_line: bool,
+    table: &Table,
     spelling: &mut HashMap<String, String>,
     unused: &mut BTreeSet<String>,
 ) -> Row {
@@ -221,6 +227,7 @@ fn read_record(
         errors: record.problem.iter().cloned().collect(),
         ..Default::default()
     };
+    let by_line = table.by_line;
     let (mut kind, mut address, mut key) = ("", "", "");
     let mut hint = Hint::None;
     let mut unknown = false;
@@ -239,9 +246,19 @@ fn read_record(
                 _ => Field::Unused,
             };
         }
-        if matches!(field, Field::Unknown | Field::ExitHint) && holds_proxy(value) {
-            field = Field::ProxyPart;
+        // The pages to open at the start may well have a port.
+        let pages = title.eq_ignore_ascii_case("tab");
+        let found = match field {
+            Field::Proxy | Field::Cookies => Hint::None,
+            _ if !pages && holds_proxy(value) => Hint::Address,
+            Field::ProxyPart if is_host_or_port(value) => Hint::Part,
+            Field::ProxyPart | Field::ExitHint => Hint::Exit,
+            _ => Hint::None,
+        };
+        if found > hint {
+            hint = found;
         }
+        unknown |= by_line && Field::of(title) == Field::Unknown;
         match field {
             Field::Name => row.name = value.clone(),
             Field::Folder => row.folder = value.replace(char::is_control, " "),
@@ -290,19 +307,9 @@ fn read_record(
             },
             Field::TwoFactor => key = value,
             // In a text this may be a secret that lost its key.
-            Field::Unknown if by_line => unknown = true,
+            Field::Unknown if by_line => {}
             Field::ExitHint | Field::ProxyPart | Field::Unused | Field::Unknown => {
-                let found = match field {
-                    Field::ProxyPart => Hint::Address,
-                    Field::ExitHint => Hint::Exit,
-                    _ => Hint::None,
-                };
-                if found > hint {
-                    hint = found;
-                }
-                if !by_line || Field::of(title) != Field::Unknown {
-                    unused.insert(title.chars().take(40).collect());
-                }
+                unused.insert(title.chars().take(40).collect());
             }
         }
     }
@@ -311,10 +318,24 @@ fn read_record(
     }
     match read_proxy(kind, address, hint) {
         Ok((proxy, warning)) => {
+            // It may be out of step with its titles in a way nobody sees here.
+            if proxy.is_none() && !says_no_proxy(kind) && table.has_proxies && row.errors.is_empty()
+            {
+                row.warnings.push(code("profileImport.realIp"));
+            }
             row.proxy = proxy;
             row.warnings.extend(warning);
         }
-        Err(error) => row.errors.push(error),
+        Err(error) => {
+            row.errors.push(error);
+            // The login of the proxy is in one of these.
+            if hint == Hint::Address {
+                row.name.clear();
+                row.folder.clear();
+                row.tags.clear();
+                row.notes.clear();
+            }
+        }
     }
     if !key.is_empty() {
         if two_factor::is_secret(key) {
@@ -338,11 +359,76 @@ fn parse_proxy(text: &str, default: ProxyKind) -> Option<ProxyEntry> {
     })
 }
 
-/// Whether a text nobody asked for is a proxy, and not a time such as `14:30`.
+/// Whether a text has something in it that looks like the address of a proxy,
+/// also one we could not use: `host:port` with a real host, or any name where
+/// only a host can be. Not a time, and not a page without a port.
 fn holds_proxy(text: &str) -> bool {
-    parse_proxy(text, ProxyKind::Http).is_some_and(|proxy| {
-        proxy.host.contains(['.', ':']) || proxy.host == "localhost" || !proxy.password.is_empty()
+    let in_host = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    text.match_indices(':').any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + 1..]);
+        if after.starts_with("//") {
+            let scheme = before
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            return scheme.starts_with("socks") || scheme == "ssh";
+        }
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (port, rest) = after.split_at(digits);
+        if digits < 2 || !port.parse::<u16>().is_ok_and(|port| port > 0) {
+            return false;
+        }
+        if rest.starts_with(char::is_alphanumeric) {
+            return false;
+        }
+        if let Some(inside) = before.strip_suffix(']') {
+            // No IPv6 address is longer.
+            let length = inside.bytes().rev().take(46).position(|b| b == b'[');
+            return length.is_some_and(|length| {
+                inside[inside.len() - length..]
+                    .parse::<std::net::Ipv6Addr>()
+                    .is_ok()
+            });
+        }
+        let host = &before[before.trim_end_matches(in_host).len()..];
+        if host.parse::<std::net::Ipv4Addr>().is_ok() || host.eq_ignore_ascii_case("localhost") {
+            return true;
+        }
+        if !host.contains(char::is_alphabetic) {
+            return false;
+        }
+        let lead = &before[..before.len() - host.len()];
+        let ending = host.rsplit_once('.').map_or("", |(_, ending)| ending);
+        let login = rest.strip_prefix(':').and_then(|rest| rest.split_once(':'));
+        lead.ends_with('@')
+            || lead.ends_with("://")
+            || (ending.chars().count() > 1 && ending.chars().all(char::is_alphabetic))
+            || login.is_some_and(|(user, pass)| {
+                !user.contains(char::is_whitespace)
+                    && !pass.is_empty()
+                    && !pass.starts_with(char::is_whitespace)
+            })
     })
+}
+
+/// What a column named after a part of a proxy holds when it is one; `EU 3`
+/// under "Server" is not.
+fn is_host_or_port(text: &str) -> bool {
+    text.parse::<u16>().is_ok()
+        || text.parse::<std::net::IpAddr>().is_ok()
+        || (text.contains('.') && !text.contains(char::is_whitespace))
+}
+
+fn plain(kind: &str) -> String {
+    kind.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn says_no_proxy(kind: &str) -> bool {
+    matches!(plain(kind).as_str(), "noproxy" | "none" | "direct")
 }
 
 /// The proxy of a row and what had to be assumed about it, or why the row
@@ -352,11 +438,8 @@ fn read_proxy(
     address: &str,
     hint: Hint,
 ) -> Result<(Option<ProxyEntry>, Option<String>), String> {
-    let kind: String = kind
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
+    let no_proxy = says_no_proxy(kind);
+    let kind = plain(kind);
     // ":::" is a template with nothing filled in.
     let address = if address.chars().all(|c| c == ':') {
         ""
@@ -365,10 +448,8 @@ fn read_proxy(
     };
     let wanted = match kind.as_str() {
         // An export may still name the last exit of such a profile.
-        "noproxy" | "none" | "direct" if address.is_empty() && hint != Hint::Address => {
-            return Ok((None, None))
-        }
-        "noproxy" | "none" | "direct" => return Err(code("profileImport.proxyContradicts")),
+        _ if no_proxy && address.is_empty() && hint < Hint::Part => return Ok((None, None)),
+        _ if no_proxy => return Err(code("profileImport.proxyContradicts")),
         "" if address.is_empty() && hint == Hint::None => return Ok((None, None)),
         "http" => Some(ProxyKind::Http),
         "https" => Some(ProxyKind::Https),
@@ -382,7 +463,11 @@ fn read_proxy(
         _ => None,
     };
     if address.is_empty() {
-        return Err(code("profileImport.proxyMissing"));
+        return Err(code(if hint == Hint::Address {
+            "profileImport.proxyElsewhere"
+        } else {
+            "profileImport.proxyMissing"
+        }));
     }
     let read = |default: ProxyKind| parse_proxy(address, default);
     let (Some(proxy), Some(as_http)) = (
@@ -478,16 +563,21 @@ fn save(
 ) -> Result<()> {
     let proxy = row.proxy.clone().map(proxy::upsert_dedup).transpose()?;
     let proxy_id = proxy.map(|proxy| proxy.id);
+    // When the keys cannot be read, none is added and none can be removed.
+    let may_add_key = row.two_factor.is_some() && two_factor::profiles().is_ok();
     let Err(error) = write(row, id, template, window, proxy_id.clone()) else {
         return Ok(());
     };
     let removed = profile::remove(id);
-    // Fails only when the keys cannot be read, and then none was added.
-    let _ = two_factor::remove(id);
+    let key_removed = if may_add_key {
+        two_factor::remove(id)
+    } else {
+        Ok(())
+    };
     // An entry that kept the id drawn for this row was not there before it.
     let added = proxy_id.filter(|id| row.proxy.as_ref().is_some_and(|new| new.id == *id));
     let proxy_removed = added.map_or(Ok(()), |id| proxy::delete(&id));
-    if let Err(left) = removed.and(proxy_removed) {
+    if let Err(left) = removed.and(key_removed).and(proxy_removed) {
         eprintln!("[profile-import] {id} failed: {error:#}; and is left behind: {left:#}");
         bail!(code("profileImport.rowLeftBehind"));
     }
@@ -692,17 +782,28 @@ mod tests {
                     none(),
                     some(&["profileImport.cookiesSkipped|n=1"])
                 ),
-                (3, "TAKEN", some(&["profile.nameTaken|name=TAKEN"]), none()),
+                (
+                    3,
+                    "TAKEN",
+                    some(&["profile.nameTaken|name=TAKEN"]),
+                    some(&["profileImport.realIp"])
+                ),
                 (
                     4,
                     "shop",
                     some(&["profileImport.nameRepeated|row=2"]),
                     some(&[
                         "profileImport.cookiesUnreadable",
+                        "profileImport.realIp",
                         "profileImport.badTwoFactor"
                     ]),
                 ),
-                (5, "Profile 1", none(), some(&["profileImport.nameGiven"])),
+                (
+                    5,
+                    "Profile 1",
+                    none(),
+                    some(&["profileImport.realIp", "profileImport.nameGiven"])
+                ),
                 (
                     6,
                     "a/b",
@@ -714,7 +815,7 @@ mod tests {
                 ),
                 // Refused for its proxy, so the next row may have the name.
                 (7, "Later", some(&["profileImport.proxyMissing"]), none()),
-                (8, "Later", none(), none()),
+                (8, "Later", none(), some(&["profileImport.realIp"])),
             ]
         );
         let first = &preview.rows[0];
@@ -745,13 +846,14 @@ mod tests {
         let root = Root::new();
         let long = format!("203.0.113.1:80:u:{}", "p".repeat(2048));
         for (titles, cells, expected) in [
-            ("ip:port", "203.0.113.1:80", "proxyMissing"),
+            ("ip:port", "203.0.113.1:80", "proxyElsewhere"),
             ("server", "203.0.113.1", "proxyMissing"),
             ("hostname", "gate.example.com", "proxyMissing"),
             ("IP address", "203.0.113.1", "proxyMissing"),
-            ("exit", "203.0.113.1:80", "proxyMissing"),
-            ("exit", "gate:80:user:pass", "proxyMissing"),
-            ("exit", "socks5://gate.example.com:80", "proxyMissing"),
+            ("exit", "203.0.113.1:80", "proxyElsewhere"),
+            ("exit", "gate:80:user:pass", "proxyElsewhere"),
+            ("exit", "socks5://gate.example.com:80", "proxyElsewhere"),
+            ("server", "EU 3", "proxyMissing"),
             (
                 "proxytype,host,port",
                 "noproxy,203.0.113.1,80",
@@ -785,10 +887,123 @@ mod tests {
             ("created", "2026-01-01 14:30"),
             ("tab", "https://example.com:8443"),
             ("proxytype,ip,countrycode", "noproxy,203.0.113.1,us"),
+            ("proxytype,server", "noproxy,EU 3"),
         ] {
             let row = first_row(&root, &format!("name,{titles}\nA,{cells}\n"));
             assert!(row.errors.is_empty(), "{titles}: {:?}", row.errors);
         }
+    }
+
+    #[test]
+    fn a_row_out_of_step_with_its_titles_never_takes_the_real_ip() {
+        let root = Root::new();
+        let mut wrong = Vec::new();
+        for body in [
+            "name,tags,folder,proxy,notes\nA,vip,new,,203.0.113.1:80:u:hidden,\n",
+            "name,tags,folder,proxy,notes\nA, \"vip,new\",,203.0.113.1:80:u:hidden,\n",
+            "name;cookie;notes;proxy;folder\nA;a=1; b=2;;203.0.113.1:80:u:hidden;\n",
+            "name,folder\nA,u:hidden@gate.example.com:80\n",
+            "name,password\nA,203.0.113.1:80:u:hidden\n",
+            "folder,name\nA,203.0.113.1:80:u:hidden\n",
+        ] {
+            let row = first_row(&root, body);
+            let shown = serde_json::to_string(&row).unwrap();
+            if row.errors != [code("profileImport.proxyElsewhere")] || shown.contains("hidden") {
+                wrong.push(format!("{body:?}: {shown}"));
+            }
+        }
+        for address in [
+            "socks4://203.0.113.1:1080".to_string(),
+            "socks5://gate".into(),
+            "203.0.113.1:80-90".into(),
+            "203.0.113.1:80 203.0.113.2:80".into(),
+            "old [2001:db8::1]:80:u:p".into(),
+            "curl -x http://gate:8080 example.com".into(),
+            format!("{} 203.0.113.1:80", "x".repeat(3000)),
+        ] {
+            let row = first_row(&root, &format!("name,notes\nA,{address}\n"));
+            if row.errors != [code("profileImport.proxyElsewhere")] {
+                wrong.push(format!("{address:.30}: {:?}", row.errors));
+            }
+        }
+        for note in [
+            "call at 10:30",
+            "open 9.30:11.00, 10:30-12:45",
+            "https://shop.example.com/a?b=1",
+            "2026-01-01T10:30:15",
+            "ratio 16:9; version 1.2.3:45",
+            "meet @10:30",
+            "ops@example.com",
+            "last ip 203.0.113.1",
+            "00:11:22:33:44:55",
+        ] {
+            let row = first_row(&root, &format!("name,notes\nA,\"{note}\"\n"));
+            if !row.errors.is_empty() {
+                wrong.push(format!("{note}: {:?}", row.errors));
+            }
+        }
+        // With its own proxy a row may say what it likes.
+        let row = first_row(
+            &root,
+            "name,proxy,notes\nA,http://203.0.113.1:80,was 203.0.113.2:80\n",
+        );
+        assert!(row.errors.is_empty() && row.notes.contains("203.0.113.2"));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_row_without_a_proxy_in_a_file_with_proxies_waits_for_a_tick() {
+        let root = Root::new();
+        let ticked = |body: &str| {
+            let preview = preview(&root.file(body)).unwrap();
+            let real_ip = code("profileImport.realIp");
+            preview
+                .rows
+                .iter()
+                .map(|row| {
+                    let sent = serde_json::to_value(row).unwrap();
+                    (sent["ticked"] == true, row.warnings.contains(&real_ip))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ticked("name,proxytype,proxy\nA,,203.0.113.1:80\nB,,\nC,noproxy,\nD,ssh,\n"),
+            [(true, false), (false, true), (true, false), (false, false)]
+        );
+        assert_eq!(ticked("name,proxy\nA,\n"), [(false, true)]);
+        assert_eq!(ticked("name=A\nproxy=\n"), [(false, true)]);
+        assert_eq!(ticked("name\nA\n"), [(true, false)]);
+    }
+
+    #[test]
+    fn lines_of_a_cookie_without_quotes_are_not_profiles() {
+        let root = Root::new();
+        let cookie = "[\n  {\n    \"name\": \"a\",\n    \"value\": \"hidden\",\n  }\n]";
+        for body in [
+            format!("name,cookie,notes\nFirst,,\nA,{cookie},x\nB,,\n"),
+            // Out of step as well.
+            format!("name,tags,cookie,notes\nFirst,,,\nA,vip,new,{cookie}\nB,,,\n"),
+        ] {
+            let preview = preview(&root.file(body)).unwrap();
+            assert!(preview.rows[0].errors.is_empty());
+            assert_eq!(preview.rows.len(), 2, "nothing below is read");
+            assert_eq!(preview.rows[1].errors, [code("profileImport.cookiesOpen")]);
+            assert!(!serde_json::to_string(&preview).unwrap().contains("hidden"));
+        }
+        // Cut off by Excel, but inside its quotes: the next row is whole.
+        let cut = preview(&root.file("name,cookie\nA,\"[{\"\"name\"\"\"\nB,\n")).unwrap();
+        assert!(!cut.rows[0].errors.is_empty() && cut.rows[1].errors.is_empty());
+    }
+
+    #[test]
+    fn a_proxy_beside_the_one_of_a_text_profile_is_mentioned() {
+        let root = Root::new();
+        let row = first_row(
+            &root,
+            "name=A\nproxy=http://203.0.113.1:80\nexit=203.0.113.2:80\n",
+        );
+        assert!(row.proxy.is_some());
+        assert_eq!(row.warnings, [code("profileImport.unknownField")]);
     }
 
     #[test]
@@ -797,9 +1012,9 @@ mod tests {
         let spilled = "name,cookie,notes,folder\n\
                        A,[{\"name\":\"a\",\"value\":\"hidden-1\",\"domain\":\"example.com\"}]\n";
         let swallowed = "name=A\ncookie=[\nproxy: 203.0.113.1:80\n";
-        for body in [spilled, swallowed] {
+        for (body, error) in [(spilled, "cookiesOpen"), (swallowed, "cookiesBroken")] {
             let row = first_row(&root, body);
-            assert!(row.errors.contains(&code("profileImport.cookiesBroken")));
+            assert_eq!(row.errors, [code(&format!("profileImport.{error}"))]);
             assert_eq!(row.name, "A");
             assert!(!serde_json::to_string(&row).unwrap().contains("hidden"));
         }

@@ -47,7 +47,7 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
       setReading(true);
       const preview = await profileFilePreview(path);
       setFile({ path, preview });
-      setChosen(new Set(preview.rows.filter((r) => !r.errors.length).map((r) => r.row)));
+      setChosen(new Set(preview.rows.filter((r) => r.ticked).map((r) => r.row)));
       setOnlyProblems(false);
       setPage(1);
     } catch (e) { toast.err(safeUiError(e)); } finally { setReading(false); }
