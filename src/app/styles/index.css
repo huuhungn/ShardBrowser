@@ -51,8 +51,8 @@
     color-scheme: light;
   }
   /* The kit has one pale pink for both themes, which glares behind a Stop button in the dark.
-     The same red, as the green and blue tints of the dark theme are made. */
-  :root[data-theme="dark"] {
+     Only for buttons: the kit's alerts put dark text on the same pink. */
+  :root[data-theme="dark"] button {
     --color-error-weak: color-mix(in srgb, var(--color-error-base) 10%, transparent);
     --color-error-soft: color-mix(in srgb, var(--color-error-base) 20%, transparent);
   }
