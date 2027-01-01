@@ -219,6 +219,9 @@ iframes, web workers, developer tools and headless mode.
 * **Folder bookmarks:** a site linked to a folder appears in the bookmarks
   bar of every profile in it. ShardX rewrites its own `ShardX` folder on each
   launch without changing the user's bookmarks.
+* **Live view (Windows):** a picture of every running profile's window on
+  the Browsers page, drawn by Windows so a page cannot notice; click one to
+  bring its window to the front
 * **Per-profile window icon:** each profile gets a platform-specific badge
   with its name. macOS uses a squircle and shadow, Windows uses a full-bleed
   design and Linux uses an Adwaita-style icon with an outline. The badge uses

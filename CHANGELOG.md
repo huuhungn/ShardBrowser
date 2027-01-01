@@ -11,6 +11,9 @@
   screen of a profile resets it. Starts for automation keep the size of the profile.
 - Fixed: the Stop button glared in pale pink in the dark theme, and the Profiles column of the proxy
   list cut its own title.
+- New, on Windows: Browsers has a Live view with a picture of every running profile, refreshed every
+  two seconds. Click one to bring its window to the front, or stop it from there. Windows draws the
+  pictures, so pages cannot notice, and they are never saved or offered by the API or MCP.
 
 ## v2.20.1
 

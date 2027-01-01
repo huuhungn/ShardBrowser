@@ -1,12 +1,14 @@
-import { useEffect } from "react";
-import { Button } from "@proxyshard/shardx-ui-kit";
+import { useEffect, useState } from "react";
+import { Button, SegmentControl } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
+import { HOST_OS } from "../../shared/lib/utils";
 import { useProfile } from "../../entities/profile";
 import { BrowsersMetrics } from "../../widgets/ProfileTable/BrowsersMetrics";
 import { FolderTabs } from "../../widgets/ProfileTable/FolderTabs";
 import { ProfileToolbar } from "../../widgets/ProfileTable/ProfileToolbar";
 import { ProfileTable } from "../../widgets/ProfileTable/ProfileTable";
+import { LiveWall } from "../../widgets/LiveWall/LiveWall";
 import {
   BulkActionsBar,
   ProfileTemplatePicker,
@@ -27,6 +29,7 @@ export function BrowsersPage() {
   const error = useProfile((s) => s.error);
 
   const t = useT();
+  const [view, setView] = useState<"list" | "live">("list");
 
   useEffect(() => { init(); }, [init]);
   // Poll real child-process status (anchors the uptime clock, refreshes totals).
@@ -44,7 +47,19 @@ export function BrowsersPage() {
         {/* The selection bar shares the title row, which has room for it at
             minWidth 1024, so selecting a profile does not push the table down. */}
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h1 className="m-0 text-title-h5 text-text-strong-950">{t("browsers.title")}</h1>
+          <div className="flex items-center gap-4">
+            <h1 className="m-0 text-title-h5 text-text-strong-950">{t("browsers.title")}</h1>
+            {/* Only Windows can draw another program's window. */}
+            {HOST_OS === "Windows" && (
+              <SegmentControl
+                size="small"
+                className="w-auto"
+                value={view}
+                items={[{ value: "list", label: t("live.list") }, { value: "live", label: t("live.live") }]}
+                onChange={(v) => setView(v as "list" | "live")}
+              />
+            )}
+          </div>
           <BulkActionsBar />
         </div>
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -71,7 +86,9 @@ export function BrowsersPage() {
         </div>
       )}
 
-      {status === "ready" && <ProfileTable />}
+      {status === "ready" && (view === "live"
+        ? <LiveWall onShowList={() => setView("list")} />
+        : <ProfileTable />)}
 
       <ProfileTemplatePicker />
       <ProfileFolderModal />
