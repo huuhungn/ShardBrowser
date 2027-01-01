@@ -135,9 +135,9 @@ export type ProfileFileRow = {
   /** Chosen from the start. */
   ticked: boolean;
 };
-export type ProfileFilePreview = { digest: string; by_line: boolean; unused: string[]; rows: ProfileFileRow[] };
+export type ProfileFilePreview = { digest: string; unused: string[]; rows: ProfileFileRow[] };
 export type ProfileFileReport = { created: number; failed: { row: number; name: string; error: string }[] };
-/// Reads a CSV or AdsPower file; writes nothing.
+/// Reads a CSV; writes nothing.
 export const profileFilePreview = (path: string) => invoke<ProfileFilePreview>("profile_file_preview", { path });
 export const profileFileImport = (path: string, digest: string, rows: number[]) =>
   invoke<ProfileFileReport>("profile_file_import", { path, digest, rows });

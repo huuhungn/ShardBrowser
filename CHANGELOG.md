@@ -12,6 +12,9 @@
   network voices of Chrome that are missing. Bundled fingerprints were not affected.
 - Fixed: for a Windows, macOS or Linux profile, the voices shown for the last launch are now those a
   page sees.
+- Removed: Import on the Browsers page no longer reads the .txt and .xlsx files of AdsPower's bulk
+  create, nor knows its column names `fakey` (use `2fa`), `tab`, `accid`, `serialnumber` and
+  `ipchecker` in a CSV. Save an Excel table as CSV UTF-8 first. The clipboard works as before.
 
 ## v2.20.0
 

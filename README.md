@@ -184,7 +184,7 @@ iframes, web workers, developer tools and headless mode.
 
 * **Profile workspace:** per-profile `user-data-dir`, persistent
   Chrome sessions ("Continue where you left off" without the
-  crash-restore bubble), bulk import (CSV, AdsPower files), folder / tag organization, pin
+  crash-restore bubble), bulk import (CSV), folder / tag organization, pin
   to top, clone.
 * **Fingerprint library:** 170 starter profiles shipped via CDN
   (31 mac-arm64 / 120 windows-x64 / 19 linux-x64). Profile editor

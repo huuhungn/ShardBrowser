@@ -1252,7 +1252,7 @@ fn profile_import(payloads: Vec<Value>) -> Result<usize, String> {
     Ok(stored_profiles.len())
 }
 
-/// What a table of profiles (CSV, or a file made for AdsPower) would create.
+/// What a CSV of profiles would create.
 #[tauri::command]
 async fn profile_file_preview(path: String) -> Result<profile_import::Preview, String> {
     tauri::async_runtime::spawn_blocking(move || profile_import::preview(path.as_ref()))
