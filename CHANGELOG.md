@@ -10,7 +10,7 @@
   on this computer when its fingerprint had no voice list.
 - Fixed: a Windows profile whose fingerprint came with too few of Chrome's network voices could show
   pages the voices installed on this computer: the engine did so when both lists had the same length
-  and the same first voice. The launcher now always sends all 19 network voices. Bundled fingerprints
+  and the same first voice. The launcher now adds the missing ones. Bundled fingerprints
   were not affected.
 - Fixed: for a Windows, macOS or Linux profile, the voices shown for the last launch are now those a
   page sees.

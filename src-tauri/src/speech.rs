@@ -14,7 +14,7 @@
 //
 // So the launcher never sends a desktop profile without a list, writes the
 // table's voices for Windows (the details of the last launch show them) with no
-// network voice missing, which is more than a computer has of its own, and
+// network voice missing, far more than a computer usually has of its own, and
 // leaves the voices of other systems alone.
 
 use serde_json::{json, Map, Value};
@@ -174,17 +174,18 @@ pub fn settle_voices(cfg: &mut Map<String, Value>) {
         .and_then(|s| s["voices"].as_array())
         .cloned()
         .unwrap_or_default();
+    // An entry the engine cannot use is no voice.
+    list.retain(|v| v["name"].is_string() && v["lang"].is_string());
     if !list.is_empty() && !windows {
         return;
     }
     if windows {
         list.retain(|v| v["local_service"].as_bool() != Some(true));
     }
-    if list.len() < NETWORK_VOICES.len() {
-        list = NETWORK_VOICES
-            .iter()
-            .map(|(name, lang)| voice(name, lang, false, false))
-            .collect();
+    for (name, lang) in NETWORK_VOICES {
+        if !list.iter().any(|v| v["name"] == *name) {
+            list.push(voice(name, lang, false, false));
+        }
     }
     if windows {
         let mut local = windows_voices(&text(cfg.get("icu_locale")));
@@ -255,6 +256,17 @@ mod tests {
         }
         // Windows has no Ukrainian voice; the donor's must not stay instead.
         assert!(local(&settled(donor("Windows", "uk-UA"))).is_empty());
+    }
+
+    #[test]
+    fn a_list_without_a_usable_voice_counts_as_none() {
+        for platform in ["Windows", "macOS", "Linux"] {
+            for speech in [json!("x"), json!({ "voices": ["x", {}, { "name": "x" }] })] {
+                let mut cfg = donor(platform, "uk-UA");
+                cfg["speech"] = speech;
+                assert_eq!(settled(cfg).len(), NETWORK_VOICES.len(), "{platform}");
+            }
+        }
     }
 
     #[test]

@@ -1,10 +1,9 @@
 // The engine must honour what the launcher now writes.
 //
-// Two fixes in this branch only work if the engine reads them the way the
-// launcher assumes:
+// Two things only work if the engine reads them the way the launcher assumes:
 //
 //   #81  --lang=<locale>     -> the browser's OWN strings follow the profile
-//   #80  speech.voices[]     -> getVoices() reports the voices written there
+//   #80  speech.voices[]     -> getVoices() reports the voices the launcher wrote
 //
 // A unit test can prove the launcher builds the right command line; only the
 // engine can prove the command line means what we think. This test launches
@@ -199,13 +198,18 @@ fn profile(platform: &str, locale: &str) -> Value {
 /// An unusual count: a page that reads it saw the fingerprint, not this computer.
 const CLAIMED_CORES: u64 = 7;
 
-/// Cores, then every voice, as a page sees them.
+/// Cores, the voices a page ends up with, then every voice it saw on the way.
 const CORES_AND_VOICES: &str = r#"(async () => {
-    speechSynthesis.getVoices();
+    const seen = new Set();
+    const read = () => speechSynthesis.getVoices()
+      .map(v => [v.name, v.lang, v.localService].join('|')).sort();
+    const look = () => read().forEach(v => seen.add(v));
+    speechSynthesis.addEventListener('voiceschanged', look);
+    look();
     // They arrive in steps.
     await new Promise(done => setTimeout(done, 3000));
-    return [navigator.hardwareConcurrency, speechSynthesis.getVoices()
-      .map(v => [v.name, v.lang, v.localService].join('|')).sort()];
+    look();
+    return [navigator.hardwareConcurrency, read(), [...seen].sort()];
   })()"#;
 
 fn check_voices(platform: &str, locale: &str, speech: Option<Value>) {
@@ -228,13 +232,13 @@ fn check_voices(platform: &str, locale: &str, speech: Option<Value>) {
     let Some((_engine, ws)) = launch(cfg, Some(locale)) else {
         return;
     };
-    let want = json!([CLAIMED_CORES, written]);
+    let want = json!([CLAIMED_CORES, written, written]);
     // A page that is still loading loses the script, and a cold engine is slow:
     // ask again for what is missing, never for a voice that must not be there.
     let mut seen = Value::Null;
     for _ in 0..4 {
         seen = eval(&ws, CORES_AND_VOICES);
-        let voices = seen[1].as_array().cloned().unwrap_or_default();
+        let voices = seen[2].as_array().cloned().unwrap_or_default();
         let foreign = |v: &Value| !written.iter().any(|w| v == w);
         if seen == want || voices.iter().any(foreign) {
             break;
@@ -274,13 +278,12 @@ fn a_page_sees_the_voices_the_launcher_wrote() {
 
 #[test]
 fn the_browsers_own_strings_follow_the_profile_not_the_host() {
-    let Some((_engine, ws)) = launch(profile("Windows", "en-US"), Some("en-US")) else {
+    let Some((_engine, ws)) = launch(profile("Windows", "de-DE"), Some("de-DE")) else {
         return;
     };
 
     // validationMessage is rendered by the browser itself, in the UI locale.
-    // On this Russian-locale host it reads "Заполните это поле." without
-    // --lang, and English with it.
+    // German, so that an engine that ignores --lang fails on an English host.
     let message = eval(
         &ws,
         r#"(() => {
@@ -293,9 +296,8 @@ fn the_browsers_own_strings_follow_the_profile_not_the_host() {
     );
 
     let msg = message.as_str().unwrap_or_default().to_string();
-    assert!(!msg.is_empty(), "no validation message was produced");
     assert!(
-        msg.is_ascii(),
+        msg.starts_with("Fülle"),
         "the browser's own strings did not follow the profile locale: {msg:?}"
     );
 }
