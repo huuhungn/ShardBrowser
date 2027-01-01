@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.20.1
+
+Fixes profiles that showed pages the speech voices of this computer, and removes the import of
+AdsPower files.
 
 - New: Extensions has a Market. It starts with a list of extensions for online sellers (Etsy, Amazon,
   Shopify, ads, design, everyday work) and searches the whole Chrome Web Store, with rating, users and
