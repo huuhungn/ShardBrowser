@@ -87,12 +87,18 @@ pub fn set_key(root: &Path, der: &[u8]) -> Result<()> {
     Ok(fs::write(&path, text)?)
 }
 
+const ALL_FILES: &str = "file:///*";
+
+fn is_file(pattern: &str) -> bool {
+    pattern.starts_with("file:")
+}
+
 /// What an extension may do without asking again once it is loaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Access {
     /// Reads and changes every site.
     pub all_sites: bool,
-    /// The site patterns it names, when it does not have them all.
+    /// The site patterns it names; with every site, only those for local files.
     pub sites: Vec<String>,
     /// API permissions (`tabs`, `cookies`, `debugger`...).
     pub permissions: Vec<String>,
@@ -121,18 +127,23 @@ impl Access {
         {
             sites.extend(strings(script.get("matches")));
         }
-        let all_sites = sites.iter().any(|s| {
-            s == "<all_urls>"
-                || s.split_once("://")
-                    .is_some_and(|(_, rest)| rest.split('/').next() == Some("*"))
-        });
+        // A panel in the developer tools reads whatever page they are open on.
+        let all_sites = manifest.get("devtools_page").is_some()
+            || sites.iter().any(|s| {
+                s == "<all_urls>"
+                    || s.split_once("://")
+                        .is_some_and(|(_, rest)| rest.split('/').next() == Some("*"))
+            });
+        // An extension loaded from a folder also gets the files its patterns name.
+        if sites.contains("<all_urls>") {
+            sites.insert(ALL_FILES.to_string());
+        }
+        if all_sites {
+            sites.retain(|s| is_file(s));
+        }
         Access {
             all_sites,
-            sites: if all_sites {
-                Vec::new()
-            } else {
-                sites.into_iter().collect()
-            },
+            sites: sites.into_iter().collect(),
             permissions: permissions.into_iter().collect(),
         }
     }
@@ -145,11 +156,10 @@ impl Access {
         };
         Access {
             all_sites: self.all_sites && !old.all_sites,
-            sites: if old.all_sites {
-                Vec::new()
-            } else {
-                new(&self.sites, &old.sites)
-            },
+            sites: new(&self.sites, &old.sites)
+                .into_iter()
+                .filter(|s| !old.all_sites || is_file(s))
+                .collect(),
             permissions: new(&self.permissions, &old.permissions),
         }
     }
@@ -198,11 +208,21 @@ mod tests {
             }));
             assert!(new.all_sites, "{all}");
             let more = new.beyond(&old);
-            assert!(more.all_sites && more.sites.is_empty());
+            assert!(more.all_sites);
+            let files = all == "<all_urls>";
+            assert_eq!(more.sites, [ALL_FILES][..usize::from(files)]);
             assert_eq!(more.permissions, ["cookies"]);
             assert_eq!(new.beyond(&new), Access::default());
+            // Local files are not among "every site".
+            let web = Access::of(&json!({"host_permissions": ["*://*/*"]}));
+            assert_eq!(new.beyond(&web).sites.len(), usize::from(files));
             // Fewer sites is no growth.
             assert_eq!(old.beyond(&new), Access::default());
         }
+    }
+
+    #[test]
+    fn a_developer_tools_panel_counts_as_every_site() {
+        assert!(Access::of(&json!({"devtools_page": "panel.html"})).all_sites);
     }
 }

@@ -2030,7 +2030,7 @@ components:
             all_sites: { type: boolean }
             sites:
               type: array
-              description: Site patterns. Empty when it has every site.
+              description: Site patterns. With every site, only those for local files.
               items: { type: string }
             permissions:
               type: array

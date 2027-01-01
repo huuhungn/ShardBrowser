@@ -46,7 +46,7 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     setSaving(true);
     let failed = 0;
     let why: unknown;
-    if (every !== e.everywhere) await setEverywhere(e, every);
+    if (every !== e.everywhere && !(await setEverywhere(e, every))) return setSaving(false);
     for (const p of profiles) {
       const on = changed.get(p.id);
       if (on === undefined || on === p.extensions.includes(e.id)) continue;
@@ -64,11 +64,13 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     onClose();
   };
 
+  // Closed half way, the rest would still be saved.
+  const close = () => { if (!saving) onClose(); };
   const can = accessText(e.access, true);
   return (
     <DialogModal
       open
-      onClose={onClose}
+      onClose={close}
       icon={<ExtensionIcon src={e.icon} name={e.name} className="size-5 rounded-4" />}
       title={t("extensions.assign.title", { name: e.name })}
       subtitle={t("extensions.assign.subtitle")}
@@ -77,7 +79,7 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
       isLoading={saving}
       isDisabled={saving}
       cancelLabel={t("common.cancel")}
-      onCancel={onClose}
+      onCancel={close}
     >
       <div className="flex flex-col gap-3 py-4">
         {can && (

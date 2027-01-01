@@ -48,6 +48,9 @@ export const useMarket = create<MarketStore>((set, get) => ({
     try {
       const got = await marketIcons(missing);
       set((s) => ({ icons: { ...s.icons, ...got } }));
-    } catch { /* the letter tile stays */ }
+    } catch {
+      // Offline, say: forgotten, so the next look at the page asks again.
+      set((s) => ({ icons: Object.fromEntries(Object.entries(s.icons).filter(([u, d]) => d || !missing.includes(u))) }));
+    }
   },
 }));

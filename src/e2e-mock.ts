@@ -1076,15 +1076,20 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       for (const e of (window as E2EWindow).__e2eExtensions ?? []) if (e.id === id) e.everywhere = on;
       return null;
     }
+    case "extension_delete": {
+      const w = window as E2EWindow;
+      w.__e2eExtensions = (w.__e2eExtensions ?? []).filter((e) => e.id !== (payload as { id: string }).id);
+      return null;
+    }
     case "extension_updates":
       count("ExtensionUpdateChecks");
       return Object.entries((window as E2EWindow).__e2eExtensionUpdates ?? {})
         .map(([id, { version }]) => ({ id, version }));
     case "extension_update": {
-      const { id, accept } = payload as { id: string; accept: boolean };
+      const { id, accepted } = payload as { id: string; accepted: string | null };
       const { version, asks_for } = (window as E2EWindow).__e2eExtensionUpdates![id];
       const none = { all_sites: false, sites: [], permissions: [] };
-      if (asks_for && !accept) return { entry: null, version, asks_for };
+      if (asks_for && accepted !== version) return { entry: null, version, asks_for };
       const entry = (window as E2EWindow).__e2eExtensions!.find((e) => e.id === id)!;
       entry.version = version;
       return { entry, version, asks_for: none };

@@ -64,6 +64,7 @@ pub fn set_everywhere(id: &str, on: bool) -> Result<()> {
     if !dir.is_dir() {
         anyhow::bail!("{}", errcode::code("extensions.invalidId"));
     }
+    let _lock = updates::library_lock();
     let side = Sidecar {
         everywhere: on,
         ..sidecar(&dir)
@@ -71,22 +72,23 @@ pub fn set_everywhere(id: &str, on: bool) -> Result<()> {
     crate::profile::atomic_write(&dir.join(SIDECAR), serde_json::to_string(&side)?.as_bytes())
 }
 
-/// What a profile loads: its own picks, then what every profile loads.
-pub fn launch_paths(picked: &[String]) -> Vec<PathBuf> {
+/// What a profile loads: its own picks, then what every profile loads. Kept by
+/// profile, so an update knows which browsers to wait for.
+pub fn launch_paths(profile_id: &str, picked: &[String]) -> Vec<PathBuf> {
     let mut ids = picked.to_vec();
     let mut shared = library_ids().unwrap_or_default();
     shared.retain(|id| dir_for(id).is_ok_and(|dir| sidecar(&dir).everywhere));
     shared.sort();
     ids.extend(shared);
     let mut seen = std::collections::HashSet::new();
-    ids.iter()
-        .filter(|id| seen.insert(id.as_str()))
-        .filter_map(|id| load_path(id))
-        .collect()
+    ids.retain(|id| seen.insert(id.clone()));
+    let paths = ids.iter().filter_map(|id| load_path(id)).collect();
+    updates::loaded().insert(profile_id.to_string(), ids);
+    paths
 }
 
 fn dir_for(id: &str) -> Result<PathBuf> {
-    if id.is_empty() || id.contains(['/', '\\', '.']) {
+    if id.is_empty() || id.contains(['/', '\\', '.', ':']) {
         anyhow::bail!("{}", errcode::code("extensions.invalidId"));
     }
     Ok(store::extensions_dir()?.join(id))
@@ -246,6 +248,10 @@ fn best_icon(root: &Path, manifest: &serde_json::Value) -> Option<String> {
         }
     }
     let (_, rel) = best?;
+    // Out of the extension's own folder there is nothing of its to show.
+    if rel.contains(':') || rel.split(['/', '\\']).any(|part| part == "..") {
+        return None;
+    }
     let path = root.join(rel.trim_start_matches('/'));
     let bytes = fs::read(&path).ok()?;
     let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
@@ -281,25 +287,36 @@ fn refuse_while_moving() -> Result<()> {
     Ok(())
 }
 
-/// Import a .crx, a .zip or an already-unpacked folder. Returns the new entry.
+/// Import a .crx, a .zip or an already-unpacked folder. Returns the new entry,
+/// or the one the library has when it is the same Web Store extension.
 pub fn import(src: &Path) -> Result<ExtensionEntry> {
+    if src.is_dir() {
+        return install(|dst| copy_dir(src, dst).map(|()| None));
+    }
+    let size = fs::metadata(src)
+        .with_context(|| format!("read {}", src.display()))?
+        .len();
+    if size > MAX_ARCHIVE_BYTES {
+        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+    }
+    let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
+    // A package saved from the Web Store is known by the store's signature.
+    install_package(&bytes, crx::verify(&bytes, crx::WEB_STORE).ok())
+}
+
+fn install_package(bytes: &[u8], signed: Option<crx::Signed>) -> Result<ExtensionEntry> {
+    if let Some(have) = signed.as_ref().and_then(|s| in_library(&s.id)) {
+        return Ok(have);
+    }
     install(|dst| {
-        if src.is_dir() {
-            copy_dir(src, dst)?;
-            return Ok(None);
-        }
-        let size = fs::metadata(src)
-            .with_context(|| format!("read {}", src.display()))?
-            .len();
-        if size > MAX_ARCHIVE_BYTES {
-            anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
-        }
-        let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
-        // A package saved from the Web Store is known by the store's signature.
-        let signed = crx::verify(&bytes, crx::WEB_STORE).ok();
-        unpack(&bytes, dst, signed.as_ref())?;
+        unpack(bytes, dst, signed.as_ref())?;
         Ok(signed)
     })
+}
+
+/// The one with this Web Store id: a browser loads no second one.
+fn in_library(store_id: &str) -> Option<ExtensionEntry> {
+    list().ok()?.into_iter().find(|e| e.store_id == store_id)
 }
 
 /// A new library folder, filled by `fill`, which says what the package was signed for.
@@ -336,23 +353,15 @@ fn install(fill: impl FnOnce(&Path) -> Result<Option<crx::Signed>>) -> Result<Ex
 pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
     let url = resolve_download_url(raw)?;
     let store_id = webstore_id(raw.trim());
-    let in_library = |id: &str| -> Result<Option<ExtensionEntry>> {
-        Ok(list()?.into_iter().find(|e| e.store_id == id))
-    };
-    if let Some(id) = &store_id {
-        if let Some(have) = in_library(id)? {
-            return Ok(have);
-        }
+    if let Some(have) = store_id.as_deref().and_then(in_library) {
+        return Ok(have);
     }
     let bytes = download_package(&url).await?;
     let signed = match &store_id {
         Some(id) => Some(from_store(&bytes, id, crx::WEB_STORE)?),
         None => crx::verify(&bytes, crx::WEB_STORE).ok(),
     };
-    install(|dst| {
-        unpack(&bytes, dst, signed.as_ref())?;
-        Ok(signed)
-    })
+    install_package(&bytes, signed)
 }
 
 /// The package, when the Web Store signed it for `id`.
@@ -448,8 +457,12 @@ fn webstore_id(raw: &str) -> Option<String> {
 
 pub fn delete(id: &str) -> Result<()> {
     let dir = dir_for(id)?;
-    if dir.exists() {
-        fs::remove_dir_all(dir)?;
+    let _lock = updates::library_lock();
+    // What an update left behind goes first: it would bring the extension back.
+    for dir in [dir.with_extension("old"), dir.with_extension("new"), dir] {
+        if dir.exists() {
+            fs::remove_dir_all(dir)?;
+        }
     }
     Ok(())
 }
@@ -602,7 +615,7 @@ mod tests {
 
         let paths = |ids: &[&str]| -> Vec<String> {
             let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-            super::launch_paths(&ids)
+            super::launch_paths("any", &ids)
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
                 .collect()

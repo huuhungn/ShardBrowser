@@ -22,8 +22,8 @@ export type ExtensionStore = {
   /// Library id → the newer version the Web Store has.
   updates: Record<string, string>;
   checking: boolean;
-  /// Library ids being updated now.
-  updating: ReadonlySet<string>;
+  /// The one being updated. One at a time: each may have a question to ask.
+  updating: string | null;
   /// The extension whose profiles are being picked.
   assigning: string | null;
 
@@ -32,7 +32,7 @@ export type ExtensionStore = {
   setSearch: (q: string) => void;
   setLinkOpen: (open: boolean) => void;
   setAssigning: (id: string | null) => void;
-  setEverywhere: (e: ExtensionEntry, on: boolean) => Promise<void>;
+  setEverywhere: (e: ExtensionEntry, on: boolean) => Promise<boolean>;
   /// `quiet` is the check the page makes by itself: once a run, and it says nothing.
   checkUpdates: (quiet?: boolean) => Promise<void>;
   update: (id: string) => Promise<void>;
@@ -45,6 +45,9 @@ export type ExtensionStore = {
   remove: (e: ExtensionEntry) => Promise<void>;
 };
 
+const without = (updates: Record<string, string>, id: string) =>
+  Object.fromEntries(Object.entries(updates).filter(([k]) => k !== id));
+
 /** The page's own check ran, or the person's did. */
 let checked = false;
 
@@ -56,7 +59,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   linkOpen: false,
   updates: {},
   checking: false,
-  updating: new Set<string>(),
+  updating: null,
   assigning: null,
 
   init: async () => {
@@ -82,10 +85,12 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   setAssigning: (assigning) => set({ assigning }),
 
   setEverywhere: async (e, on) => {
+    let ok = true;
     try {
       await extensionSetEverywhere(e.id, on);
-    } catch (err) { toast.err(safeUiError(err)); }
+    } catch (err) { ok = false; toast.err(safeUiError(err)); }
     await get().reload();
+    return ok;
   },
 
   checkUpdates: async (quiet = false) => {
@@ -103,11 +108,12 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
 
   update: async (id) => {
     const entry = get().items.find((e) => e.id === id);
-    if (!entry || get().updating.has(id)) return;
-    set((s) => ({ updating: new Set(s.updating).add(id) }));
+    if (!entry || get().updating) return;
+    set({ updating: id });
     try {
-      let done = await extensionUpdate(id, false);
-      if (!done.entry) {
+      let done = await extensionUpdate(id, null);
+      // Asked again when the store has moved on to another version meanwhile.
+      while (!done.entry) {
         const yes = await confirmModal({
           title: t("extensions.updateAsks.title", { name: entry.name, v: done.version }),
           message: t("extensions.updateAsks.body", {
@@ -119,23 +125,14 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
           ],
         });
         if (yes !== true) return;
-        done = await extensionUpdate(id, true);
+        done = await extensionUpdate(id, done.version);
       }
-      set((s) => {
-        const { [id]: _, ...updates } = s.updates;
-        return { updates };
-      });
+      set((s) => ({ updates: without(s.updates, id) }));
       await get().reload();
       toast.ok(t("extensions.updated", { name: entry.name, v: done.version }));
     } catch (e) {
       toast.err(t("extensions.updateFailed", { name: entry.name }) + safeUiError(e));
-    } finally {
-      set((s) => {
-        const updating = new Set(s.updating);
-        updating.delete(id);
-        return { updating };
-      });
-    }
+    } finally { set({ updating: null }); }
   },
 
   updateAll: async () => {
@@ -210,6 +207,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
     if (ok !== true) return;
     try {
       await extensionDelete(e.id);
+      set((s) => ({ updates: without(s.updates, e.id) }));
       await get().reload();
       toast.ok(t("extensions.extensionRemoved"));
     } catch (err) { toast.err(safeUiError(err)); }

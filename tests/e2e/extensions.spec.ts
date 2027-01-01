@@ -102,3 +102,15 @@ test("a store page that cannot be read offers the way around it", async ({ page 
   await page.getByRole("button", { name: "Back to the picks" }).click();
   await expect(page.getByRole("group", { name: "Categories" })).toBeVisible();
 });
+
+test("a removed extension is no longer waiting for its update", async ({ page }) => {
+  await open(page, {
+    __e2eExtensions: [entry("one", "Ad Block", { store_id: ADBLOCK }), entry("two", "Shop Research", { store_id: ALURA })],
+    __e2eExtensionUpdates: { one: { version: "2.0" } },
+  });
+  await expect(page.getByText("Newer versions available: 1")).toBeVisible();
+  await page.getByRole("button", { name: "Remove Ad Block" }).click();
+  await choose(page).getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Newer versions available: 1")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update all" })).toHaveCount(0);
+});

@@ -13,9 +13,9 @@ export const extensionSetEverywhere = (id: string, on: boolean) =>
   invoke("extension_set_everywhere", { id, on });
 /** Newer versions of what came from the Web Store. */
 export const extensionUpdates = () => invoke<ExtensionUpdate[]>("extension_updates");
-/** Without `accept` it stops at access the installed version does not have. */
-export const extensionUpdate = (id: string, accept: boolean) =>
-  invoke<ExtensionUpdated>("extension_update", { id, accept });
+/** Access the installed version does not have needs `accepted`, the version said yes to. */
+export const extensionUpdate = (id: string, accepted: string | null) =>
+  invoke<ExtensionUpdated>("extension_update", { id, accepted });
 /** Words to search the Chrome Web Store for, or one store link or id. */
 export const marketSearch = (query: string, lang: string) =>
   invoke<MarketItem[]>("extension_market_search", { query, lang });

@@ -790,7 +790,7 @@ fn a_web_store_extension_runs_under_its_own_id_and_updates() {
         std::fs::write(&manifest, text.replace(&now, "\"0.0.1\"")).unwrap();
         let offered = updates::check().await.unwrap();
         assert_eq!(offered[0].version, added.version);
-        let updated = updates::update(&added.id, false).await.unwrap();
+        let updated = updates::update(&added.id, None).await.unwrap();
         assert_eq!(updated.entry.unwrap().version, added.version);
 
         extensions::set_everywhere(&added.id, true).unwrap();
@@ -819,7 +819,7 @@ fn a_web_store_extension_runs_under_its_own_id_and_updates() {
         }
         .await;
         // Its files are being read now, so an update waits.
-        let busy = updates::update(&added.id, true).await;
+        let busy = updates::update(&added.id, Some("9")).await;
         cdp::detach(&id);
         assert!(Tracker::shared().kill(&id).await.unwrap());
         gone_after(&id).await;

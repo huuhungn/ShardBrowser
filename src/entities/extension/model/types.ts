@@ -21,7 +21,7 @@ export type ExtensionEntry = {
 /** What an extension may do once it is loaded, from its manifest. */
 export type ExtensionAccess = {
   all_sites: boolean;
-  /** Site patterns; empty when it has every site. */
+  /** Site patterns; with every site, only those for local files. */
   sites: string[];
   permissions: string[];
 };

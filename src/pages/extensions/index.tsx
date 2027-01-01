@@ -57,8 +57,9 @@ export function ExtensionsPage() {
   const t = useT();
   const reload = useExtensions((s) => s.reload);
   useEffect(() => { init(); }, [init]);
-  // Pick up extensions added through the automation API.
-  useStoreChanged(reload);
+  // Pick up extensions added, and profiles changed, through the automation API.
+  const reloadProfiles = useProfile((s) => s.reload);
+  useStoreChanged(() => { void reload(); void reloadProfiles(); });
 
   const initProfiles = useProfile((s) => s.init);
   const startProcessPolling = useProfile((s) => s.startProcessPolling);

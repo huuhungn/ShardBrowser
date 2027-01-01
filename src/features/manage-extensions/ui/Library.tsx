@@ -17,7 +17,7 @@ function Card({ e, used }: { e: ExtensionEntry; used: number }) {
   const setAssigning = useExtensions((s) => s.setAssigning);
   const update = useExtensions((s) => s.update);
   const newer = useExtensions((s) => s.updates[e.id]);
-  const updating = useExtensions((s) => s.updating.has(e.id));
+  const updating = useExtensions((s) => s.updating);
 
   // The proxy has a warning of its own below.
   const can = accessText({
@@ -63,7 +63,7 @@ function Card({ e, used }: { e: ExtensionEntry; used: number }) {
       )}
       {newer && (
         <Button
-          variant="primary" mode="lighter" size="xsmall" isLoading={updating} disabled={updating}
+          variant="primary" mode="lighter" size="xsmall" isLoading={updating === e.id} disabled={updating !== null}
           onClick={() => { void update(e.id); }}
         >
           {t("extensions.updateTo", { v: newer })}
@@ -99,7 +99,7 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
   const items = useExtensions((s) => s.items);
   const search = useExtensions((s) => s.search);
   const updates = useExtensions((s) => s.updates);
-  const updating = useExtensions((s) => s.updating.size > 0);
+  const updating = useExtensions((s) => s.updating !== null);
   const checking = useExtensions((s) => s.checking);
   const checkUpdates = useExtensions((s) => s.checkUpdates);
   const updateAll = useExtensions((s) => s.updateAll);
@@ -136,19 +136,20 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
           <p role="status" className="m-0 text-paragraph-xs text-text-sub-600">
             {checking ? t("extensions.checking") : waiting > 0 ? t("extensions.updatesWaiting", { n: waiting }) : ""}
           </p>
-          {waiting > 0 ? (
-            <Button variant="primary" mode="stroke" size="xsmall" isLoading={updating} disabled={updating} onClick={() => { void updateAll(); }}>
-              {t("extensions.updateAll")}
-            </Button>
-          ) : (
+          <div className="flex flex-none items-center gap-2">
             <Button
-              variant="neutral" mode="stroke" size="xsmall" disabled={checking}
+              variant="neutral" mode="stroke" size="xsmall" disabled={checking || updating}
               leftIcon={<RefreshIcon className="size-4" />}
               onClick={() => { void checkUpdates(); }}
             >
               {t("extensions.checkUpdates")}
             </Button>
-          )}
+            {waiting > 0 && (
+              <Button variant="primary" mode="stroke" size="xsmall" isLoading={updating} disabled={updating} onClick={() => { void updateAll(); }}>
+                {t("extensions.updateAll")}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-2.5 pb-6">

@@ -1099,13 +1099,14 @@ async fn extension_updates() -> Result<Vec<extensions::updates::Update>, String>
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Update one; without `accept` it stops at access the old version did not have.
+/// Update one. Access the old version did not have needs `accepted`, the version
+/// the person said yes to.
 #[tauri::command]
 async fn extension_update(
     id: String,
-    accept: bool,
+    accepted: Option<String>,
 ) -> Result<extensions::updates::Updated, String> {
-    extensions::updates::update(&id, accept)
+    extensions::updates::update(&id, accepted.as_deref())
         .await
         .map_err(|e| format!("{e:#}"))
 }

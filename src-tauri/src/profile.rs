@@ -552,6 +552,14 @@ pub(crate) fn begin_data_root_move() -> Result<ProfileClaimGuard> {
     })
 }
 
+/// Keep every browser from starting while an extension's files change places.
+pub(crate) fn begin_extension_update() -> Result<ProfileClaimGuard> {
+    begin_bulk_mutation(
+        &crate::errcode::code("profile.actionUpdateExtension"),
+        || Ok(Vec::new()),
+    )
+}
+
 /// Claim every profile for a folder or tag change; `affected` is read under the claim.
 fn begin_bulk_mutation(
     action: &str,
