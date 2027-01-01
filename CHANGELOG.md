@@ -6,12 +6,10 @@
   page. It now keeps the macOS voices of its fingerprint.
 - Fixed: a profile whose fingerprint has no name was started without that fingerprint: pages saw this
   computer's own graphics card, time zone and voices. The launcher and the SDKs now always send a name.
-- Fixed: a Windows, macOS or Linux profile started from the launcher showed pages the voices installed
-  on this computer when its fingerprint had no voice list.
-- Fixed: a Windows profile whose fingerprint came with too few of Chrome's network voices could show
-  pages the voices installed on this computer: the engine did so when both lists had the same length
-  and the same first voice. The launcher now adds the missing ones. Bundled fingerprints
-  were not affected.
+- Fixed: a Windows, macOS or Linux profile showed pages the voices installed on this computer when its
+  fingerprint had no voice list, and a Windows one could when the list was short: the engine did so
+  when both lists had the same length and the same first voice. The launcher and the SDKs now add the
+  network voices of Chrome that are missing. Bundled fingerprints were not affected.
 - Fixed: for a Windows, macOS or Linux profile, the voices shown for the last launch are now those a
   page sees.
 

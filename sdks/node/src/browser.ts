@@ -20,6 +20,7 @@ import { Profile, userDataDir, applyAppleWebGpuFeatures, applyChromeBrand, apply
 import { parseProxy, probeUdp, proxyToArg, type ParsedProxy } from "./proxy.js";
 import { linuxProxyCrashes, type Runtime } from "./runtime.js";
 import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "./screen.js";
+import { settleVoices } from "./voices.js";
 
 /** Switches a CDP launch adds. `--shardx-automation` gates the Motion domain,
  *  which every synthesised click and keystroke goes through. Without it
@@ -212,6 +213,7 @@ export class Browser {
     if (profile.claimsMobile) applyChromeBrand(profile.config);
     applyNoiseSeeds(profile.config, profile.id);
     ensureName(profile.config, profile.id);
+    settleVoices(profile.config);
     const fpFile = join(udd, "fingerprint.json");
     writeFileSync(fpFile, JSON.stringify(profile.config));
 

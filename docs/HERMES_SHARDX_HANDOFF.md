@@ -429,8 +429,9 @@ permission, so any page could read that pair — identical across every profile
 built from those presets, which links them to each other, and implausible on a
 Windows box in any other language. `src-tauri/src/speech.rs` rewrites the local
 voices of a Windows profile to the ones in the engine's own table for its
-locale, none when the table has none, completes the 19 network voices, and leaves
-the voices of other systems alone. An en-US profile now reports David, Mark
+locale, none when the table has none, and gives every desktop profile the 19
+network voices. The three SDKs do the latter, from a copy of the list that a
+launcher test compares; local voices of other systems stay as they are. An en-US profile now reports David, Mark
 and Zira.
 
 ### Motion domain: gated by `--shardx-automation` (corrected in 2.3.0)

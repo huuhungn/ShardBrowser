@@ -12,10 +12,9 @@
 // - a macOS or Linux profile: the list as it is;
 // - a phone: Android's own voices, without a list.
 //
-// So the launcher never sends a desktop profile without a list, writes the
-// table's voices for Windows (the details of the last launch show them) with no
-// network voice missing, far more than a computer usually has of its own, and
-// leaves the voices of other systems alone.
+// So the launcher sends every desktop profile all of Chrome's network voices, far
+// more than a computer usually has of its own, and writes the table's voices for
+// Windows (the details of the last launch show them). The SDKs do the first.
 
 use serde_json::{json, Map, Value};
 
@@ -176,9 +175,6 @@ pub fn settle_voices(cfg: &mut Map<String, Value>) {
         .unwrap_or_default();
     // An entry the engine cannot use is no voice.
     list.retain(|v| v["name"].is_string() && v["lang"].is_string());
-    if !list.is_empty() && !windows {
-        return;
-    }
     if windows {
         list.retain(|v| v["local_service"].as_bool() != Some(true));
     }
@@ -279,7 +275,30 @@ mod tests {
         let named = ["macOS", "MacIntel", "Linux", "X11"].map(|p| donor(p, "en-US"));
         for cfg in named.into_iter().chain([by_hint, by_agent]) {
             let before = cfg["speech"]["voices"].as_array().unwrap().clone();
-            assert_eq!(settled(cfg), before);
+            let after = settled(cfg);
+            assert_eq!(after[..before.len()], before);
+            // It had one of Chrome's network voices, and gets the others.
+            assert_eq!(after.len(), before.len() + NETWORK_VOICES.len() - 1);
+        }
+    }
+
+    /// The SDKs carry a copy: one that differs tells an SDK profile from a launcher one.
+    #[test]
+    fn the_sdks_send_the_same_network_voices() {
+        for (file, source) in [
+            ("python", include_str!("../../sdks/python/shardx/voices.py")),
+            ("node", include_str!("../../sdks/node/src/voices.ts")),
+            ("rust", include_str!("../../sdks/rust/src/voices.rs")),
+        ] {
+            let table = source.split("NETWORK_VOICES").nth(1).unwrap();
+            let rows: Vec<&str> = table.lines().filter(|l| l.contains("\"Google")).collect();
+            assert_eq!(rows.len(), NETWORK_VOICES.len(), "{file}");
+            for (row, (name, lang)) in rows.iter().zip(NETWORK_VOICES) {
+                assert!(
+                    row.contains(&format!("\"{name}\", \"{lang}\"")),
+                    "{file}: {row}"
+                );
+            }
         }
     }
 
