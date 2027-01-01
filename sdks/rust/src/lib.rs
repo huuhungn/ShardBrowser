@@ -47,6 +47,7 @@ mod proxy;
 mod randomize;
 mod runtime;
 mod screen;
+mod voices;
 
 use std::fs;
 use std::path::PathBuf;

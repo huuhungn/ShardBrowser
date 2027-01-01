@@ -281,6 +281,7 @@ impl Browser {
         }
         apply_noise_seeds(&mut profile.config, &profile.id);
         crate::profile::ensure_name(&mut profile.config, &profile.id);
+        crate::voices::settle_voices(&mut profile.config);
         let fp_file = udd.join("fingerprint.json");
         std::fs::write(&fp_file, serde_json::to_string(&profile.config)?)?;
 

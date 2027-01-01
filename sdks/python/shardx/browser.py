@@ -34,6 +34,7 @@ from .runtime import (
     linux_proxy_crashes,
 )
 from .screen import apply_screen_strategy, default_mode_for
+from .voices import settle_voices
 
 _NOISE_DEFAULT = {
     "canvas":       {"enabled": False, "seed": 0},
@@ -211,6 +212,7 @@ class Browser:
             apply_chrome_brand(profile.config)
         apply_noise_seeds(profile.config, profile.id)
         ensure_name(profile.config, profile.id)
+        settle_voices(profile.config)
         fp_file = udd / "fingerprint.json"
         fp_file.write_text(json.dumps(profile.config), encoding="utf-8")
 

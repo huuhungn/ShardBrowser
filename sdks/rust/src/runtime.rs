@@ -180,7 +180,7 @@ pub struct Runtime {
     /// Where the archives come from; a test serves its own.
     archive_base: String,
     progress: Option<ProgressCb>,
-    checked: AtomicBool,
+    pub(crate) checked: AtomicBool,
     /// Engine chromium version (manifest-driven; set on install()).
     engine_version: std::sync::Mutex<String>,
     /// GREASE brand/version from the manifest (rotates per release; can't be
