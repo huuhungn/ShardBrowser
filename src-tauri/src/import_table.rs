@@ -87,8 +87,12 @@ impl Field {
         })
     }
 
-    fn is_proxy(self) -> bool {
-        matches!(self, Self::Proxy | Self::ProxyType | Self::ProxyPart)
+    /// Whether a file with this field may be about proxies.
+    fn hints_at_proxy(self) -> bool {
+        matches!(
+            self,
+            Self::Proxy | Self::ProxyType | Self::ProxyPart | Self::ExitHint | Self::Unknown
+        )
     }
 }
 
@@ -106,8 +110,8 @@ pub struct Record {
 pub struct Table {
     /// True when `Record::number` counts lines, not rows.
     pub by_line: bool,
-    /// True when it has a place for proxies, even an empty one.
-    pub has_proxies: bool,
+    /// True when a title, even of an empty column, is about proxies or unknown.
+    pub may_have_proxies: bool,
     pub records: Vec<Record>,
 }
 
@@ -197,7 +201,9 @@ fn table(rows: Rows) -> Result<Table> {
         .collect();
     Ok(Table {
         by_line: false,
-        has_proxies: titles.iter().any(|title| Field::of(title).is_proxy()),
+        may_have_proxies: titles
+            .iter()
+            .any(|title| !title.trim().is_empty() && Field::of(title).hints_at_proxy()),
         records,
     })
 }
@@ -348,7 +354,7 @@ fn is_blocks(text: &str) -> bool {
 fn blocks(text: &str) -> Result<Table> {
     let mut records: Vec<Record> = Vec::new();
     let mut record = Record::default();
-    let (mut any_key, mut has_proxies) = (false, false);
+    let (mut any_key, mut may_have_proxies) = (false, false);
     // Brackets of the cookies above that are still open.
     let mut open = 0;
     for (line, number) in text.lines().zip(1..) {
@@ -391,7 +397,18 @@ fn blocks(text: &str) -> Result<Table> {
             }
             Some((key, value)) if value.len() <= MAX_CELL => {
                 open = brackets(value);
-                has_proxies |= Field::of(key).is_proxy();
+                let field = Field::of(key);
+                may_have_proxies |= field.hints_at_proxy();
+                // Two profiles without a line between them: one would get the
+                // proxy of the other.
+                if matches!(field, Field::Name | Field::Proxy)
+                    && record.fields.iter().any(|(key, _)| Field::of(key) == field)
+                {
+                    record.problem = Some(code_with(
+                        "profileImport.fieldRepeated",
+                        &[("field", key.trim())],
+                    ));
+                }
                 record.fields.push((key.trim().into(), value.trim().into()));
             }
             Some(_) => bail!(at_row("profileImport.cellTooLong", record.number)),
@@ -409,7 +426,7 @@ fn blocks(text: &str) -> Result<Table> {
     }
     Ok(Table {
         by_line: true,
-        has_proxies,
+        may_have_proxies,
         records,
     })
 }

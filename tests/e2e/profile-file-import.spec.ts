@@ -30,6 +30,16 @@ test("a file is previewed with its problems and only the ticked rows are created
   await expect(dialog.getByLabel("Create Shop Two (row 3)")).not.toBeChecked();
   expect(await html(page, "file-rows")).toBeNull();
 
+  // All together is never more than what was ticked at the start.
+  const realIp = dialog.getByText("Profiles that will use your real IP: 1");
+  await expect(realIp).toHaveCount(0);
+  await dialog.getByLabel("2 of 3 selected").uncheck();
+  await dialog.getByLabel("0 of 3 selected").check();
+  await expect(dialog.getByLabel("Create Shop Two (row 3)")).not.toBeChecked();
+  await dialog.getByLabel("Create Shop Two (row 3)").check();
+  await expect(realIp).toBeVisible();
+  await dialog.getByLabel("Create Shop Two (row 3)").uncheck();
+
   await dialog.getByRole("button", { name: "Create 2 profiles" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Rows done: 1 of 2");
   await expect(dialog.getByRole("progressbar", { name: "Import profiles" })).toBeVisible();
@@ -50,8 +60,8 @@ test("a thousand rows are paged and ticked together", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("row")).toHaveCount(51);
   await expect(dialog.getByText("Page 1 of 20 · 1000 profiles")).toBeVisible();
-  await dialog.getByLabel("998 of 999 selected").check();
-  await dialog.getByLabel("999 of 999 selected").uncheck();
+  await expect(dialog.getByText("Profiles that will use your real IP: 996")).toBeVisible();
+  await dialog.getByLabel("998 of 999 selected").uncheck();
   await expect(dialog.getByRole("button", { name: "Create 0 profiles" })).toBeDisabled();
   await dialog.getByLabel("Create Shop One (row 2)").check();
   await expect(dialog.getByRole("button", { name: "Create 1 profile" })).toBeEnabled();

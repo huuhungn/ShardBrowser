@@ -69,9 +69,11 @@ pub struct Report {
 }
 
 /// What a row says about a proxy outside the two fields that hold it.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Hint {
     None,
+    /// Perhaps an address: too little to refuse the row for.
+    Doubt,
     /// Where to leave from: a country, or the id of a saved proxy.
     Exit,
     /// A host or a port in a column of its own.
@@ -230,7 +232,7 @@ fn read_record(
     let by_line = table.by_line;
     let (mut kind, mut address, mut key) = ("", "", "");
     let mut hint = Hint::None;
-    let mut unknown = false;
+    let (mut unknown, mut stopped, mut after_cookie) = (false, false, false);
     let mut seen = HashSet::new();
     for (title, value) in &record.fields {
         let mut field = Field::of(title);
@@ -246,18 +248,33 @@ fn read_record(
                 _ => Field::Unused,
             };
         }
-        // The pages to open at the start may well have a port.
-        let pages = title.eq_ignore_ascii_case("tab");
+        // Cookies in the wrong column, or cut in two at a semicolon.
+        let pair = is_pair(value);
+        if Field::of(title) != Field::Cookies
+            && (is_cookie_json(value) || (!by_line && after_cookie && pair))
+        {
+            row.errors.push(code("profileImport.cookiesElsewhere"));
+            stopped = true;
+            break;
+        }
+        after_cookie = field == Field::Cookies && pair;
         let found = match field {
             Field::Proxy | Field::Cookies => Hint::None,
-            _ if !pages && holds_proxy(value) => Hint::Address,
+            // The pages to open at the start may well have a port.
+            _ if title.eq_ignore_ascii_case("tab") => value
+                .split(|c: char| matches!(c, ',' | ';') || c.is_whitespace())
+                .filter(|page| !page.starts_with("http://") && !page.starts_with("https://"))
+                .map(address_in)
+                .max()
+                .unwrap_or(Hint::None),
+            _ => address_in(value),
+        };
+        hint = hint.max(match field {
+            _ if found == Hint::Address => found,
             Field::ProxyPart if is_host_or_port(value) => Hint::Part,
             Field::ProxyPart | Field::ExitHint => Hint::Exit,
-            _ => Hint::None,
-        };
-        if found > hint {
-            hint = found;
-        }
+            _ => found,
+        });
         unknown |= by_line && Field::of(title) == Field::Unknown;
         match field {
             Field::Name => row.name = value.clone(),
@@ -299,11 +316,15 @@ fn read_record(
                 Err(_) if value.starts_with(['[', '{']) || value.contains('\n') => {
                     row.errors.push(code("profileImport.cookiesBroken"));
                     if !by_line {
-                        return row;
+                        stopped = true;
+                        break;
                     }
                 }
                 // Name=Value among them: it does not say which site they are for.
-                Err(_) => row.warnings.push(code("profileImport.cookiesUnreadable")),
+                Err(_) => {
+                    hint = hint.max(address_in(value));
+                    row.warnings.push(code("profileImport.cookiesUnreadable"));
+                }
             },
             Field::TwoFactor => key = value,
             // In a text this may be a secret that lost its key.
@@ -316,26 +337,27 @@ fn read_record(
     if unknown {
         row.warnings.push(code("profileImport.unknownField"));
     }
-    match read_proxy(kind, address, hint) {
-        Ok((proxy, warning)) => {
-            // It may be out of step with its titles in a way nobody sees here.
-            if proxy.is_none() && !says_no_proxy(kind) && table.has_proxies && row.errors.is_empty()
-            {
-                row.warnings.push(code("profileImport.realIp"));
+    if !stopped {
+        match read_proxy(kind, address, hint) {
+            Ok((proxy, warning)) => {
+                // Only a file that cannot be about proxies says enough by saying
+                // nothing; what looks like an address is no more than a help.
+                let unsure = table.may_have_proxies || hint != Hint::None;
+                if proxy.is_none() && !says_no_proxy(kind) && unsure && row.errors.is_empty() {
+                    row.warnings.push(code("profileImport.realIp"));
+                }
+                row.proxy = proxy;
+                row.warnings.extend(warning);
             }
-            row.proxy = proxy;
-            row.warnings.extend(warning);
+            Err(error) => row.errors.push(error),
         }
-        Err(error) => {
-            row.errors.push(error);
-            // The login of the proxy is in one of these.
-            if hint == Hint::Address {
-                row.name.clear();
-                row.folder.clear();
-                row.tags.clear();
-                row.notes.clear();
-            }
-        }
+    }
+    // The login of the proxy is in one of these.
+    if hint == Hint::Address && row.proxy.is_none() {
+        row.name.clear();
+        row.folder.clear();
+        row.tags.clear();
+        row.notes.clear();
     }
     if !key.is_empty() {
         if two_factor::is_secret(key) {
@@ -359,57 +381,71 @@ fn parse_proxy(text: &str, default: ProxyKind) -> Option<ProxyEntry> {
     })
 }
 
-/// Whether a text has something in it that looks like the address of a proxy,
-/// also one we could not use: `host:port` with a real host, or any name where
-/// only a host can be. Not a time, and not a page without a port.
-fn holds_proxy(text: &str) -> bool {
+/// `Address` when a proxy is written somewhere in the text: an IP or a protocol
+/// with a port, or a host with a port and a login. `Doubt` for less than that.
+fn address_in(text: &str) -> Hint {
+    let text = text.to_ascii_lowercase();
+    let word = text.split_whitespace().map(address_in_word).max();
+    word.unwrap_or(Hint::None)
+}
+
+fn address_in_word(word: &str) -> Hint {
     let in_host = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
-    text.match_indices(':').any(|(at, _)| {
-        let (before, after) = (&text[..at], &text[at + 1..]);
-        if after.starts_with("//") {
-            let scheme = before
-                .rsplit(|c: char| !c.is_ascii_alphanumeric())
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            return scheme.starts_with("socks") || scheme == "ssh";
-        }
-        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let is_v4 = |host: &str| host.parse::<std::net::Ipv4Addr>().is_ok();
+    let is_v6 = |host: &str| host.parse::<std::net::Ipv6Addr>().is_ok();
+    let mut bracketed = word.split('[').skip(1).filter_map(|v6| v6.split_once("]:"));
+    if bracketed.any(|(host, _)| is_v6(host)) {
+        return Hint::Address;
+    }
+    let socks = word.contains("://") && (word.contains("socks") || word.contains("ssh:"));
+    let scheme = socks || word.contains("http://") || word.contains("https://");
+    let mut found = Hint::None;
+    if socks || word.split(|c| !in_host(c)).any(is_v4) || is_v6(word.trim_matches(['[', ']'])) {
+        found = Hint::Doubt;
+    }
+    for (at, _) in word.match_indices(':') {
+        let (before, after) = (&word[..at], &word[at + 1..]);
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
         let (port, rest) = after.split_at(digits);
-        if digits < 2 || !port.parse::<u16>().is_ok_and(|port| port > 0) {
-            return false;
+        if !port.parse::<u16>().is_ok_and(|port| port > 0)
+            || rest.starts_with(char::is_alphanumeric)
+        {
+            continue;
         }
-        if rest.starts_with(char::is_alphanumeric) {
-            return false;
+        let lead = before.trim_end_matches(in_host);
+        let host = &before[lead.len()..];
+        if is_v4(host)
+            || (scheme && !host.is_empty() && (lead.ends_with("://") || lead.ends_with('@')))
+        {
+            return Hint::Address;
         }
-        if let Some(inside) = before.strip_suffix(']') {
-            // No IPv6 address is longer.
-            let length = inside.bytes().rev().take(46).position(|b| b == b'[');
-            return length.is_some_and(|length| {
-                inside[inside.len() - length..]
-                    .parse::<std::net::Ipv6Addr>()
-                    .is_ok()
-            });
-        }
-        let host = &before[before.trim_end_matches(in_host).len()..];
-        if host.parse::<std::net::Ipv4Addr>().is_ok() || host.eq_ignore_ascii_case("localhost") {
-            return true;
-        }
-        if !host.contains(char::is_alphabetic) {
-            return false;
-        }
-        let lead = &before[..before.len() - host.len()];
-        let ending = host.rsplit_once('.').map_or("", |(_, ending)| ending);
+        // Not the hours of a day.
         let login = rest.strip_prefix(':').and_then(|rest| rest.split_once(':'));
-        lead.ends_with('@')
-            || lead.ends_with("://")
-            || (ending.chars().count() > 1 && ending.chars().all(char::is_alphabetic))
-            || login.is_some_and(|(user, pass)| {
-                !user.contains(char::is_whitespace)
-                    && !pass.is_empty()
-                    && !pass.starts_with(char::is_whitespace)
-            })
-    })
+        let login = lead.ends_with('@')
+            || login.is_some_and(|(user, _)| user.contains(char::is_alphabetic));
+        if host.contains(char::is_alphabetic) {
+            if login && host.contains('.') {
+                return Hint::Address;
+            }
+            if login || host.contains('.') || digits > 2 {
+                found = Hint::Doubt;
+            }
+        }
+    }
+    found
+}
+
+/// Cookies as JSON, also when the end is missing.
+fn is_cookie_json(text: &str) -> bool {
+    text.starts_with(['[', '{']) && text.contains("\"value\"")
+}
+
+/// `a=b`, one cookie of a list with the rest cut off.
+fn is_pair(text: &str) -> bool {
+    !text.contains(';')
+        && text
+            .split_once('=')
+            .is_some_and(|(key, _)| !key.is_empty() && !key.contains(char::is_whitespace))
 }
 
 /// What a column named after a part of a proxy holds when it is one; `EU 3`
@@ -450,7 +486,7 @@ fn read_proxy(
         // An export may still name the last exit of such a profile.
         _ if no_proxy && address.is_empty() && hint < Hint::Part => return Ok((None, None)),
         _ if no_proxy => return Err(code("profileImport.proxyContradicts")),
-        "" if address.is_empty() && hint == Hint::None => return Ok((None, None)),
+        "" if address.is_empty() && hint < Hint::Exit => return Ok((None, None)),
         "http" => Some(ProxyKind::Http),
         "https" => Some(ProxyKind::Https),
         "socks5" | "socks5h" => Some(ProxyKind::Socks5),
@@ -851,7 +887,6 @@ mod tests {
             ("hostname", "gate.example.com", "proxyMissing"),
             ("IP address", "203.0.113.1", "proxyMissing"),
             ("exit", "203.0.113.1:80", "proxyElsewhere"),
-            ("exit", "gate:80:user:pass", "proxyElsewhere"),
             ("exit", "socks5://gate.example.com:80", "proxyElsewhere"),
             ("server", "EU 3", "proxyMissing"),
             (
@@ -901,10 +936,12 @@ mod tests {
         for body in [
             "name,tags,folder,proxy,notes\nA,vip,new,,203.0.113.1:80:u:hidden,\n",
             "name,tags,folder,proxy,notes\nA, \"vip,new\",,203.0.113.1:80:u:hidden,\n",
-            "name;cookie;notes;proxy;folder\nA;a=1; b=2;;203.0.113.1:80:u:hidden;\n",
             "name,folder\nA,u:hidden@gate.example.com:80\n",
             "name,password\nA,203.0.113.1:80:u:hidden\n",
             "folder,name\nA,203.0.113.1:80:u:hidden\n",
+            "name,cookie\nA,203.0.113.1:80:u:hidden\n",
+            "name,tab\nA,203.0.113.1:80:u:hidden\n",
+            "name,tab\nA,\"https://example.com,203.0.113.1:80:u:hidden\"\n",
         ] {
             let row = first_row(&root, body);
             let shown = serde_json::to_string(&row).unwrap();
@@ -914,7 +951,8 @@ mod tests {
         }
         for address in [
             "socks4://203.0.113.1:1080".to_string(),
-            "socks5://gate".into(),
+            "http://u:p@gate:8080".into(),
+            "gate.example.com:80:user:pass".into(),
             "203.0.113.1:80-90".into(),
             "203.0.113.1:80 203.0.113.2:80".into(),
             "old [2001:db8::1]:80:u:p".into(),
@@ -926,20 +964,31 @@ mod tests {
                 wrong.push(format!("{address:.30}: {:?}", row.errors));
             }
         }
-        for note in [
-            "call at 10:30",
-            "open 9.30:11.00, 10:30-12:45",
-            "https://shop.example.com/a?b=1",
-            "2026-01-01T10:30:15",
-            "ratio 16:9; version 1.2.3:45",
-            "meet @10:30",
-            "ops@example.com",
-            "last ip 203.0.113.1",
-            "00:11:22:33:44:55",
+        // Only perhaps one: not refused, and not ticked either.
+        for (note, sure) in [
+            ("gate:8080", false),
+            ("gate:80:user:pass", false),
+            ("gate.example.com:80", false),
+            ("socks5://gate", false),
+            ("203.0.113.1|8080|u|p", false),
+            ("last ip 203.0.113.1", false),
+            ("[2001:db8::1]", false),
+            ("TP.HCM:20 Le Loi", false),
+            ("TP.HCM:10:30-11:00", false),
+            ("call at 10:30", true),
+            ("open 9.30:11.00, 10:30-12:45", true),
+            ("https://shop.example.com/a?b=1", true),
+            ("2027-01-01T10:30:15+07:00", true),
+            ("Ca:10:30-11:00", true),
+            ("Start:10:30:15", true),
+            ("ratio 16:9; version 1.2.3:45", true),
+            ("meet @10:30", true),
+            ("ops@example.com", true),
+            ("00:11:22:33:44:55", true),
         ] {
             let row = first_row(&root, &format!("name,notes\nA,\"{note}\"\n"));
-            if !row.errors.is_empty() {
-                wrong.push(format!("{note}: {:?}", row.errors));
+            if !row.errors.is_empty() || row.ticked != sure {
+                wrong.push(format!("{note}: {:?} {}", row.errors, row.ticked));
             }
         }
         // With its own proxy a row may say what it likes.
@@ -973,6 +1022,59 @@ mod tests {
         assert_eq!(ticked("name,proxy\nA,\n"), [(false, true)]);
         assert_eq!(ticked("name=A\nproxy=\n"), [(false, true)]);
         assert_eq!(ticked("name\nA\n"), [(true, false)]);
+        for body in [
+            "name,porxy\nA,gate:8080\n",
+            "name,porxy\nA,203.0.113.1|8080|u|p\n",
+            "name,porxy\nA,\n",
+            "name,proxyid\nA,\n",
+            "name,proxyurl\nA,\n",
+            "name=A\nporxy=gate\n",
+        ] {
+            assert_eq!(ticked(body), [(false, true)], "{body}");
+        }
+        assert_eq!(
+            ticked("name,porxy,proxy\nA,x,http://203.0.113.1:80\n"),
+            [(true, false)]
+        );
+    }
+
+    #[test]
+    fn cookies_outside_their_column_are_refused_and_not_shown() {
+        let root = Root::new();
+        let json = "[{\"\"name\"\":\"\"a\"\",\"\"value\"\":\"\"hidden\"\",\"\"domain\"\":\"\"example.com\"\"}";
+        for body in [
+            format!("name,folder,cookie,notes\nA,vip,new,\"{json}]\"\n"),
+            // Cut off as well.
+            format!("name,cookie,notes\nA,,\"{json}\"\n"),
+            "name;cookie;notes\nA;sid=x; token=hidden\n".into(),
+            "name;cookie;notes;proxy;folder\nA;a=1; b=2;;203.0.113.1:80:u:hidden;\n".into(),
+            "name;notes;cookie;folder\nA;203.0.113.1:80:u:hidden;sid=x;b=hidden; c=d\n".into(),
+        ] {
+            let row = first_row(&root, &body);
+            let refused = code("profileImport.cookiesElsewhere");
+            assert!(row.errors.contains(&refused), "{body} {:?}", row.errors);
+            assert!(!serde_json::to_string(&row).unwrap().contains("hidden"));
+        }
+        for fine in [
+            "name;cookie;notes\nA;sid=x; my note\n",
+            "name;cookie;notes\nA;\"sid=x; token=y\"; a=b\n",
+            "name;notes\nA;a=b\n",
+        ] {
+            assert!(first_row(&root, fine).errors.is_empty(), "{fine}");
+        }
+    }
+
+    #[test]
+    fn two_text_profiles_without_a_line_between_them_are_refused() {
+        let root = Root::new();
+        for (body, key) in [
+            ("name=A\nname=B\nproxy=http://203.0.113.1:80\n", "name"),
+            ("proxy=\nname=A\nproxy=http://203.0.113.1:80\n", "proxy"),
+        ] {
+            let row = first_row(&root, body);
+            let twice = code_with("profileImport.fieldRepeated", &[("field", key)]);
+            assert_eq!(row.errors, [twice]);
+        }
     }
 
     #[test]
@@ -1021,7 +1123,9 @@ mod tests {
         // A key that lost its name.
         let stray = preview(&root.file(format!("name=A\n{KEY}=\n{KEY}==\n"))).unwrap();
         assert!(!serde_json::to_string(&stray).unwrap().contains(KEY));
-        assert_eq!(stray.rows[0].warnings, [code("profileImport.unknownField")]);
+        assert!(stray.rows[0]
+            .warnings
+            .contains(&code("profileImport.unknownField")));
     }
 
     #[test]

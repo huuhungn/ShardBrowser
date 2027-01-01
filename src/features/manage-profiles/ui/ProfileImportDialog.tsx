@@ -117,6 +117,9 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
 
   const { rows, unused, by_line } = file.preview;
   const good = rows.filter((r) => !r.errors.length);
+  const ready = rows.filter((r) => r.ticked);
+  const allReady = ready.every((r) => chosen.has(r.row));
+  const realIp = rows.filter((r) => !r.proxy && chosen.has(r.row)).length;
   const problems = rows.filter((r) => r.errors.length || r.warnings.length);
   const listed = onlyProblems ? problems : rows;
   const pages = Math.max(1, Math.ceil(listed.length / PER_PAGE));
@@ -142,11 +145,12 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-2.5 py-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Checkbox
-            checked={good.length > 0 && chosen.size === good.length}
-            indeterminate={chosen.size > 0 && chosen.size < good.length}
-            disabled={creating || !good.length}
+            checked={chosen.size > 0 && allReady}
+            indeterminate={chosen.size > 0 && !allReady}
+            disabled={creating || !(ready.length || chosen.size)}
             label={t("proxy.selectedOfTotal", { n: chosen.size, total: good.length })}
-            onChange={() => setChosen(new Set(chosen.size === good.length ? [] : good.map((r) => r.row)))}
+            // A row on the real IP is only ever ticked by itself.
+            onChange={() => setChosen(new Set(allReady ? [] : [...chosen, ...ready.map((r) => r.row)]))}
           />
           {problems.length > 0 && (
             <Checkbox
@@ -225,6 +229,11 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
               infoLabel={(p, total) => t("profileTable.pageInfo", { p, total, n: listed.length })}
             />
           </div>
+        )}
+        {realIp > 0 && (
+          <p className="m-0 text-right text-paragraph-xs text-warning-base">
+            {t("profileImport.realIpCount", { n: realIp })}
+          </p>
         )}
         {creating && (
           <div className="flex flex-col gap-1.5">
