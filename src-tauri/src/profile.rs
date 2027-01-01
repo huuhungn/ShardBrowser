@@ -1427,6 +1427,20 @@ pub fn set_tags(id: &str, tags: &[String]) -> Result<Vec<String>> {
     Ok(p.meta.tags)
 }
 
+/// Put one library extension on a profile or take it off, whatever else it has.
+pub fn set_extension(id: &str, extension: &str, on: bool) -> Result<()> {
+    let mut p = load_raw(id)?;
+    p.meta.extensions.retain(|x| x != extension);
+    if on {
+        if crate::extensions::load_path(extension).is_none() {
+            anyhow::bail!(crate::errcode::code("extensions.invalidId"));
+        }
+        p.meta.extensions.push(extension.to_string());
+    }
+    let body = serde_json::to_string_pretty(&p)?;
+    atomic_write(&path_for(&p.meta.id)?, body.as_bytes())
+}
+
 /// Set or clear a tag's color. Coloring an unused name creates an empty tag.
 pub fn recolor_tag(name: &str, color: Option<&str>) -> Result<()> {
     let name = normalize_tag(name).with_context(|| crate::errcode::code("profile.tagNameEmpty"))?;

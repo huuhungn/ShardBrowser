@@ -1297,6 +1297,10 @@ paths:
         Name, version, description and icon come out of the extension's own
         `manifest.json` — including `__MSG_*__` placeholders, resolved against
         its default locale.
+
+        The signature of a Chrome Web Store package is checked. A store
+        extension that is already in the library is returned as it is: no
+        second copy is made.
       requestBody:
         required: true
         content:
@@ -2011,6 +2015,26 @@ components:
           description: |
             Largest icon the manifest declares, as a `data:` URL. Null on the
             listing endpoint and on extensions that ship none.
+        store_id:
+          type: string
+          description: |
+            Its Chrome Web Store id, which is also its id in the browser.
+            Empty when it is not signed by the store.
+        everywhere:
+          type: boolean
+          description: Loaded in every profile, whatever the profile lists.
+        access:
+          type: object
+          description: What its manifest lets it do.
+          properties:
+            all_sites: { type: boolean }
+            sites:
+              type: array
+              description: Site patterns. Empty when it has every site.
+              items: { type: string }
+            permissions:
+              type: array
+              items: { type: string }
 
     AddExtensionRequest:
       type: object

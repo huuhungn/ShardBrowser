@@ -1085,6 +1085,51 @@ fn extension_delete(id: String) -> Result<(), String> {
     extensions::delete(&id).map_err(|e| e.to_string())
 }
 
+/// Load an extension in every profile, or only where it is picked.
+#[tauri::command]
+fn extension_set_everywhere(id: String, on: bool) -> Result<(), String> {
+    extensions::set_everywhere(&id, on).map_err(|e| format!("{e:#}"))
+}
+
+/// Newer versions the Web Store has of what came from it.
+#[tauri::command]
+async fn extension_updates() -> Result<Vec<extensions::updates::Update>, String> {
+    extensions::updates::check()
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Update one; without `accept` it stops at access the old version did not have.
+#[tauri::command]
+async fn extension_update(
+    id: String,
+    accept: bool,
+) -> Result<extensions::updates::Updated, String> {
+    extensions::updates::update(&id, accept)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The Chrome Web Store's search, or the one extension of a store link or id.
+#[tauri::command]
+async fn extension_market_search(
+    query: String,
+    lang: String,
+) -> Result<Vec<extensions::market::MarketItem>, String> {
+    extensions::market::search(&query, &lang)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn extension_market_icons(
+    urls: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    extensions::market::icons(urls)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 // ---- Automation ----
 
 #[tauri::command]
@@ -1333,6 +1378,17 @@ fn profile_set_tags(id: String, tags: Vec<String>) -> Result<Vec<String>, String
         profile::begin_user_mutation([&id], &crate::errcode::code("profile.actionChangeTags"))
             .map_err(|error| error.to_string())?;
     profile::set_tags(&id, &tags).map_err(|e| e.to_string())
+}
+
+/// Put one library extension on a profile or take it off.
+#[tauri::command]
+fn profile_set_extension(id: String, extension: String, on: bool) -> Result<(), String> {
+    let _claim = profile::begin_user_mutation(
+        [&id],
+        &crate::errcode::code("profile.actionChangeExtensions"),
+    )
+    .map_err(|error| error.to_string())?;
+    profile::set_extension(&id, &extension, on).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2573,6 +2629,11 @@ mod profile_mutation_boundary_tests {
             profile_id.to_string(),
             vec!["tag".to_string()],
         ));
+        assert_running_blocked(profile_set_extension(
+            profile_id.to_string(),
+            "extension".to_string(),
+            true,
+        ));
         assert_running_blocked(cookies_import(profile_id.to_string(), "[]".to_string()));
 
         tracker.set_running_for_test(profile_id, false);
@@ -2643,6 +2704,12 @@ pub fn run() {
             trash_purge,
             trash_empty,
             extension_list,
+            extension_set_everywhere,
+            extension_updates,
+            extension_update,
+            extension_market_search,
+            extension_market_icons,
+            profile_set_extension,
             extension_import,
             extension_import_url,
             extension_delete,

@@ -754,3 +754,85 @@ fn imported_cookies_are_there_when_the_profile_first_opens() {
         assert_eq!(seen, "login=kept");
     });
 }
+
+/// Also needs the network: the package, the search and the update are the
+/// Chrome Web Store's own, so this is what tells when the store changes them.
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; reads the Chrome Web Store and launches an isolated headless engine"]
+fn a_web_store_extension_runs_under_its_own_id_and_updates() {
+    use crate::extensions::{self, market, updates};
+    const COOKIE_EDITOR: &str = "hlkenndednhfkekhgcdicdfddnkalmdm";
+    with_test_engine("", async {
+        let found = market::search("cookie editor", "en").await.unwrap();
+        let shown = found
+            .iter()
+            .find(|i| i.id == COOKIE_EDITOR)
+            .expect("the store lists it");
+        assert!(shown.users > 0 && shown.access.is_some());
+        let one = market::search(COOKIE_EDITOR, "vi").await.unwrap();
+        assert_eq!(one.len(), 1);
+        let none = market::search("qzxvkjwpfhgm", "en").await.unwrap();
+        assert!(none.is_empty(), "{none:?}");
+        let icons = market::icons(vec![shown.icon_url.clone()]).await.unwrap();
+        assert!(icons[&shown.icon_url].starts_with("data:image/"));
+
+        let added = extensions::import_url(COOKIE_EDITOR).await.unwrap();
+        assert_eq!(added.store_id, COOKIE_EDITOR);
+        let again = extensions::import_url(COOKIE_EDITOR).await.unwrap();
+        assert_eq!(again.id, added.id);
+        assert!(updates::check().await.unwrap().is_empty());
+
+        // As if the library held an older version.
+        let manifest = std::path::Path::new(&added.path).join("manifest.json");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let now = format!("\"{}\"", added.version);
+        assert!(text.contains(&now));
+        std::fs::write(&manifest, text.replace(&now, "\"0.0.1\"")).unwrap();
+        let offered = updates::check().await.unwrap();
+        assert_eq!(offered[0].version, added.version);
+        let updated = updates::update(&added.id, false).await.unwrap();
+        assert_eq!(updated.entry.unwrap().version, added.version);
+
+        extensions::set_everywhere(&added.id, true).unwrap();
+        let print = json!({
+            "name": "fixture",
+            "navigator": { "platform": "Windows" },
+            "screen": { "width": 1920, "height": 1080 }
+        });
+        let library = store::fingerprints_dir().unwrap();
+        std::fs::write(library.join("fixture.json"), print.to_string()).unwrap();
+        let mut stored = crate::profile::StoredProfile::default();
+        stored.config.insert("name".into(), json!("Shop"));
+        crate::profile::save_raw(&mut stored).unwrap();
+        let id = stored.meta.id;
+
+        let opened = launch::launch_profile(&id, true, true, false)
+            .await
+            .unwrap();
+        let answer: anyhow::Result<serde_json::Value> = async {
+            let cdp = opened.cdp.ok_or_else(|| anyhow::anyhow!("no CDP"))?;
+            cdp::attach(id.clone(), cdp.web_socket_debugger_url).await?;
+            let url = format!("chrome-extension://{COOKIE_EDITOR}/manifest.json");
+            cdp::page_call(&id, "Page.navigate", json!({ "url": url })).await?;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            ask_page(&id, "location.href + ' ' + document.body.innerText").await
+        }
+        .await;
+        // Its files are being read now, so an update waits.
+        let busy = updates::update(&added.id, true).await;
+        cdp::detach(&id);
+        assert!(Tracker::shared().kill(&id).await.unwrap());
+        gone_after(&id).await;
+        let answer = answer.unwrap();
+        let answer = answer.as_str().unwrap();
+        assert!(
+            answer.contains(COOKIE_EDITOR) && answer.contains("manifest_version"),
+            "{answer}"
+        );
+        let busy = format!("{:#}", busy.unwrap_err());
+        assert!(
+            crate::errcode::has_code(&busy, "extensions.inUse"),
+            "{busy}"
+        );
+    });
+}

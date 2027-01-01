@@ -472,11 +472,8 @@ pub async fn launch_profile_synced(
         .map(|p| p.display().to_string())
         .collect();
     ext_paths.extend(
-        stored
-            .meta
-            .extensions
+        extensions::launch_paths(&stored.meta.extensions)
             .iter()
-            .filter_map(|id| extensions::load_path(id))
             .map(|p| p.display().to_string()),
     );
     if !ext_paths.is_empty() {
