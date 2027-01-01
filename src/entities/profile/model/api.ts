@@ -37,6 +37,14 @@ export const devtoolsContext = (profileId: string) =>
 /** Raises the profile's current page — used to surface a verification prompt. */
 export const devtoolsActivate = (profileId: string) =>
   invoke<DevtoolsTarget>("devtools_activate", { profileId });
+/** What a running profile's window shows; `stamp` names a picture, so an unchanged one is not sent twice. */
+export type LiveView =
+  | { state: "picture"; stamp: string; url: string }
+  | { state: "same" | "minimized" | "noWindow" };
+export const profileLiveView = (profileId: string, seen: string | null) =>
+  invoke<LiveView>("profile_live_view", { profileId, seen });
+/** Brings a running profile's window to the front; false when it has none. */
+export const profileShowWindow = (profileId: string) => invoke<boolean>("profile_show_window", { profileId });
 export const processKill = (profileId: string) => invoke<boolean>("process_kill", { profileId });
 /** `allowRealIp` lets this one launch through when the proxy exits from this computer's own IP. */
 export const launch = (profileId: string, allowRealIp = false) =>

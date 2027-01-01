@@ -89,8 +89,10 @@ aes-gcm = "0.10"
 getrandom = "0.2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",            # HLOCAL + LocalFree live here in 0.59
+    "Win32_Graphics_Gdi",          # Small pictures of the running browser windows
     "Win32_Security_Cryptography", # CryptProtectData / CryptUnprotectData
     "Win32_Storage_FileSystem",    # Atomic profile JSON replacement
+    "Win32_Storage_Xps",           # PrintWindow
     "Win32_System_Recovery",       # RegisterApplicationRestart
     "Win32_System_Registry",       # The user and machine PATH for the MCP client CLIs
     "Win32_System_SystemInformation", # The physical memory of this computer

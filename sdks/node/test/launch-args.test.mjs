@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CDP_ARGS } from "../dist/browser.js";
+import { CDP_ARGS, withDisabledFeatures } from "../dist/browser.js";
 import { Profile } from "../dist/profile.js";
 
 test("CDP launches unlock the Motion domain", () => {
@@ -29,4 +29,12 @@ test("desktop Linux is claimed by its platform, Android is not", () => {
 
   assert.equal(new Profile({ client_hints: { mobile: true } }).claimsMobile, true);
   assert.equal(new Profile({ navigator: { platform: "Win32" } }).claimsLinuxDesktop, false);
+});
+
+test("disabled features travel in one switch", () => {
+  assert.deepEqual(
+    withDisabledFeatures(["--a", "--disable-features=Foo,Bar", "--b"], ["WebGPU"]),
+    ["--a", "--b", "--disable-features=WebGPU,Foo,Bar"],
+  );
+  assert.deepEqual(withDisabledFeatures(["--a"], []), ["--a"]);
 });

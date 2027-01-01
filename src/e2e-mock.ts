@@ -329,6 +329,7 @@ type E2EWindow = Window & {
   __resolveUpdateCheck?: () => void;
   __e2eOpenLinks?: (string | null)[];
   __e2eStartedElsewhere?: string[];
+  __e2eLiveViews?: Record<string, { state: string; stamp?: string; url?: string }>;
   __e2eExtensions?: { id: string; name: string; store_id: string; version: string; everywhere: boolean }[];
   /** Library id → what the store has; `asks_for` makes the update wait for a yes. */
   __e2eExtensionUpdates?: Record<string, { version: string; asks_for?: object }>;
@@ -954,6 +955,17 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "location_recheck":
       count("LocationRechecks");
       return null;
+    case "profile_live_view": {
+      count("LiveViews");
+      const { profileId, seen } = payload as { profileId: string; seen: string | null };
+      const view = (window as E2EWindow).__e2eLiveViews?.[profileId];
+      if (view) return view.state === "picture" && view.stamp === seen ? { state: "same" } : view;
+      const page = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300"><rect width="480" height="300" fill="#fff"/><rect width="480" height="44" fill="#dfe3ea"/><rect x="60" y="14" width="360" height="18" rx="9" fill="#fff"/><rect x="40" y="76" width="220" height="22" rx="4" fill="#27314a"/><rect x="40" y="116" width="400" height="10" rx="4" fill="#c5cbd6"/><rect x="40" y="136" width="340" height="10" rx="4" fill="#c5cbd6"/><rect x="40" y="170" width="120" height="90" rx="8" fill="#6c7cff"/><rect x="180" y="170" width="120" height="90" rx="8" fill="#27c08a"/><rect x="320" y="170" width="120" height="90" rx="8" fill="#ffb44a"/></svg>`;
+      return seen === "1" ? { state: "same" } : { state: "picture", stamp: "1", url: `data:image/svg+xml;base64,${btoa(page)}` };
+    }
+    case "profile_show_window":
+      document.documentElement.dataset.e2eShownWindow = (payload as { profileId: string }).profileId;
+      return true;
     case "process_kill":
       return false; // no child: the fixture's launches never leave a browser behind
     case "launch_cancel":

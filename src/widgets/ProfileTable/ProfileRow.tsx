@@ -14,7 +14,7 @@ import { pollWhileVisible } from "../../shared/lib/visiblePoll";
 
 /// Total run time, ticking while the profile runs. Ticks by itself, so a
 /// running browser does not redraw the whole table every second.
-function RunTime({ total, since }: { total: number; since?: number }) {
+export function RunTime({ total, since }: { total: number; since?: number }) {
   const [, tick] = useState(0);
   useEffect(() => {
     if (!since) return;

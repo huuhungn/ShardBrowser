@@ -1,12 +1,14 @@
-import { useEffect } from "react";
-import { Button } from "@proxyshard/shardx-ui-kit";
+import { useEffect, useState } from "react";
+import { Button, SegmentControl } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
+import { HOST_OS } from "../../shared/lib/utils";
 import { useProfile } from "../../entities/profile";
 import { BrowsersMetrics } from "../../widgets/ProfileTable/BrowsersMetrics";
 import { FolderTabs } from "../../widgets/ProfileTable/FolderTabs";
 import { ProfileToolbar } from "../../widgets/ProfileTable/ProfileToolbar";
 import { ProfileTable } from "../../widgets/ProfileTable/ProfileTable";
+import { LiveWall } from "../../widgets/LiveWall/LiveWall";
 import {
   BulkActionsBar,
   ProfileTemplatePicker,
@@ -27,6 +29,7 @@ export function BrowsersPage() {
   const error = useProfile((s) => s.error);
 
   const t = useT();
+  const [view, setView] = useState<"list" | "live">("list");
 
   useEffect(() => { init(); }, [init]);
   // Poll real child-process status (anchors the uptime clock, refreshes totals).
@@ -51,7 +54,19 @@ export function BrowsersPage() {
           <div className="min-w-0 flex-[1_1_24rem]">
             <FolderTabs />
           </div>
-          <ProfileToolbar />
+          <ProfileToolbar>
+            {/* Only Windows can draw another program's window. */}
+            {HOST_OS === "Windows" && (
+              <div className="w-max">
+                <SegmentControl
+                  size="small"
+                  value={view}
+                  items={[{ value: "list", label: t("live.list") }, { value: "live", label: t("live.live") }]}
+                  onChange={(v) => setView(v as "list" | "live")}
+                />
+              </div>
+            )}
+          </ProfileToolbar>
         </div>
       </div>
 
@@ -71,7 +86,9 @@ export function BrowsersPage() {
         </div>
       )}
 
-      {status === "ready" && <ProfileTable />}
+      {status === "ready" && (view === "live"
+        ? <LiveWall onShowList={() => setView("list")} />
+        : <ProfileTable />)}
 
       <ProfileTemplatePicker />
       <ProfileFolderModal />

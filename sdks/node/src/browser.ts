@@ -22,6 +22,27 @@ import { linuxProxyCrashes, type Runtime } from "./runtime.js";
 import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "./screen.js";
 import { settleVoices } from "./voices.js";
 
+/**
+ * Autofill checks that end in a Windows password test: on a new user data folder the
+ * browser tries an empty password on the account it runs under, so every new folder is
+ * one failed Windows sign-in (event 4625), and ten in ten minutes lock the account.
+ * Found by aliasmode/aliasmode#351 (Apache-2.0); confirmed on engine 159.0.8154.58.
+ */
+const WINDOWS_SIGN_IN_CHECKS = ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"];
+
+/**
+ * `argv` with every `--disable-features` switch joined into one, `features` first.
+ * Chromium reads only the last switch of that name.
+ */
+export function withDisabledFeatures(argv: readonly string[], features: readonly string[]): string[] {
+  const prefix = "--disable-features=";
+  const named = argv.filter((a) => a.startsWith(prefix))
+    .flatMap((a) => a.slice(prefix.length).split(",")).filter(Boolean);
+  const all = [...features, ...named];
+  const rest = argv.filter((a) => !a.startsWith(prefix));
+  return all.length ? [...rest, prefix + all.join(",")] : rest;
+}
+
 /** Switches a CDP launch adds. `--shardx-automation` gates the Motion domain,
  *  which every synthesised click and keystroke goes through. Without it
  *  `Motion.createPointer` comes back as "wasn't found": the domain is absent
@@ -217,15 +238,11 @@ export class Browser {
     const fpFile = join(udd, "fingerprint.json");
     writeFileSync(fpFile, JSON.stringify(profile.config));
 
-    const argv: string[] = [
+    let argv: string[] = [
       `--fingerprint-profile=${fpFile}`,
       `--user-data-dir=${udd}`,
       "--no-first-run",
     ];
-    // A Linux profile keeps navigator.gpu and answers the adapter request with
-    // nothing, as Chrome on Linux does; the switch would remove the object too.
-    if (!profile.hasWebGPU && !profile.claimsLinuxDesktop)
-      argv.push("--disable-features=WebGPU");
     if (!opts.headless && !opts.cdp) {
       argv.push("--restore-last-session", "--hide-crash-restore-bubble");
     }
@@ -263,6 +280,12 @@ export class Browser {
     }
     if (opts.headless) argv.push("--headless=new");
     if (opts.extraArgs) argv.push(...opts.extraArgs);
+    argv = withDisabledFeatures(argv, [
+      // A Linux profile keeps navigator.gpu and answers the adapter request with
+      // nothing, as Chrome on Linux does; the switch would remove the object too.
+      ...(!profile.hasWebGPU && !profile.claimsLinuxDesktop ? ["WebGPU"] : []),
+      ...(process.platform === "win32" ? WINDOWS_SIGN_IN_CHECKS : []),
+    ]);
 
     const child = spawn(binaryPath, argv, {
       env: { ...process.env, ...(opts.env ?? {}) },

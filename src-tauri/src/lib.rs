@@ -26,6 +26,7 @@ pub mod http_session;
 mod import_table;
 mod last_launch;
 mod launch;
+mod live_view;
 mod platform_version;
 mod profile_icon;
 mod profile_import;
@@ -2759,6 +2760,8 @@ pub fn run() {
             fingerprint_dir,
             read_text_file,
             process_list,
+            live_view::profile_live_view,
+            live_view::profile_show_window,
             devtools_context,
             devtools_activate,
             process_kill,

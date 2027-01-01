@@ -36,6 +36,27 @@ from .runtime import (
 from .screen import apply_screen_strategy, default_mode_for
 from .voices import settle_voices
 
+# Autofill checks that end in a Windows password test: on a new user data folder the
+# browser tries an empty password on the account it runs under, so every new folder is
+# one failed Windows sign-in (event 4625), and ten in ten minutes lock the account.
+# Found by aliasmode/aliasmode#351 (Apache-2.0); confirmed on engine 159.0.8154.58.
+_WINDOWS_SIGN_IN_CHECKS = ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"]
+
+
+def _with_disabled_features(argv: list[str], features: list[str]) -> list[str]:
+    """`argv` with every ``--disable-features`` switch joined into one, `features` first.
+
+    Chromium reads only the last switch of that name.
+    """
+    prefix = "--disable-features="
+    names = list(features)
+    for arg in argv:
+        if arg.startswith(prefix):
+            names += [name for name in arg[len(prefix):].split(",") if name]
+    rest = [arg for arg in argv if not arg.startswith(prefix)]
+    return [*rest, prefix + ",".join(names)] if names else rest
+
+
 _NOISE_DEFAULT = {
     "canvas":       {"enabled": False, "seed": 0},
     "webgl":        {"enabled": False, "seed": 0, "intensity": 0},
@@ -222,10 +243,6 @@ class Browser:
             f"--user-data-dir={udd}",
             "--no-first-run",
         ]
-        # A Linux profile keeps navigator.gpu and answers the adapter request
-        # with nothing, as Chrome on Linux does; the switch removes the object.
-        if not profile.has_webgpu and not profile.claims_linux_desktop:
-            argv.append("--disable-features=WebGPU")
         if not headless and not cdp:
             argv += ["--restore-last-session", "--hide-crash-restore-bubble"]
         # Engine-side real-screen switch only fires on use_host (where the
@@ -273,6 +290,14 @@ class Browser:
             argv.append("--headless=new")
         if extra_args:
             argv += list(extra_args)
+        disabled: list[str] = []
+        # A Linux profile keeps navigator.gpu and answers the adapter request
+        # with nothing, as Chrome on Linux does; the switch removes the object.
+        if not profile.has_webgpu and not profile.claims_linux_desktop:
+            disabled.append("WebGPU")
+        if sys.platform == "win32":
+            disabled += _WINDOWS_SIGN_IN_CHECKS
+        argv = _with_disabled_features(argv, disabled)
 
         proc_env = os.environ.copy()
         if env:

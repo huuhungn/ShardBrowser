@@ -196,6 +196,33 @@ impl Drop for BrowserSession {
     }
 }
 
+/// Autofill checks that end in a Windows password test: on a new user data folder the
+/// browser tries an empty password on the account it runs under, so every new folder is
+/// one failed Windows sign-in (event 4625), and ten in ten minutes lock the account.
+/// Found by aliasmode/aliasmode#351 (Apache-2.0); confirmed on engine 159.0.8154.58.
+const WINDOWS_SIGN_IN_CHECKS: [&str; 2] =
+    ["AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"];
+
+/// `argv` with every `--disable-features` switch joined into one, `features` first.
+/// Chromium reads only the last switch of that name.
+fn with_disabled_features(argv: Vec<String>, features: &[&str]) -> Vec<String> {
+    const SWITCH: &str = "--disable-features=";
+    let mut names: Vec<String> = features.iter().map(|f| f.to_string()).collect();
+    let mut rest = Vec::with_capacity(argv.len() + 1);
+    for arg in argv {
+        match arg.strip_prefix(SWITCH) {
+            Some(named) => {
+                names.extend(named.split(',').filter(|f| !f.is_empty()).map(String::from))
+            }
+            None => rest.push(arg),
+        }
+    }
+    if !names.is_empty() {
+        rest.push(format!("{SWITCH}{}", names.join(",")));
+    }
+    rest
+}
+
 pub struct Browser {
     runtime: Arc<Runtime>,
 }
@@ -290,12 +317,6 @@ impl Browser {
             format!("--user-data-dir={}", udd.display()),
             "--no-first-run".into(),
         ];
-        // A profile claiming desktop Linux keeps navigator.gpu and answers the
-        // adapter request with nothing, which is what Chrome on Linux does;
-        // disabling the feature would remove the object as well.
-        if !profile.has_webgpu() && !profile.claims_linux_desktop() {
-            argv.push("--disable-features=WebGPU".into());
-        }
         if !opts.headless && !opts.cdp {
             argv.push("--restore-last-session".into());
             argv.push("--hide-crash-restore-bubble".into());
@@ -362,6 +383,17 @@ impl Browser {
             argv.push("--headless=new".into());
         }
         argv.extend(opts.extra_args.iter().cloned());
+        let mut disabled = Vec::new();
+        // A profile claiming desktop Linux keeps navigator.gpu and answers the
+        // adapter request with nothing, which is what Chrome on Linux does;
+        // disabling the feature would remove the object as well.
+        if !profile.has_webgpu() && !profile.claims_linux_desktop() {
+            disabled.push("WebGPU");
+        }
+        if cfg!(windows) {
+            disabled.extend(WINDOWS_SIGN_IN_CHECKS);
+        }
+        let argv = with_disabled_features(argv, &disabled);
 
         let mut cmd = Command::new(binary_path);
         cmd.args(&argv)
@@ -475,5 +507,20 @@ mod close_over_cdp_tests {
         assert!(!exits_within(&mut child, std::time::Duration::from_millis(300)).await);
         child.kill().unwrap();
         assert!(exits_within(&mut child, std::time::Duration::from_secs(5)).await);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_disabled_features;
+
+    #[test]
+    fn disabled_features_travel_in_one_switch() {
+        let argv = ["--a", "--disable-features=Foo,Bar", "--b"].map(String::from);
+        assert_eq!(
+            with_disabled_features(argv.to_vec(), &["WebGPU"]),
+            ["--a", "--b", "--disable-features=WebGPU,Foo,Bar"]
+        );
+        assert_eq!(with_disabled_features(vec!["--a".into()], &[]), ["--a"]);
     }
 }
