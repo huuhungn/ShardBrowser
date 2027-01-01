@@ -158,6 +158,11 @@ fn parse(input: &str) -> Result<Account> {
     Ok(account)
 }
 
+/// Whether `input` is a secret [`set`] would keep.
+pub fn is_secret(input: &str) -> bool {
+    parse(input).is_ok()
+}
+
 fn code_at(account: &Account, unix_ms: u64) -> Result<Code> {
     fn digest<M: Mac + hmac::digest::KeyInit>(key: &[u8], counter: u64) -> Result<Vec<u8>> {
         let mut mac = <M as Mac>::new_from_slice(key).map_err(|e| anyhow!("{e}"))?;

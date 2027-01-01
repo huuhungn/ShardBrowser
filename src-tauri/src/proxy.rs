@@ -434,7 +434,12 @@ async fn probe_inner(entry: &ProxyEntry) -> Result<u128> {
 
 /// Parse a single proxy line for inline (unsaved) use by the API.
 pub fn parse_single(line: &str) -> Option<ProxyEntry> {
-    let (entry, last_port) = parse_one(line.trim(), &ProxyKind::Socks5)?;
+    parse_single_as(line, ProxyKind::Socks5)
+}
+
+/// `parse_single`, with the protocol of a proxy that names none.
+pub fn parse_single_as(line: &str, default_kind: ProxyKind) -> Option<ProxyEntry> {
+    let (entry, last_port) = parse_one(line.trim(), &default_kind)?;
     (last_port == entry.port).then_some(entry)
 }
 

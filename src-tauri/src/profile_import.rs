@@ -1,0 +1,766 @@
+//! Creates many profiles from a file. `preview` says what every row would
+//! become and writes nothing; `create` reads the same file again and makes the
+//! rows the operator kept, each one whole or not at all.
+//!
+//! A row that asks for a proxy we cannot use is an error, never a profile
+//! without one: that profile would show this computer's own IP. Cookies and a
+//! two-factor key we cannot read are only left out, with a warning, because
+//! both can be added to the finished profile.
+
+use crate::cookies::Cookie;
+use crate::errcode::{code, code_with};
+use crate::fingerprints::{self, LibraryEntry};
+use crate::import_table::{self, Field, Record, Table};
+use crate::profile::{self, StoredProfile};
+use crate::proxy::{self, ProxyEntry, ProxyKind};
+use crate::two_factor;
+use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
+
+/// One row as the dialog shows it: no password, cookie or key in it.
+#[derive(Debug, Serialize)]
+pub struct PreviewRow {
+    row: usize,
+    name: String,
+    folder: String,
+    tags: Vec<String>,
+    notes: String,
+    /// `socks5://host:port`, without the login; None = no proxy.
+    proxy: Option<String>,
+    cookies: usize,
+    two_factor: bool,
+    /// The row cannot be created.
+    errors: Vec<String>,
+    /// The row is created, but not quite as written.
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    /// Proves to `create` that the file is still the one shown.
+    digest: String,
+    /// `row` counts lines of a text file, not rows of a table.
+    by_line: bool,
+    /// Titles of the columns that hold something and are not used.
+    unused: Vec<String>,
+    rows: Vec<PreviewRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Failure {
+    row: usize,
+    name: String,
+    error: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    created: usize,
+    failed: Vec<Failure>,
+}
+
+#[derive(Debug, Default)]
+struct Row {
+    number: usize,
+    name: String,
+    folder: String,
+    tags: Vec<String>,
+    notes: String,
+    proxy: Option<ProxyEntry>,
+    cookies: Vec<Cookie>,
+    two_factor: Option<String>,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn read_file(path: &Path) -> Result<(String, Table)> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(import_table::MAX_FILE + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| anyhow!(code("profileImport.cannotOpen")))?;
+    if bytes.len() as u64 > import_table::MAX_FILE {
+        bail!(code_with(
+            "profileImport.fileTooLarge",
+            &[("max", &(import_table::MAX_FILE >> 20).to_string())]
+        ));
+    }
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let table = import_table::read(&bytes)?;
+    if table.records.is_empty() {
+        bail!(code("profileImport.noRows"));
+    }
+    Ok((digest, table))
+}
+
+pub fn preview(path: &Path) -> Result<Preview> {
+    let (digest, table) = read_file(path)?;
+    let (rows, unused) = plan(&table)?;
+    Ok(Preview {
+        digest,
+        by_line: table.by_line,
+        unused: unused.into_iter().collect(),
+        rows: rows
+            .into_iter()
+            .map(|row| PreviewRow {
+                row: row.number,
+                name: cut(&row.name),
+                folder: cut(&row.folder),
+                tags: row.tags,
+                notes: cut(&row.notes),
+                proxy: row.proxy.as_ref().map(without_login),
+                cookies: row.cookies.len(),
+                two_factor: row.two_factor.is_some(),
+                errors: row.errors,
+                warnings: row.warnings,
+            })
+            .collect(),
+    })
+}
+
+/// Enough of a text to know it by; a cell may hold a megabyte.
+fn cut(text: &str) -> String {
+    text.chars().take(200).collect()
+}
+
+fn without_login(proxy: &ProxyEntry) -> String {
+    ProxyEntry {
+        username: String::new(),
+        password: String::new(),
+        ..proxy.clone()
+    }
+    .to_proxy_server_arg()
+}
+
+/// What every record becomes, and the titles that are not used.
+fn plan(table: &Table) -> Result<(Vec<Row>, BTreeSet<String>)> {
+    let mut taken: HashMap<String, Option<usize>> = profile::existing_profile_names()?
+        .into_iter()
+        .map(|(_, name)| (name.to_lowercase(), None))
+        .collect();
+    let mut tags_in_use = profile::tag_names_in_use()?;
+    let mut unused = BTreeSet::new();
+    let mut rows: Vec<Row> = table
+        .records
+        .iter()
+        .map(|record| read_record(record, &mut tags_in_use, &mut unused))
+        .collect();
+
+    for row in rows.iter_mut().filter(|row| !row.name.is_empty()) {
+        match profile::normalize_profile_name(&row.name) {
+            Ok(name) => row.name = name,
+            Err(error) => {
+                row.errors.push(error.to_string());
+                continue;
+            }
+        }
+        match taken.get(&row.name.to_lowercase()) {
+            Some(None) => row
+                .errors
+                .push(code_with("profile.nameTaken", &[("name", &row.name)])),
+            Some(Some(first)) => row.errors.push(code_with(
+                "profileImport.nameRepeated",
+                &[("row", &first.to_string())],
+            )),
+            // A row that cannot be created does not keep its name from another.
+            None if row.errors.is_empty() => {
+                taken.insert(row.name.to_lowercase(), Some(row.number));
+            }
+            None => {}
+        }
+    }
+    // Last, so that no name written in the file is given away.
+    let mut number = 0;
+    for row in rows.iter_mut().filter(|row| row.name.is_empty()) {
+        while row.name.is_empty() || taken.contains_key(&row.name.to_lowercase()) {
+            number += 1;
+            row.name = format!("Profile {number}");
+        }
+        taken.insert(row.name.to_lowercase(), Some(row.number));
+        row.warnings.push(code("profileImport.nameGiven"));
+    }
+    Ok((rows, unused))
+}
+
+fn read_record(
+    record: &Record,
+    tags_in_use: &mut Vec<String>,
+    unused: &mut BTreeSet<String>,
+) -> Row {
+    let mut row = Row {
+        number: record.number,
+        errors: record.problem.iter().cloned().collect(),
+        ..Default::default()
+    };
+    let (mut kind, mut address, mut cookies, mut key) = ("", "", "", "");
+    let mut wants_exit = false;
+    let mut seen = HashSet::new();
+    for (title, value) in &record.fields {
+        let mut field = Field::of(title);
+        // The first of two columns for one thing counts. A second proxy is then
+        // like any other sign that the row wants one.
+        if !matches!(field, Field::Unused | Field::ExitHint) && !seen.insert(field as u8) {
+            field = match field {
+                Field::Proxy | Field::ProxyType => Field::ExitHint,
+                _ => Field::Unused,
+            };
+        }
+        match field {
+            Field::Name => row.name = value.clone(),
+            Field::Folder => row.folder = value.replace(char::is_control, " "),
+            Field::Notes => row.notes = value.clone(),
+            Field::Tags => {
+                let tags: Vec<String> = value
+                    .split([',', ';', '|', '\n'])
+                    .map(str::to_string)
+                    .collect();
+                row.tags = profile::canonical_tags(&tags, tags_in_use);
+                for tag in &row.tags {
+                    if !tags_in_use.contains(tag) {
+                        tags_in_use.push(tag.clone());
+                    }
+                }
+            }
+            Field::Proxy => address = value,
+            Field::ProxyType => kind = value,
+            Field::Cookies => cookies = value,
+            Field::TwoFactor => key = value,
+            Field::ExitHint | Field::Unused => {
+                wants_exit |= field == Field::ExitHint;
+                unused.insert(title.chars().take(40).collect());
+            }
+        }
+    }
+    if row.tags.len() > profile::MAX_TAGS_PER_PROFILE {
+        row.errors.push(code_with(
+            "profile.tooManyTags",
+            &[("max", &profile::MAX_TAGS_PER_PROFILE.to_string())],
+        ));
+    }
+    match read_proxy(kind, address, wants_exit) {
+        Ok((proxy, warning)) => {
+            row.proxy = proxy;
+            row.warnings.extend(warning);
+        }
+        Err(error) => row.errors.push(error),
+    }
+    if !cookies.is_empty() {
+        match crate::cookie_import::parse(cookies) {
+            Ok(parsed) => {
+                row.cookies = parsed.cookies;
+                if !parsed.skipped.is_empty() {
+                    row.warnings.push(code_with(
+                        "profileImport.cookiesSkipped",
+                        &[("n", &parsed.skipped.len().to_string())],
+                    ));
+                }
+            }
+            // Name=Value among them: it does not say which site they are for.
+            Err(_) => row.warnings.push(code("profileImport.cookiesUnreadable")),
+        }
+    }
+    if !key.is_empty() {
+        if two_factor::is_secret(key) {
+            row.two_factor = Some(key.to_string());
+        } else {
+            row.warnings.push(code("profileImport.badTwoFactor"));
+        }
+    }
+    row
+}
+
+/// The proxy of a row and what had to be assumed about it, or why the row
+/// cannot be created. None only when nothing in the row asks for a proxy.
+fn read_proxy(
+    kind: &str,
+    address: &str,
+    wants_exit: bool,
+) -> Result<(Option<ProxyEntry>, Option<String>), String> {
+    let kind: String = kind
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    // ":::" is a template with nothing filled in.
+    let address = if address.chars().all(|c| c == ':') {
+        ""
+    } else {
+        address
+    };
+    let wanted = match kind.as_str() {
+        "noproxy" | "none" | "direct" if address.is_empty() => return Ok((None, None)),
+        "noproxy" | "none" | "direct" => return Err(code("profileImport.proxyContradicts")),
+        "" if address.is_empty() && !wants_exit => return Ok((None, None)),
+        "http" => Some(ProxyKind::Http),
+        "https" => Some(ProxyKind::Https),
+        "socks5" | "socks5h" => Some(ProxyKind::Socks5),
+        "" => None,
+        // ssh, or the brand of a provider: only an address that says its own
+        // protocol can be used.
+        _ if kind == "ssh" || address.is_empty() => {
+            return Err(code("profileImport.proxyTypeUnsupported"))
+        }
+        _ => None,
+    };
+    if address.is_empty() {
+        return Err(code("profileImport.proxyMissing"));
+    }
+    let read = |default: ProxyKind| {
+        proxy::parse_single_as(address, default).filter(|_| !address.contains(char::is_control))
+    };
+    let (Some(proxy), Some(as_http)) = (
+        read(wanted.clone().unwrap_or(ProxyKind::Socks5)),
+        read(ProxyKind::Http),
+    ) else {
+        return Err(code("profileImport.proxyUnreadable"));
+    };
+    let names_kind =
+        read(ProxyKind::Socks5).is_some_and(|as_socks5| as_socks5.kind == as_http.kind);
+    if !names_kind && wanted.is_none() && !kind.is_empty() {
+        return Err(code("profileImport.proxyTypeUnsupported"));
+    }
+    let warning =
+        (wanted.as_ref() != Some(&proxy.kind) && !(names_kind && kind.is_empty())).then(|| {
+            let kind = match proxy.kind {
+                ProxyKind::Socks5 => "SOCKS5",
+                ProxyKind::Http => "HTTP",
+                ProxyKind::Https => "HTTPS",
+            };
+            code_with("profileImport.proxyTypeTaken", &[("type", kind)])
+        });
+    Ok((Some(proxy), warning))
+}
+
+/// Makes the rows `chosen` of the file `preview` read. A row that fails takes
+/// back what it wrote and the others go on. `done` hears the count after each.
+pub fn create(
+    path: &Path,
+    digest: &str,
+    chosen: &[usize],
+    window: Option<&tauri::WebviewWindow>,
+    done: impl Fn(usize),
+) -> Result<Report> {
+    create_with(path, digest, chosen, done, |row, id, template| {
+        save(row, id, template, window)
+    })
+}
+
+fn create_with(
+    path: &Path,
+    digest: &str,
+    chosen: &[usize],
+    done: impl Fn(usize),
+    save: impl Fn(&Row, &str, &LibraryEntry) -> Result<()>,
+) -> Result<Report> {
+    let (found, table) = read_file(path)?;
+    if found != digest {
+        bail!(code("profileImport.fileChanged"));
+    }
+    let chosen: HashSet<usize> = chosen.iter().copied().collect();
+    let ids: Vec<String> = chosen
+        .iter()
+        .map(|_| uuid::Uuid::new_v4().to_string())
+        .collect();
+    // Held to the end: names stay free, and a new profile cannot be started
+    // before its cookies and its key are in place.
+    let _claim = profile::begin_user_mutation(&ids, &code("profile.actionImportProfiles"))?;
+    let (rows, _) = plan(&table)?;
+    let library = fingerprints::list_all()?;
+    let platform = crate::host_platform();
+    let mut report = Report {
+        created: 0,
+        failed: Vec::new(),
+    };
+    let rows = rows.iter().filter(|row| chosen.contains(&row.number));
+    for (at, (row, id)) in rows.zip(&ids).enumerate() {
+        let result = match row.errors.first() {
+            Some(error) => Err(anyhow!(error.clone())),
+            None => match fingerprints::pick(&library, &platform) {
+                Some(template) => save(row, id, template),
+                None => bail!(code("profileImport.noFingerprints")),
+            },
+        };
+        match result {
+            Ok(()) => report.created += 1,
+            Err(error) => report.failed.push(Failure {
+                row: row.number,
+                name: cut(&row.name),
+                error: told(&error),
+            }),
+        }
+        done(at + 1);
+    }
+    crate::notify_store_changed("proxies");
+    crate::notify_store_changed("profiles");
+    Ok(report)
+}
+
+/// The code an error carries; anything else goes to the log only.
+fn told(error: &anyhow::Error) -> String {
+    let text = error.to_string();
+    if text.starts_with("[[shardx:") {
+        return text;
+    }
+    eprintln!("[profile-import] a row was not created: {error:#}");
+    code("profileImport.rowFailed")
+}
+
+fn save(
+    row: &Row,
+    id: &str,
+    template: &LibraryEntry,
+    window: Option<&tauri::WebviewWindow>,
+) -> Result<()> {
+    let proxy = row.proxy.clone().map(proxy::upsert_dedup).transpose()?;
+    let proxy_id = proxy.map(|proxy| proxy.id);
+    let result = write(row, id, template, window, proxy_id.clone());
+    if result.is_err() {
+        if let Err(error) = profile::delete(id) {
+            eprintln!("[profile-import] {id} of a failed row is left behind: {error:#}");
+        }
+        // An entry that kept the id drawn for this row was not there before it.
+        let added = proxy_id.filter(|id| row.proxy.as_ref().is_some_and(|new| new.id == *id));
+        if let Some(Err(error)) = added.map(|id| proxy::delete(&id)) {
+            eprintln!("[profile-import] the proxy of a failed row is left behind: {error:#}");
+        }
+    }
+    result
+}
+
+fn write(
+    row: &Row,
+    id: &str,
+    template: &LibraryEntry,
+    window: Option<&tauri::WebviewWindow>,
+    proxy_id: Option<String>,
+) -> Result<()> {
+    // The record comes after the cookies: a crash in between leaves a folder
+    // nobody sees instead of a profile without its login.
+    if !row.cookies.is_empty() {
+        crate::cookies::import(id, &row.cookies)?;
+    }
+    let mut config = crate::unique_config(window, crate::merge_library_entry(template));
+    config.insert("name".into(), row.name.clone().into());
+    config.insert("notes".into(), row.notes.clone().into());
+    let mut stored: StoredProfile = serde_json::from_value(config.into())?;
+    stored.meta.id = id.to_string();
+    stored.meta.proxy_id = proxy_id;
+    stored.meta.folder = row.folder.clone();
+    stored.meta.tags = row.tags.clone();
+    profile::save_raw(&mut stored)?;
+    if let Some(key) = &row.two_factor {
+        two_factor::set(id, key)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store;
+    use std::cell::Cell;
+
+    const KEY: &str = "JBSWY3DPEHPK3PXP";
+
+    /// A data root of its own with one fingerprint; gone when dropped.
+    struct Root {
+        dir: tempfile::TempDir,
+        _claims: std::sync::MutexGuard<'static, ()>,
+        _config: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Root {
+        fn new() -> Self {
+            // In this order everywhere, or two tests wait for each other.
+            let config = store::config_root_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let claims = profile::lifecycle_test_guard();
+            let dir = tempfile::tempdir().unwrap();
+            store::set_config_root(Some(dir.path().join("config")));
+            store::set_data_root(Some(dir.path().join("data")));
+            let library = store::fingerprints_dir().unwrap();
+            let print = serde_json::json!({
+                "name": "fixture",
+                "navigator": { "platform": "Windows", "user_agent": "fixture" },
+                "screen": { "width": 1920, "height": 1080 },
+            });
+            std::fs::write(library.join("fixture.json"), print.to_string()).unwrap();
+            Self {
+                dir,
+                _claims: claims,
+                _config: config,
+            }
+        }
+
+        fn file(&self, body: impl AsRef<[u8]>) -> std::path::PathBuf {
+            let path = self.dir.path().join("import.csv");
+            std::fs::write(&path, body).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            store::set_data_root(None);
+            store::set_config_root(None);
+        }
+    }
+
+    fn proxy_outcome(kind: &str, address: &str, wants_exit: bool) -> String {
+        match read_proxy(kind, address, wants_exit) {
+            Ok((None, None)) => "none".into(),
+            Ok((proxy, warning)) => {
+                let proxy = proxy.unwrap();
+                let sure = if warning.is_some() { "?" } else { "" };
+                format!("{}{sure}", without_login(&proxy))
+            }
+            Err(error) => error
+                .trim_start_matches("[[shardx:profileImport.")
+                .trim_end_matches("]]")
+                .into(),
+        }
+    }
+
+    /// The rule that matters most here: whatever asks for a proxy either gets
+    /// one or is refused.
+    #[test]
+    fn a_row_that_asks_for_a_proxy_is_never_created_without_one() {
+        let login = "203.0.113.1:80:user:pa=ss";
+        for (kind, address, hint, expected) in [
+            ("", "", false, "none"),
+            ("noproxy", "", true, "none"),
+            ("No proxy", ":::", false, "none"),
+            ("http", login, false, "http://203.0.113.1:80"),
+            ("HTTPS", login, false, "https://203.0.113.1:80"),
+            (
+                "Socks5",
+                "[2001:db8::1]:80:user:pass",
+                false,
+                "socks5://[2001:db8::1]:80",
+            ),
+            ("", "http://203.0.113.1:80", false, "http://203.0.113.1:80"),
+            ("", login, false, "socks5://203.0.113.1:80?"),
+            (
+                "socks5",
+                "http://203.0.113.1:80",
+                false,
+                "http://203.0.113.1:80?",
+            ),
+            (
+                "brand",
+                "http://203.0.113.1:80",
+                false,
+                "http://203.0.113.1:80?",
+            ),
+            ("noproxy", login, false, "proxyContradicts"),
+            ("", "", true, "proxyMissing"),
+            ("http", "", false, "proxyMissing"),
+            ("socks5", ":::", false, "proxyMissing"),
+            ("ssh", login, false, "proxyTypeUnsupported"),
+            (
+                "ssh",
+                "http://203.0.113.1:80",
+                false,
+                "proxyTypeUnsupported",
+            ),
+            ("brand", "", false, "proxyTypeUnsupported"),
+            ("brand", login, false, "proxyTypeUnsupported"),
+            ("socks4", login, false, "proxyTypeUnsupported"),
+            ("http", "ssh://203.0.113.1:22", false, "proxyUnreadable"),
+            ("http", "not a proxy", false, "proxyUnreadable"),
+            ("http", "203.0.113.1:80-90", false, "proxyUnreadable"),
+            ("http", "203.0.113.1:80:u:p\n1", false, "proxyUnreadable"),
+        ] {
+            assert_eq!(
+                proxy_outcome(kind, address, hint),
+                expected,
+                "{kind} {address} {hint}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_preview_names_every_problem_and_shows_no_secret() {
+        let root = Root::new();
+        std::fs::write(
+            profile::path_for("old").unwrap(),
+            r#"{"_meta":{"id":"old","tags":["VIP"]},"name":"Taken"}"#,
+        )
+        .unwrap();
+        let path = root.file(format!(
+            "name,group,tag,remark,proxytype,proxy,cookie,fakey,password,proxyid\n\
+             Shop,QA,vip; new|NEW,hello,http,203.0.113.1:80:user:hidden-1,\"[{{\"\"name\"\":\"\"a\"\",\"\"value\"\":\"\"hidden-2\"\",\"\"domain\"\":\"\"example.com\"\"}},{{}}]\",{KEY},hidden-3,\n\
+             TAKEN,,,,,,,,,\n\
+             shop,,,,,,a=hidden-4,hidden-5!,,\n\
+             ,,,,,,[],,,\n\
+             a/b,,,,ssh,,,,,\n\
+             Later,,,,,,,,,7\n\
+             Later,,,,,,,,,\n"
+        ));
+        let preview = preview(&path).unwrap();
+        assert_eq!(preview.unused, ["password", "proxyid"]);
+        let codes = |all: &[String]| {
+            all.iter()
+                .map(|c| {
+                    let c = c.trim_start_matches("[[shardx:");
+                    c.trim_end_matches("]]").to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+        let found: Vec<_> = preview
+            .rows
+            .iter()
+            .map(|r| (r.row, r.name.as_str(), codes(&r.errors), codes(&r.warnings)))
+            .collect();
+        let none = Vec::<String>::new;
+        let some = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                (
+                    2,
+                    "Shop",
+                    none(),
+                    some(&["profileImport.cookiesSkipped|n=1"])
+                ),
+                (3, "TAKEN", some(&["profile.nameTaken|name=TAKEN"]), none()),
+                (
+                    4,
+                    "shop",
+                    some(&["profileImport.nameRepeated|row=2"]),
+                    some(&[
+                        "profileImport.cookiesUnreadable",
+                        "profileImport.badTwoFactor"
+                    ]),
+                ),
+                (5, "Profile 1", none(), some(&["profileImport.nameGiven"])),
+                (
+                    6,
+                    "a/b",
+                    some(&[
+                        "profileImport.proxyTypeUnsupported",
+                        "profile.namePathSeparators"
+                    ]),
+                    none(),
+                ),
+                // Refused for its proxy, so the next row may have the name.
+                (7, "Later", some(&["profileImport.proxyMissing"]), none()),
+                (8, "Later", none(), none()),
+            ]
+        );
+        let first = &preview.rows[0];
+        assert_eq!(first.proxy.as_deref(), Some("http://203.0.113.1:80"));
+        assert_eq!(first.tags, ["VIP", "new"]);
+        assert_eq!(
+            (first.folder.as_str(), first.notes.as_str()),
+            ("QA", "hello")
+        );
+        assert_eq!((first.cookies, first.two_factor), (1, true));
+        let sent = serde_json::to_string(&preview).unwrap();
+        assert!(!sent.contains("hidden") && !sent.contains(KEY) && !sent.contains("user"));
+        assert_eq!(
+            std::fs::read_dir(store::profiles_dir().unwrap())
+                .unwrap()
+                .count(),
+            1
+        );
+        assert!(proxy::list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_chosen_rows_become_whole_profiles_with_fingerprints_of_their_own() {
+        let root = Root::new();
+        let path = root.file(format!(
+            "name=One\ngroup=QA\ntag=a\nremark=hello\nproxytype=http\nproxy=203.0.113.1:80:user:pass\n\
+             cookie=[{{\"name\":\"a\",\"value\":\"1\",\"domain\":\"example.com\"}}]\nfakey={KEY}\n\
+             username=me\npassword=hidden-1\nua=Mozilla\n\
+             ******\nname=Two\nproxytype=http\nproxy=203.0.113.1:80:user:pass\n\
+             ******\nname=Three\n******\nproxytype=ssh\n"
+        ));
+        let digest = preview(&path).unwrap().digest;
+        assert!(create(&path, "other", &[1], None, |_| {})
+            .unwrap_err()
+            .to_string()
+            .contains("fileChanged"));
+        let heard = Cell::new(0);
+        let report = create(&path, &digest, &[1, 13, 19], None, |n| heard.set(n)).unwrap();
+        assert_eq!((report.created, heard.get()), (2, 3));
+        assert_eq!(report.failed[0].row, 19);
+        assert!(report.failed[0].error.contains("proxyTypeUnsupported"));
+
+        let all = profile::list_all().unwrap();
+        assert_eq!(all.len(), 2, "Three was not chosen");
+        let one = all.iter().find(|p| p.name == "One").unwrap();
+        let two = all.iter().find(|p| p.name == "Two").unwrap();
+        assert_eq!((one.folder.as_str(), one.notes.as_str()), ("QA", "hello"));
+        assert_eq!(one.tags, ["a"]);
+        let proxies = proxy::list().unwrap();
+        assert_eq!(proxies.len(), 1, "one connection, one proxy");
+        assert_eq!(one.proxy_id.as_ref(), Some(&proxies[0].id));
+        assert_eq!(one.proxy_id, two.proxy_id);
+        assert_eq!(crate::cookies::export(&one.id).unwrap()[0].value, "1");
+        assert!(two_factor::code(&one.id).is_ok());
+
+        let seed = |id: &str| {
+            let stored = profile::load_raw(id).unwrap();
+            assert_eq!(stored.meta.gpu_preset_id.as_deref(), Some("fixture"));
+            assert_eq!(stored.config["timezone"], "auto");
+            stored.config["noise"]["canvas"]["seed"].as_u64().unwrap()
+        };
+        assert_ne!(seed(&one.id), seed(&two.id));
+        let record = std::fs::read_to_string(profile::path_for(&one.id).unwrap()).unwrap();
+        for lost in ["hidden-1", "Mozilla", KEY, "\"me\""] {
+            assert!(!record.contains(lost), "{lost}");
+        }
+    }
+
+    #[test]
+    fn a_row_that_fails_leaves_nothing_and_the_others_go_on() {
+        let root = Root::new();
+        let path = root.file(format!(
+            "name,proxy,cookie,2fa\n\
+             Bad,http://203.0.113.1:80,\"[{{\"\"name\"\":\"\"a\"\",\"\"value\"\":\"\"1\"\",\"\"domain\"\":\"\"example.com\"\"}}]\",{KEY}\n\
+             Good,http://203.0.113.2:80,,\n"
+        ));
+        let digest = preview(&path).unwrap().digest;
+        // The last thing written for a row is its key: it cannot be kept.
+        std::fs::create_dir_all(store::two_factor_path().unwrap()).unwrap();
+        let report = create(&path, &digest, &[2, 3], None, |_| {}).unwrap();
+        assert_eq!(report.created, 1);
+        assert_eq!((report.failed[0].row, report.failed.len()), (2, 1));
+        assert!(report.failed[0].error.contains("profileImport.rowFailed"));
+
+        let left = profile::list_all().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "Good");
+        let hosts: Vec<String> = proxy::list().unwrap().into_iter().map(|p| p.host).collect();
+        assert_eq!(hosts, ["203.0.113.2"]);
+        let data = std::fs::read_dir(store::user_data_root().unwrap()).unwrap();
+        assert_eq!(data.count(), 0, "no cookies left behind");
+    }
+
+    #[test]
+    fn nothing_is_created_without_a_fingerprint_library() {
+        let root = Root::new();
+        let path = root.file("name,proxy\nA,http://203.0.113.1:80\n");
+        let digest = preview(&path).unwrap().digest;
+        std::fs::remove_file(store::fingerprints_dir().unwrap().join("fixture.json")).unwrap();
+        let error = create(&path, &digest, &[2], None, |_| {}).unwrap_err();
+        assert!(error.to_string().contains("noFingerprints"));
+        assert!(proxy::list().unwrap().is_empty());
+        assert!(preview(&root.file("name\n"))
+            .unwrap_err()
+            .to_string()
+            .contains("noRows"));
+    }
+}
