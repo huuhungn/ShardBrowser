@@ -296,6 +296,7 @@ fn refuse_while_moving() -> Result<()> {
 /// Import a .crx, a .zip or an already-unpacked folder. Returns the new entry,
 /// or the one the library has when it is the same Web Store extension.
 pub fn import(src: &Path) -> Result<ExtensionEntry> {
+    refuse_while_moving()?;
     if src.is_dir() {
         return install(|dst| copy_dir(src, dst).map(|()| None));
     }
@@ -357,6 +358,7 @@ fn install(fill: impl FnOnce(&Path) -> Result<Option<crx::Signed>>) -> Result<Ex
 /// URL. A store page is not the file, so the id is pulled out and the download
 /// built from it. One already in the library is returned as it is.
 pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
+    refuse_while_moving()?;
     let url = resolve_download_url(raw)?;
     let store_id = webstore_id(raw.trim());
     if let Some(have) = store_id.as_deref().and_then(in_library) {
