@@ -114,7 +114,7 @@ impl Access {
                 .collect()
         };
         // MV2 keeps sites among the permissions.
-        let (mut sites, permissions): (BTreeSet<String>, BTreeSet<String>) =
+        let (mut sites, mut permissions): (BTreeSet<String>, BTreeSet<String>) =
             strings(manifest.get("permissions"))
                 .into_iter()
                 .partition(|p| p == "<all_urls>" || p.contains("://"));
@@ -127,13 +127,16 @@ impl Access {
         {
             sites.extend(strings(script.get("matches")));
         }
-        // A panel in the developer tools reads whatever page they are open on.
-        let all_sites = manifest.get("devtools_page").is_some()
-            || sites.iter().any(|s| {
-                s == "<all_urls>"
-                    || s.split_once("://")
-                        .is_some_and(|(_, rest)| rest.split('/').next() == Some("*"))
-            });
+        // Not a permission by name, but it reads whatever page the developer tools
+        // are open on.
+        if manifest.get("devtools_page").is_some() {
+            permissions.insert("devtools_page".to_string());
+        }
+        let all_sites = sites.iter().any(|s| {
+            s == "<all_urls>"
+                || s.split_once("://")
+                    .is_some_and(|(_, rest)| rest.split('/').next() == Some("*"))
+        });
         // An extension loaded from a folder also gets the files its patterns name.
         if sites.contains("<all_urls>") {
             sites.insert(ALL_FILES.to_string());
@@ -222,7 +225,13 @@ mod tests {
     }
 
     #[test]
-    fn a_developer_tools_panel_counts_as_every_site() {
-        assert!(Access::of(&json!({"devtools_page": "panel.html"})).all_sites);
+    fn a_developer_tools_panel_and_every_site_are_asked_for_apart() {
+        let panel = Access::of(&json!({"devtools_page": "panel.html"}));
+        let none = Access::of(&json!({}));
+        assert_eq!(panel.beyond(&none).permissions, ["devtools_page"]);
+        let all = Access::of(&json!({
+            "devtools_page": "panel.html", "host_permissions": ["*://*/*"],
+        }));
+        assert!(all.beyond(&panel).all_sites);
     }
 }

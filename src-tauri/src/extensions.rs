@@ -13,7 +13,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ExtensionEntry {
@@ -191,6 +191,15 @@ fn asks_for_proxy(manifest: &serde_json::Value) -> bool {
         .any(|p| p == "proxy")
 }
 
+/// A path the manifest names, when it stays in the extension's folder. Joining
+/// `\\host\share` would even sign in to that host, just by looking.
+fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = Path::new(rel);
+    rel.components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        .then(|| root.join(rel))
+}
+
 /// `__MSG_key__` placeholders, resolved against the default locale's
 /// messages.json — Chrome Web Store extensions name themselves that way, and
 /// without this the grid would read "__MSG_appName__".
@@ -198,8 +207,9 @@ fn locale_messages(root: &Path, manifest: &serde_json::Value) -> serde_json::Val
     let Some(loc) = manifest.get("default_locale").and_then(|v| v.as_str()) else {
         return serde_json::Value::Null;
     };
-    let p = root.join("_locales").join(loc).join("messages.json");
-    manifest::read_json(&p).unwrap_or(serde_json::Value::Null)
+    inside(&root.join("_locales"), loc)
+        .and_then(|dir| manifest::read_json(&dir.join("messages.json")).ok())
+        .unwrap_or_default()
 }
 
 fn resolve_msg(raw: &str, msgs: &serde_json::Value) -> String {
@@ -248,11 +258,7 @@ fn best_icon(root: &Path, manifest: &serde_json::Value) -> Option<String> {
         }
     }
     let (_, rel) = best?;
-    // Out of the extension's own folder there is nothing of its to show.
-    if rel.contains(':') || rel.split(['/', '\\']).any(|part| part == "..") {
-        return None;
-    }
-    let path = root.join(rel.trim_start_matches('/'));
+    let path = inside(root, rel.trim_start_matches('/'))?;
     let bytes = fs::read(&path).ok()?;
     let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "svg" => "image/svg+xml",
@@ -755,5 +761,24 @@ mod tests {
         );
         assert!(super::resolve_download_url("not a link").is_err());
         assert!(super::resolve_download_url("").is_err());
+    }
+
+    #[test]
+    fn a_manifest_names_only_files_of_its_own_folder() {
+        let root = std::path::Path::new("library");
+        assert!(super::inside(root, "img/./icon.png").is_some());
+        for out in ["../secret.png", "img/../../secret.png", "/etc/passwd"] {
+            assert!(super::inside(root, out).is_none(), "{out}");
+        }
+        #[cfg(windows)]
+        for out in [
+            r"\\host\share\i.png",
+            "//host/share/i.png",
+            r"C:\i.png",
+            "C:i.png",
+            r"\i.png",
+        ] {
+            assert!(super::inside(root, out).is_none(), "{out}");
+        }
     }
 }

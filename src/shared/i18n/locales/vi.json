@@ -345,6 +345,7 @@
   "extensions.access.files": "đọc tệp trên máy này",
   "extensions.access.others": "dùng thêm {names}",
   "extensions.access.debugger": "điều khiển trang qua trình gỡ lỗi",
+  "extensions.access.devtools_page": "đọc trang đang mở công cụ nhà phát triển",
   "extensions.access.proxy": "đổi proxy",
   "extensions.access.cookies": "đọc và sửa cookie",
   "extensions.access.nativeMessaging": "trao đổi với chương trình trên máy này",

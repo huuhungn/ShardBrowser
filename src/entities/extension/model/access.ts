@@ -3,7 +3,7 @@ import type { ExtensionAccess } from "./types";
 
 /** Permissions that open the person's logins, files or connection. */
 const SENSITIVE = [
-  "debugger", "proxy", "cookies", "nativeMessaging", "management", "history",
+  "debugger", "devtools_page", "proxy", "cookies", "nativeMessaging", "management", "history",
   "privacy", "clipboardRead", "desktopCapture",
 ];
 

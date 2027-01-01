@@ -345,6 +345,7 @@
   "extensions.access.files": "read files on this computer",
   "extensions.access.others": "also uses {names}",
   "extensions.access.debugger": "control pages through the debugger",
+  "extensions.access.devtools_page": "read pages the developer tools are open on",
   "extensions.access.proxy": "change the proxy",
   "extensions.access.cookies": "read and change cookies",
   "extensions.access.nativeMessaging": "talk to programs on this computer",
