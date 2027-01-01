@@ -69,7 +69,7 @@ function Tile({ profile }: { profile: ProfileMeta }) {
       <button
         type="button"
         onClick={() => { void show(); }}
-        aria-label={t("live.showWindowOf", { name: profile.name })}
+        aria-label={[t("live.showWindowOf", { name: profile.name }), note].filter(Boolean).join(". ")}
         title={t("live.showWindow")}
         className="group relative block aspect-[8/5] w-full cursor-pointer overflow-hidden border-b border-stroke-soft-200 bg-bg-weak-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-base"
       >

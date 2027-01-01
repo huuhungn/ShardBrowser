@@ -34,7 +34,7 @@ fn layout(w: i32, h: i32) -> (i32, i32, i32) {
     (kept, out_w, (kept * out_w / w).max(1))
 }
 
-/// A picture from the bottomless alpha Windows leaves in its bitmaps: BGRX rows, top first.
+/// A picture of BGRX rows, top first: Windows leaves the fourth byte of a pixel undefined.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn picture(bgrx: &[u8], w: i32, h: i32, seen: Option<&str>) -> anyhow::Result<LiveView> {
     use base64::Engine;
@@ -47,7 +47,9 @@ fn picture(bgrx: &[u8], w: i32, h: i32, seen: Option<&str>) -> anyhow::Result<Li
         return Ok(LiveView::Same);
     }
     let rgb: Vec<u8> = bgrx
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| [px[2], px[1], px[0]])
         .collect();
     let mut file = Vec::new();
@@ -74,13 +76,37 @@ mod win {
     };
     use windows_sys::Win32::Storage::Xps::{PrintWindow, PW_CLIENTONLY};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetClientRect, GetWindow, GetWindowThreadProcessId,
-        IsHungAppWindow, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GW_OWNER,
-        PW_RENDERFULLCONTENT, SW_RESTORE,
+        EnumWindows, FindWindowExW, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageTimeoutW,
+        SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, HWND_MESSAGE,
+        PW_RENDERFULLCONTENT, SMTO_ABORTIFHUNG, SW_RESTORE, WM_NULL, WS_EX_TOPMOST,
     };
 
+    /// The process of the browser that holds `udd`. Chromium names a hidden window after the folder
+    /// so a second start can find the first. The process we started is not always the browser:
+    /// with administrator rights it starts itself again without them and exits.
+    pub fn browser_of(udd: &std::path::Path) -> Option<u32> {
+        use std::os::windows::ffi::OsStrExt;
+        let class: Vec<u16> = "Chrome_MessageWindow\0".encode_utf16().collect();
+        let title: Vec<u16> = udd.as_os_str().encode_wide().chain([0]).collect();
+        let mut pid = 0;
+        // SAFETY: both strings end in a zero and outlive the call.
+        unsafe {
+            let hwnd = FindWindowExW(
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                class.as_ptr(),
+                title.as_ptr(),
+            );
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+        }
+        (pid != 0).then_some(pid)
+    }
+
     /// The browser window of `pid` used last, a minimised one only when there is no other.
-    /// Menus, bubbles and popups have an owner.
+    /// Menus, bubbles and popups have an owner; a picture-in-picture window stays on top.
     fn browser_window(pid: u32) -> Option<HWND> {
         struct Search {
             pid: u32,
@@ -94,6 +120,7 @@ mod win {
             if owner != search.pid
                 || IsWindowVisible(hwnd) == 0
                 || !GetWindow(hwnd, GW_OWNER).is_null()
+                || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
             {
                 return 1;
             }
@@ -189,6 +216,8 @@ mod win {
                     return None;
                 }
                 GdiFlush();
+                // GetDIBits wants a bitmap no surface holds. `Drop` may put it back twice.
+                SelectObject(small.dc, small.before);
                 let mut info: BITMAPINFO = std::mem::zeroed();
                 info.bmiHeader = BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -224,8 +253,20 @@ mod win {
         if unsafe { IsIconic(hwnd) } != 0 {
             return Ok(LiveView::Minimized);
         }
-        // Drawing waits for the browser, and a stuck one never answers.
-        if unsafe { IsHungAppWindow(hwnd) } != 0 {
+        // Drawing waits for the browser without a limit, so a stuck one must be found out first.
+        // SAFETY: an empty message with no pointers in it.
+        let answers = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_NULL,
+                0,
+                0,
+                SMTO_ABORTIFHUNG,
+                500,
+                std::ptr::null_mut(),
+            )
+        };
+        if answers == 0 {
             return Ok(LiveView::NoWindow);
         }
         match pixels(hwnd) {
@@ -244,17 +285,22 @@ mod win {
             if IsIconic(hwnd) != 0 {
                 ShowWindowAsync(hwnd, SW_RESTORE);
             }
-            SetForegroundWindow(hwnd) != 0
+            SetForegroundWindow(hwnd);
         }
+        true
     }
 }
 
+/// The browser of a running profile.
+#[cfg(windows)]
 fn pid_of(profile_id: &str) -> Option<u32> {
-    crate::process::Tracker::shared()
+    let started = crate::process::Tracker::shared()
         .running()
         .into_iter()
-        .find(|p| p.profile_id == profile_id)
-        .map(|p| p.pid)
+        .find(|p| p.profile_id == profile_id)?
+        .pid;
+    let udd = crate::profile::user_data_dir(profile_id).ok()?;
+    Some(win::browser_of(&udd).unwrap_or(started))
 }
 
 /// What the window of a running profile shows now. `seen` is the stamp of the picture the
@@ -264,20 +310,22 @@ pub async fn profile_live_view(
     profile_id: String,
     seen: Option<String>,
 ) -> Result<LiveView, String> {
-    // One window at a time: a wall of twenty must not take every core at once.
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let Some(pid) = pid_of(&profile_id) else {
-        return Ok(LiveView::NoWindow);
-    };
-    let _turn = ONE.lock().await;
     #[cfg(windows)]
-    return tauri::async_runtime::spawn_blocking(move || win::view(pid, seen.as_deref()))
+    {
+        // One window at a time: a wall of twenty must not take every core at once.
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = ONE.lock().await;
+        tauri::async_runtime::spawn_blocking(move || match pid_of(&profile_id) {
+            Some(pid) => win::view(pid, seen.as_deref()),
+            None => Ok(LiveView::NoWindow),
+        })
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string());
+        .map_err(|e| e.to_string())
+    }
     #[cfg(not(windows))]
     {
-        let _ = (pid, seen);
+        let _ = (profile_id, seen);
         Ok(LiveView::NoWindow)
     }
 }
@@ -382,9 +430,11 @@ mod tests {
             centre.copy_from_slice(&rgb[at..at + 3]);
             std::thread::sleep(Duration::from_millis(100));
         }
+        let found = win::browser_of(dir.path());
         let _ = browser.kill();
         let _ = browser.wait();
         took.sort();
+        assert_eq!(found, Some(pid), "the browser is found by its folder");
         println!(
             "median {:?}, slowest {:?}, pixel {centre:?}",
             took[5], took[9]
