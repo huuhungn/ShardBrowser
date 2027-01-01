@@ -14,6 +14,9 @@
 - New: the Extensions page warns about an extension that can change the proxy.
 - Fixed: updating the MCP server on Windows failed with "Access is denied" when a program still
   used the server from two updates ago, and the launcher then showed the old server as up to date.
+- Fixed: when a page refuses a two-factor code, the run report no longer repeats the page's own error
+  text, which could hold the code.
+- Fixed: a run that passed is no longer recorded as failed because its browser could not be closed.
 - Changed: the launcher no longer enables the CDP `Runtime` domain, a known sign of automation.
 - Changed: on Linux, profile files and the two-factor keys are created readable by your user only.
 

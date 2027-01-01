@@ -1187,6 +1187,7 @@
   "runner.tabStayedOpen": "the tab did not close in time",
   "runner.tooFewRows": "the query returned {rows} rows, fewer than the {least} required",
   "runner.trafficAlreadyRecording": "traffic is already being recorded; stop it before starting again",
+  "runner.typeCodeFailed": "The two-factor code could not be typed into {selector}",
   "runner.typeNoMatch": "Nothing matched {selector} when the text was typed",
   "runner.unknownBlock": "This build cannot run a {kind} block",
   "runner.waitNoMatch": "Waited {seconds}s but nothing matched {selector}",

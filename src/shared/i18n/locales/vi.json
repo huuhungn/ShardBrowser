@@ -1187,6 +1187,7 @@
   "runner.tabStayedOpen": "tab không đóng kịp thời",
   "runner.tooFewRows": "truy vấn trả về {rows} dòng, ít hơn mức {least} yêu cầu",
   "runner.trafficAlreadyRecording": "lưu lượng đang được ghi; hãy dừng trước khi ghi lại",
+  "runner.typeCodeFailed": "Không điền được mã xác thực 2 bước vào {selector}",
   "runner.typeNoMatch": "Không có gì khớp {selector} lúc nhập chữ",
   "runner.unknownBlock": "Bản dựng này không chạy được khối {kind}",
   "runner.waitNoMatch": "Đã đợi {seconds}s nhưng không có gì khớp {selector}",
