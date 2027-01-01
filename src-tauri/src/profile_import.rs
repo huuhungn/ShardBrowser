@@ -442,12 +442,14 @@ fn address_in_word(word: &str) -> Hint {
     found
 }
 
-/// An address to open. One with a login in it is a proxy.
+/// An address to open. One with a login, or with more after the port than a
+/// path, is a proxy.
 fn is_page(text: &str) -> bool {
-    let rest = text
-        .strip_prefix("http://")
-        .or_else(|| text.strip_prefix("https://"));
-    rest.is_some_and(|rest| !rest.split('/').next().unwrap_or_default().contains('@'))
+    url::Url::parse(text).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
 }
 
 /// Cookies as JSON, also when the end is missing.
@@ -957,6 +959,8 @@ mod tests {
             "name,cookie\nA,203.0.113.1:80:u:hidden\n",
             "name,tab\nA,203.0.113.1:80:u:hidden\n",
             "name,tab\nA,http://u:hidden@203.0.113.1:80\n",
+            "name,tab\nA,http://203.0.113.1:80:u:hidden\n",
+            "name,tab\nA,http://u:hid/den@203.0.113.1:80\n",
             "name,tab\nA,\"https://example.com,203.0.113.1:80:u:hidden\"\n",
         ] {
             let row = first_row(&root, body);

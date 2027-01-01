@@ -722,3 +722,35 @@ fn a_login_survives_a_backup_and_a_new_profile() {
         assert_eq!(visit(&made.id, true, target, read).await, "login=kept full");
     });
 }
+
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; launches isolated headless engines"]
+fn imported_cookies_are_there_when_the_profile_first_opens() {
+    with_test_engine("", async {
+        let print = json!({
+            "name": "fixture",
+            "navigator": { "platform": "Windows" },
+            "screen": { "width": 1920, "height": 1080 }
+        });
+        let library = store::fingerprints_dir().unwrap();
+        std::fs::write(library.join("fixture.json"), print.to_string()).unwrap();
+        let file = store::config_root().unwrap().join("shops.csv");
+        std::fs::write(
+            &file,
+            "name;proxytype;cookie\nShop;noproxy;\"[{\"\"name\"\":\"\"login\"\",\"\"value\"\":\"\"kept\"\",\
+             \"\"domain\"\":\"\"127.0.0.1\"\",\"\"expirationDate\"\":4102444800}]\"\n",
+        )
+        .unwrap();
+        let preview = crate::profile_import::preview(&file).unwrap();
+        let preview = serde_json::to_value(preview).unwrap();
+        let (digest, row) = (preview["digest"].as_str().unwrap(), &preview["rows"][0]);
+        assert_eq!((&row["ticked"], &row["cookies"]), (&json!(true), &json!(1)));
+        let chosen = [row["row"].as_u64().unwrap() as usize];
+        crate::profile_import::create(&file, digest, &chosen, None, |_| {}).unwrap();
+
+        let id = crate::profile::list_all().unwrap().remove(0).id;
+        let (target, _server) = serve(None, Arc::default()).await;
+        let seen = visit(&id, true, target, "document.cookie").await;
+        assert_eq!(seen, "login=kept");
+    });
+}
