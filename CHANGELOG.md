@@ -7,6 +7,8 @@
   The launcher and the three SDKs now turn off the two Autofill checks that do this.
 - Fixed: a `--disable-features` among the extra arguments cancelled the one the launcher sends, which
   brought WebGPU back in profiles without it. Both lists now go in one switch, in the SDKs too.
+- New: a browser window reopens at the size you closed it with, not only at the same place. Editing the
+  screen of a profile resets it. Starts for automation keep the size of the profile.
 
 ## v2.20.1
 
