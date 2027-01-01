@@ -216,11 +216,24 @@ fn window_size(raw: &serde_json::Map<String, Value>) -> Option<(i64, i64)> {
     Some((side("outer_width")?, side("outer_height")?))
 }
 
-/// How the browser window was when it last closed: `Some(None)` maximized, `None` unknown.
-fn closed_window(udd: &std::path::Path) -> Option<Option<(i64, i64)>> {
-    let preferences = std::fs::read(udd.join("Default").join("Preferences")).ok()?;
-    let preferences: Value = serde_json::from_slice(&preferences).ok()?;
-    let placement = preferences.get("browser")?.get("window_placement")?;
+/// Where the browser window was when it last closed, as the browser saved it.
+fn window_placement(udd: &std::path::Path) -> Value {
+    std::fs::read(udd.join("Default").join("Preferences"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|mut saved| {
+            Some(
+                saved
+                    .get_mut("browser")?
+                    .get_mut("window_placement")?
+                    .take(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// The size in a saved placement: `Some(None)` for a maximized window, `None` when unknown.
+fn closed_window(placement: &Value) -> Option<Option<(i64, i64)>> {
     if placement.get("maximized").and_then(Value::as_bool) == Some(true) {
         return Some(None);
     }
@@ -242,6 +255,9 @@ struct WindowMemory {
     /// so the size it was left with is nobody's choice.
     opened: Option<(i64, i64)>,
     chosen: Option<(i64, i64)>,
+    /// The placement the last start found. Still there at the next start, that start was stopped
+    /// before the browser saved its own, and the size may be one a script left.
+    found: Value,
 }
 
 impl WindowMemory {
@@ -255,7 +271,9 @@ impl WindowMemory {
             .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
             .filter(|last| last.asked == asked)
             .unwrap_or_default();
-        let chosen = match last.opened.zip(closed_window(udd)) {
+        let found = window_placement(udd);
+        let closed = closed_window(&found).filter(|_| found != last.found);
+        let chosen = match last.opened.zip(closed) {
             Some((_, None)) => None,
             // The browser saves a pixel or two more than it was asked for: not a resize.
             Some(((w, h), Some(closed)))
@@ -269,6 +287,7 @@ impl WindowMemory {
             asked,
             opened: None,
             chosen,
+            found,
         }
     }
 
@@ -1840,7 +1859,7 @@ mod window_from_screen_tests {
             })
         };
         // A start by hand or by a script; gives back width, height and inner height.
-        let start = |config: &Value, by_hand: bool| {
+        let start = |config: &serde_json::Value, by_hand: bool| {
             let config = config.as_object().unwrap();
             let mut raw = config.clone();
             let mut memory = super::WindowMemory::load(config, udd);
@@ -1873,6 +1892,8 @@ mod window_from_screen_tests {
         assert_eq!(start(&p, false), (1280, 900, 813));
         close_at(640, 480, false);
         assert_eq!(start(&p, true), (1000, 700, 613));
+        // Stopped before the browser saved a placement: the script's is still the one there.
+        assert_eq!(start(&p, true), (1000, 700, 613));
 
         // Larger than the claimed screen can hold, unreadable or absurd.
         close_at(2400, 1200, false);
@@ -1888,8 +1909,9 @@ mod window_from_screen_tests {
         assert_eq!(start(&p, true), (1000, 700, 613));
         let edited = profile(1400, 800);
         assert_eq!(start(&edited, true), (1400, 800, 713));
-        close_at(1000, 700, false);
-        assert_eq!(start(&edited, true), (1000, 700, 613));
+        assert_eq!(start(&edited, true), (1400, 800, 713));
+        close_at(1010, 710, false);
+        assert_eq!(start(&edited, true), (1010, 710, 623));
         let mut other_screen = edited.clone();
         other_screen["screen"]["width"] = json!(2560);
         assert_eq!(start(&other_screen, true), (1400, 800, 713));

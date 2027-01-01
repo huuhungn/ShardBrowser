@@ -13,6 +13,7 @@ const MAX_HEIGHT: i32 = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum LiveView {
     /// `stamp` names this picture: send it back to be told `Same` while nothing changed.
     Picture {
@@ -106,12 +107,14 @@ mod win {
     }
 
     /// The browser window of `pid` used last, a minimised one only when there is no other.
-    /// Menus, bubbles and popups have an owner; a picture-in-picture window stays on top.
+    /// Menus, bubbles and popups have an owner. A window that stays on top is a last resort:
+    /// picture-in-picture, unless a tool pinned the browser itself.
     fn browser_window(pid: u32) -> Option<HWND> {
         struct Search {
             pid: u32,
             open: HWND,
             minimized: HWND,
+            on_top: HWND,
         }
         unsafe extern "system" fn each(hwnd: HWND, search: LPARAM) -> BOOL {
             let search = &mut *(search as *mut Search);
@@ -120,13 +123,18 @@ mod win {
             if owner != search.pid
                 || IsWindowVisible(hwnd) == 0
                 || !GetWindow(hwnd, GW_OWNER).is_null()
-                || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
             {
                 return 1;
             }
             let mut class = [0u16; 32];
             let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
             if String::from_utf16_lossy(&class[..len]) != "Chrome_WidgetWin_1" {
+                return 1;
+            }
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+                if search.on_top.is_null() {
+                    search.on_top = hwnd;
+                }
                 return 1;
             }
             if IsIconic(hwnd) != 0 {
@@ -142,10 +150,11 @@ mod win {
             pid,
             open: std::ptr::null_mut(),
             minimized: std::ptr::null_mut(),
+            on_top: std::ptr::null_mut(),
         };
         // SAFETY: `search` outlives the call, which runs `each` on this thread only.
         unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
-        [search.open, search.minimized]
+        [search.open, search.minimized, search.on_top]
             .into_iter()
             .find(|hwnd| !hwnd.is_null())
     }

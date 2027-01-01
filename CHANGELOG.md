@@ -25,7 +25,8 @@
   list cut its own title.
 - New, on Windows: Browsers has a Live view with a picture of every running profile, refreshed every
   two seconds. Click one to bring its window to the front, or stop it from there. Windows draws the
-  pictures, so pages cannot notice, and they are never saved or offered by the API or MCP.
+  pictures, so pages cannot notice, and they are never saved or offered by the API or MCP. A window
+  that others cover completely can keep its last picture, because the browser stops drawing it.
 
 ## v2.20.1
 
