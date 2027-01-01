@@ -606,6 +606,18 @@ pub async fn run(
 /// the caller of the API or another site.
 const TWO_FACTOR_VARIABLE: &str = "2fa_code";
 
+/// A field's own setter can throw what it was given, so the page's words about a
+/// step that typed a code stay out of the report.
+fn typing_error(error: anyhow::Error, has_code: bool, selector: &str) -> anyhow::Error {
+    if !has_code {
+        return error;
+    }
+    anyhow!(errcode::code_with(
+        "runner.typeCodeFailed",
+        &[("selector", selector)]
+    ))
+}
+
 /// The text of a `type` step that asks for the two-factor code, None for others.
 fn text_with_code(block: &Block, profile_id: &str, vars: &Variables) -> Result<Option<String>> {
     let raw = block.params.get("text").and_then(|v| v.as_str());
@@ -961,7 +973,9 @@ async fn perform(
             let text = param_text(block, "text", vars)?;
             wait_for_selector(profile_id, &selector).await?;
             // After the wait, which can outlast a code.
-            let text = text_with_code(block, profile_id, vars)?.unwrap_or(text);
+            let code = text_with_code(block, profile_id, vars)?;
+            let has_code = code.is_some();
+            let text = code.unwrap_or(text);
             // Set the value through the prototype setter, then fire the events
             // a framework listens for: assigning `.value` alone leaves React
             // and Vue believing the field is still empty.
@@ -980,7 +994,8 @@ async fn perform(
                     js_string(&text)
                 ),
             )
-            .await?;
+            .await
+            .map_err(|e| typing_error(e, has_code, &selector))?;
             if v.as_str() == Some("ok") {
                 Ok(())
             } else {
@@ -1934,7 +1949,7 @@ pub async fn run_opening(
     };
     let report = run_checked(&project, profile_id, seed).await;
     if close_after {
-        close_opened(profile_id, opened).await?;
+        return after_closing(report, close_opened(profile_id, opened).await);
     }
     report
 }
@@ -1956,8 +1971,16 @@ pub async fn run_scheduled(project_id: &str, profile_id: &str) -> Result<Option<
         None
     };
     let report = run_checked(&project, profile_id, HashMap::new()).await;
-    close_opened(profile_id, opened).await?;
-    report.map(Some)
+    after_closing(report, close_opened(profile_id, opened).await).map(Some)
+}
+
+/// What the run did stands, however closing its browser went: a passed run told
+/// as failed would be repeated.
+fn after_closing(report: Result<RunReport>, closed: Result<()>) -> Result<RunReport> {
+    if let Err(e) = closed {
+        eprintln!("[launcher] a browser opened for a run was not closed: {e:#}");
+    }
+    report
 }
 
 /// Close the browser a run opened, and only that one: the operator may have
@@ -1971,6 +1994,9 @@ async fn close_opened(
             .kill_if_instance(profile_id, browser.pid, &browser.launch_instance_token)
             .await?;
         wait_until_closed(profile_id, CLOSING_LIMIT).await;
+        if crate::process::Tracker::shared().is_closing(profile_id) {
+            eprintln!("[launcher] a browser opened for a run is still closing: {profile_id}");
+        }
     }
     Ok(())
 }
@@ -2453,6 +2479,28 @@ mod tests {
         assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
         assert_eq!(from_page, None);
         assert_eq!(report.variables["copy"], "{{2fa_code}}");
+    }
+
+    #[test]
+    fn what_a_page_throws_about_a_code_is_not_reported() {
+        let thrown = || anyhow!("Error: got 287082");
+        assert_eq!(
+            typing_error(thrown(), false, "#a").to_string(),
+            "Error: got 287082"
+        );
+        let told = typing_error(thrown(), true, "#a").to_string();
+        assert!(!told.contains("287082") && told.contains("#a"), "{told}");
+    }
+
+    #[test]
+    fn a_passed_run_stays_passed_when_its_browser_does_not_close() {
+        let report = tokio::runtime::Runtime::new().unwrap().block_on(run(
+            &project(vec![]),
+            "p",
+            HashMap::new(),
+        ));
+        assert!(after_closing(report, Err(anyhow!("stuck"))).unwrap().ok);
+        assert!(after_closing(Err(anyhow!("no run")), Ok(())).is_err());
     }
 
     #[test]

@@ -623,3 +623,73 @@ fn stop_keeps_new_cookies_and_cancel_leaves_no_browser() {
         assert_eq!(cookies, "login=kept");
     });
 }
+
+/// A `type` step that enters a two-factor code types it, and the report never holds it, even
+/// when the page throws it back.
+async fn typed_code_case() -> anyhow::Result<()> {
+    let (target, _direct) = serve(None, Arc::default()).await;
+    let id = format!("code-{}", uuid::Uuid::new_v4().simple());
+    let profile = json!({ "name": "Typed code", "_meta": { "id": id } });
+    std::fs::write(
+        store::profiles_dir()?.join(format!("{id}.json")),
+        serde_json::to_vec(&profile)?,
+    )?;
+    crate::two_factor::set(&id, "JBSWY3DPEHPK3PXP")?;
+    let project = serde_json::from_value(json!({
+        "id": "typed-code", "name": "Typed code", "created_at": 0, "updated_at": 0,
+        "blocks": [{ "id": "b1", "kind": "type",
+            "params": { "selector": "#code", "text": "{{2fa_code}}" } }]
+    }))?;
+    let outcome = launch::launch_profile(&id, true, true, false).await?;
+    let result: anyhow::Result<()> = async {
+        let ws = outcome
+            .cdp
+            .as_ref()
+            .map(|c| c.web_socket_debugger_url.clone())
+            .ok_or_else(|| anyhow::anyhow!("CDP did not start"))?;
+        cdp::attach(id.clone(), ws).await?;
+        anyhow::ensure!(
+            navigate_and_read(&id, target, "direct").await?,
+            "the page did not load"
+        );
+        let is_code = |v: &str| v.len() == 6 && v.bytes().all(|b| b.is_ascii_digit());
+
+        ask_page(&id, "document.body.innerHTML = '<input id=code>'").await?;
+        let report = crate::runner::run(&project, &id, Default::default()).await?;
+        let typed = ask_page(&id, "document.querySelector('#code').value").await?;
+        let typed = typed.as_str().unwrap_or_default();
+        anyhow::ensure!(report.ok && is_code(typed), "the code was not typed");
+        anyhow::ensure!(!serde_json::to_string(&report)?.contains(typed));
+
+        ask_page(
+            &id,
+            "Object.defineProperty(HTMLInputElement.prototype, 'value', \
+             { set(v) { window.taken = v; throw new Error('got ' + v); } }); 1",
+        )
+        .await?;
+        let report = crate::runner::run(&project, &id, Default::default()).await?;
+        let taken = ask_page(&id, "window.taken").await?;
+        let taken = taken.as_str().unwrap_or_default();
+        anyhow::ensure!(
+            !report.ok && is_code(taken),
+            "the page did not throw the code"
+        );
+        let told = serde_json::to_string(&report)?;
+        anyhow::ensure!(!told.contains(taken), "the report holds the code");
+        anyhow::ensure!(told.contains("runner.typeCodeFailed"), "{told}");
+        Ok(())
+    }
+    .await;
+    cdp::detach(&id);
+    Tracker::shared()
+        .kill_if_instance(&id, outcome.pid, &outcome.launch_instance_token)
+        .await?;
+    gone_after(&id).await;
+    result
+}
+
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; launches isolated headless engines"]
+fn a_typed_two_factor_code_stays_out_of_the_report() {
+    with_test_engine("", async { typed_code_case().await.unwrap() });
+}
