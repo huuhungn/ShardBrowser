@@ -1,9 +1,6 @@
 # Changelog
 
-## v2.20.1
-
-Fixes profiles that showed pages the speech voices of this computer, and removes the import of
-AdsPower files.
+## Unreleased
 
 - New: Extensions has a Market. It starts with a list of extensions for online sellers (Etsy, Amazon,
   Shopify, ads, design, everyday work) and searches the whole Chrome Web Store, with rating, users and
@@ -16,6 +13,12 @@ AdsPower files.
 - New: each extension says in words what it may do, and whether it came from the Chrome Web Store.
 - Changed: adding a store extension that is already in the library returns the one that is there
   instead of a second copy.
+
+## v2.20.1
+
+Fixes profiles that showed pages the speech voices of this computer, and removes the import of
+AdsPower files.
+
 - Fixed: a macOS profile with an automatic language listed Windows voices ("Microsoft David") to every
   page. It now keeps the macOS voices of its fingerprint.
 - Fixed: a profile whose fingerprint has no name was started without that fingerprint: pages saw this
