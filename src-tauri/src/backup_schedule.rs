@@ -64,7 +64,17 @@ impl Config {
 
     fn save(&self) -> Result<()> {
         let path = store::backup_schedule_path()?;
-        profile::atomic_write(&path, serde_json::to_string_pretty(self)?.as_bytes())
+        let body = serde_json::to_string_pretty(self)?;
+        profile::atomic_write(&path, body.as_bytes()).map_err(|e| {
+            // The cause names a new temporary file each time, and a problem that
+            // reads differently every minute makes the window reload.
+            eprintln!("[launcher] backup schedule not saved: {e:#}");
+            let folder = path.parent().unwrap_or(&path).display().to_string();
+            anyhow!(errcode::code_with(
+                "migrate.notWritable",
+                &[("path", &folder)]
+            ))
+        })
     }
 
     fn schedule(&self) -> Schedule {
@@ -191,9 +201,9 @@ fn view() -> Result<View> {
     })
 }
 
-/// The folder, if backups can go there. Not made when it is missing: that is
+/// The folder, if it is one for backups. Not made when it is missing: that is
 /// an external disk that is not plugged in, or a mistake.
-fn usable_folder(folder: &str) -> Result<PathBuf> {
+fn find_folder(folder: &str) -> Result<PathBuf> {
     let refuse = |key: &str| anyhow!(errcode::code_with(key, &[("path", folder)]));
     let path = Path::new(folder);
     if !path.is_absolute() || !path.is_dir() {
@@ -205,8 +215,14 @@ fn usable_folder(folder: &str) -> Result<PathBuf> {
             return Err(refuse("backupSchedule.folderIsOurs"));
         }
     }
-    crate::migrate::writable(path)?;
     Ok(path.to_path_buf())
+}
+
+/// [`find_folder`], and a file can be written there.
+fn usable_folder(folder: &str) -> Result<PathBuf> {
+    let path = find_folder(folder)?;
+    crate::migrate::writable(&path)?;
+    Ok(path)
 }
 
 fn seal_passphrase(plain: &str) -> Result<String> {
@@ -438,6 +454,14 @@ fn back_up(job: &Job) -> Result<Option<Done>> {
             }));
         }
     }
+    // Before the long work, and only now: while a profile stays open this is
+    // reached once a minute, and must not write to the disk each time.
+    crate::migrate::writable(&job.folder)?;
+    {
+        // What cannot be written down would be made again and again.
+        let _lock = lock();
+        Config::load()?.save()?;
+    }
     show_running();
     let sealed =
         shardx_core::backup_file::seal_profile(&job.id, &udd, &job.passphrase, Some(&record))?;
@@ -522,13 +546,8 @@ async fn pass(config: &Config, due_minute: u64) -> Result<usize> {
     if due.is_empty() {
         return Ok(0);
     }
-    let folder = usable_folder(&config.folder)?;
+    let folder = find_folder(&config.folder)?;
     let passphrase = open_passphrase(config)?;
-    {
-        // What cannot be written down would be made again every minute.
-        let _lock = lock();
-        Config::load()?.save()?;
-    }
     let mut waiting = 0;
     for p in due {
         if crate::migrate::in_progress() {
@@ -970,6 +989,8 @@ mod tests {
         };
         assert_eq!(restored_as("old/shop: 1").unwrap(), "old_shop_ 1");
         assert_eq!(restored_as("CON").unwrap(), "Profile");
+        // "old_shop_ 1" is taken by now, with or without the space.
+        assert_eq!(restored_as(" Old/shop: 1").unwrap(), "Old_shop_ 1 (copy)");
     }
 
     #[test]
@@ -1019,6 +1040,12 @@ mod tests {
         };
         assert_eq!(run(), 1);
         assert_eq!(view().unwrap().backed_up, 1);
+        // Another look while it is still open writes nothing.
+        let config_file = store::backup_schedule_path().unwrap();
+        let written = || std::fs::metadata(&config_file).unwrap().modified().unwrap();
+        let before = written();
+        assert_eq!(run(), 1);
+        assert_eq!(written(), before);
         drop(claim);
         assert_eq!(run(), 0);
         assert_eq!(rig.files().len(), 2);

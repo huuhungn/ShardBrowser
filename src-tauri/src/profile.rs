@@ -374,14 +374,12 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
 /// is. Held to the rules of an import. Answers the name it got: another one when
 /// its own is taken.
 pub(crate) fn save_restored(mut stored: StoredProfile, id: &str) -> Result<String> {
-    let mut name = stored_profile_name(&stored).to_string();
-    if normalize_profile_name(&name).is_err() {
-        // A name from before the rules, which the old profile could keep.
-        name = name.replace(['/', '\\', '<', '>', ':', '"', '|', '?', '*'], "_");
-        if normalize_profile_name(&name).is_err() {
-            name = "Profile".into();
-        }
-    }
+    let name = stored_profile_name(&stored);
+    // A name from before the rules, which the old profile could keep.
+    let allowed = name.replace(['/', '\\', '<', '>', ':', '"', '|', '?', '*'], "_");
+    let mut name = normalize_profile_name(name)
+        .or_else(|_| normalize_profile_name(&allowed))
+        .unwrap_or_else(|_| "Profile".into());
     if ensure_profile_name_available(&name, None).is_err() {
         name = next_available_clone_name(&name)?;
     }
@@ -924,7 +922,7 @@ pub(crate) fn remove(id: &str) -> Result<()> {
 
 /// Remove a folder a browser has just used: its helper processes let go of
 /// their files a moment after it is gone.
-fn remove_dir_settling(dir: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn remove_dir_settling(dir: &std::path::Path) -> std::io::Result<()> {
     for _ in 0..30 {
         match fs::remove_dir_all(dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

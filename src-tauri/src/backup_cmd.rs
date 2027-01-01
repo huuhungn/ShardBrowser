@@ -195,7 +195,9 @@ pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
         profile::save_restored(profile, &id)
     })();
     if made.is_err() {
-        let _ = std::fs::remove_dir_all(&udd);
+        if let Err(e) = profile::remove_dir_settling(&udd) {
+            eprintln!("[launcher] {} not removed: {e}", udd.display());
+        }
         if let Some(id) = added {
             let _ = proxy::delete(&id);
         }
