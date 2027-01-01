@@ -693,3 +693,32 @@ async fn typed_code_case() -> anyhow::Result<()> {
 fn a_typed_two_factor_code_stays_out_of_the_report() {
     with_test_engine("", async { typed_code_case().await.unwrap() });
 }
+
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; launches isolated headless engines"]
+fn a_login_survives_a_backup_and_a_new_profile() {
+    with_test_engine("", async {
+        let id = format!("backup-{}", uuid::Uuid::new_v4().simple());
+        let path = store::profiles_dir().unwrap().join(format!("{id}.json"));
+        let profile = json!({ "name": "Backed up", "_meta": { "id": id } });
+        std::fs::write(path, serde_json::to_vec(&profile).unwrap()).unwrap();
+        let (target, _server) = serve(None, Arc::default()).await;
+        let login = "document.cookie = 'login=kept; max-age=86400'; \
+                     localStorage.setItem('cart', 'full'); document.cookie";
+        assert_eq!(visit(&id, true, target, login).await, "login=kept");
+
+        let file = store::config_root().unwrap().join("one.shxbak");
+        let passphrase = "correct horse".to_string();
+        let to = file.display().to_string();
+        crate::backup_cmd::profile_backup_create(id.clone(), to, passphrase.clone())
+            .await
+            .unwrap();
+        crate::profile::delete(&id).unwrap();
+        crate::backup_cmd::restore_new(&file, &passphrase).unwrap();
+
+        let made = crate::profile::list_all().unwrap().remove(0);
+        assert!(made.name == "Backed up" && made.id != id);
+        let read = "document.cookie + ' ' + localStorage.getItem('cart')";
+        assert_eq!(visit(&made.id, true, target, read).await, "login=kept full");
+    });
+}

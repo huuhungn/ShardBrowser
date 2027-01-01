@@ -84,7 +84,8 @@ fn a_profile_survives_backup_and_restore_byte_for_byte() {
     let before = snapshot_tree(&src);
 
     let file = base.join("backup.shxbak");
-    let info = backup_file::create("profile-1", &src, &file, PASSPHRASE).expect("create backup");
+    let info =
+        backup_file::create("profile-1", &src, &file, PASSPHRASE, None).expect("create backup");
 
     assert!(file.exists(), "backup file was not written");
     assert!(info.file_bytes > 0);
@@ -149,7 +150,7 @@ fn the_ciphertext_does_not_contain_the_plaintext() {
     fs::write(src.join("Default/Local Storage/secret.bin"), marker).unwrap();
 
     let file = base.join("backup.shxbak");
-    backup_file::create("profile-1", &src, &file, PASSPHRASE).expect("create backup");
+    backup_file::create("profile-1", &src, &file, PASSPHRASE, None).expect("create backup");
     let bytes = fs::read(&file).unwrap();
 
     assert!(
@@ -171,7 +172,7 @@ fn a_wrong_passphrase_is_refused_and_leaves_the_destination_untouched() {
     fs::write(dst.join("do-not-delete.txt"), b"keep me").unwrap();
 
     let file = base.join("backup.shxbak");
-    backup_file::create("profile-1", &src, &file, PASSPHRASE).expect("create backup");
+    backup_file::create("profile-1", &src, &file, PASSPHRASE, None).expect("create backup");
 
     let err = backup_file::restore(&file, &dst, "a-different-passphrase")
         .expect_err("a wrong passphrase must fail");
@@ -202,7 +203,7 @@ fn a_truncated_backup_is_refused_and_leaves_the_destination_untouched() {
     fs::write(dst.join("do-not-delete.txt"), b"keep me").unwrap();
 
     let file = base.join("backup.shxbak");
-    backup_file::create("profile-1", &src, &file, PASSPHRASE).expect("create backup");
+    backup_file::create("profile-1", &src, &file, PASSPHRASE, None).expect("create backup");
 
     let mut bytes = fs::read(&file).unwrap();
     bytes.truncate(bytes.len() - 64);
@@ -231,7 +232,7 @@ fn a_tampered_backup_body_is_refused() {
     seed_profile(&src);
 
     let file = base.join("backup.shxbak");
-    backup_file::create("profile-1", &src, &file, PASSPHRASE).expect("create backup");
+    backup_file::create("profile-1", &src, &file, PASSPHRASE, None).expect("create backup");
 
     let mut bytes = fs::read(&file).unwrap();
     // Flip a bit well inside the sealed body, past the header.
@@ -266,7 +267,7 @@ fn a_short_passphrase_is_refused_at_backup_time() {
     fs::create_dir_all(&src).unwrap();
     seed_profile(&src);
 
-    let err = backup_file::create("profile-1", &src, &base.join("b.shxbak"), "short")
+    let err = backup_file::create("profile-1", &src, &base.join("b.shxbak"), "short", None)
         .expect_err("a short passphrase must be refused");
     assert!(err.to_string().contains("at least"));
     let _ = fs::remove_dir_all(&base);
@@ -284,8 +285,8 @@ fn two_backups_of_the_same_profile_differ() {
 
     let a = base.join("a.shxbak");
     let b = base.join("b.shxbak");
-    let ia = backup_file::create("profile-1", &src, &a, PASSPHRASE).expect("a");
-    let ib = backup_file::create("profile-1", &src, &b, PASSPHRASE).expect("b");
+    let ia = backup_file::create("profile-1", &src, &a, PASSPHRASE, None).expect("a");
+    let ib = backup_file::create("profile-1", &src, &b, PASSPHRASE, None).expect("b");
 
     assert_ne!(ia.sha256, ib.sha256, "two backups must not be identical");
     assert!(

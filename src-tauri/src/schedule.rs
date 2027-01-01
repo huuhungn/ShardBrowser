@@ -33,6 +33,17 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    pub(crate) fn has_valid_time(&self) -> bool {
+        self.first_minute().is_some() && self.days.iter().all(|d| *d <= 6)
+    }
+
+    /// The last minute at or before `now` this was due in, both local.
+    pub(crate) fn latest_due(&self, now: u64) -> Option<u64> {
+        (now.saturating_sub(7 * DAY)..=now)
+            .rev()
+            .find(|m| self.is_due(*m))
+    }
+
     fn first_minute(&self) -> Option<u32> {
         let (hours, minutes) = self.at.split_once(':')?;
         let (h, m) = (hours.parse::<u32>().ok()?, minutes.parse::<u32>().ok()?);
@@ -44,7 +55,7 @@ impl Schedule {
         if !self.enabled {
             return Ok(());
         }
-        if self.first_minute().is_none() || self.days.iter().any(|d| *d > 6) {
+        if !self.has_valid_time() {
             return Err(anyhow!(errcode::code("automation.scheduleBadTime")));
         }
         if self.profile_id.is_empty() {
@@ -79,7 +90,7 @@ const DAY: u64 = 24 * 60;
 ///
 /// shortcut: Windows reads the time zone once per process, so after moving the
 /// computer to another zone the launcher has to be restarted.
-fn local(unix_minute: u64) -> Result<u64> {
+pub(crate) fn local(unix_minute: u64) -> Result<u64> {
     let db = rusqlite::Connection::open_in_memory()?;
     let seconds: i64 = db.query_row(
         "select cast(strftime('%s', ?1, 'unixepoch', 'localtime') as integer)",
@@ -89,7 +100,7 @@ fn local(unix_minute: u64) -> Result<u64> {
     Ok(u64::try_from(seconds)? / 60)
 }
 
-fn unix_seconds() -> u64 {
+pub(crate) fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

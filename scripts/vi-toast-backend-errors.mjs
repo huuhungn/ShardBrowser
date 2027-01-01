@@ -131,6 +131,8 @@ await page.addInitScript(() => {
       if (window.__SHARDX_NEXT_ERROR__ && cmd === "api_regenerate_token")
         return Promise.reject(window.__SHARDX_NEXT_ERROR__);
       if (/list|all/i.test(cmd) || cmd === "open_link_take") return Promise.resolve([]);
+      if (cmd === "backup_schedule_get")
+        return Promise.resolve({ folder: "", at: "03:00", days: [], keep: 7, problem: null, failed: [] });
       return Promise.resolve({});
     },
     transformCallback: (cb) => cb,

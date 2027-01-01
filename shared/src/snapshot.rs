@@ -24,7 +24,7 @@ use flate2::Compression;
 use crate::cookies;
 use crate::logins;
 use crate::oscrypt::{self, LocalCrypt};
-use crate::portable::{PortableState, PORTABLE_FILE};
+use crate::portable::{PortableState, Record, PORTABLE_FILE};
 use crate::webdata;
 
 /// Relative-path prefixes excluded from snapshots (cache, transient state, and
@@ -108,17 +108,18 @@ fn is_excluded(rel: &str) -> bool {
 
 /// Pack `udd` into compressed, portable snapshot bytes. The machine's os_crypt key stays behind.
 pub fn pack(udd: &Path) -> Result<Vec<u8>> {
-    pack_inner(udd, false)
+    pack_inner(udd, false, None)
 }
 
 /// [`pack`] that also carries the profile's raw os_crypt key (Windows only; elsewhere the same
 /// as `pack`), so a restore can give the destination the key the profile's data was sealed
 /// with. The bytes then hold a secret: only for a payload that is sealed before it is stored.
-pub fn pack_with_os_crypt_key(udd: &Path) -> Result<Vec<u8>> {
-    pack_inner(udd, true)
+/// `record` travels in the portable state.
+pub fn pack_with_os_crypt_key(udd: &Path, record: Option<&str>) -> Result<Vec<u8>> {
+    pack_inner(udd, true, record)
 }
 
-fn pack_inner(udd: &Path, with_os_crypt_key: bool) -> Result<Vec<u8>> {
+fn pack_inner(udd: &Path, with_os_crypt_key: bool, record: Option<&str>) -> Result<Vec<u8>> {
     // A missing dir would pack as an empty profile (and `LocalCrypt::open`
     // would mint a `Local State` in it) instead of failing.
     if !udd.is_dir() {
@@ -147,6 +148,7 @@ fn pack_inner(udd: &Path, with_os_crypt_key: bool) -> Result<Vec<u8>> {
         logins,
         web_secrets,
         os_crypt: with_os_crypt_key.then(|| crypt.portable_key()).flatten(),
+        record: record.map(|json| Record(json.into())),
     };
     // Wiped when dropped. Best-effort: the serializer may grow the buffer, and a freed
     // earlier allocation is not wiped.
@@ -662,7 +664,7 @@ mod tests {
         ls["profile"] = serde_json::json!({ "info_cache": {} });
         std::fs::write(dst.join("Local State"), ls.to_string()).unwrap();
 
-        let bytes = pack_with_os_crypt_key(&src).unwrap();
+        let bytes = pack_with_os_crypt_key(&src, None).unwrap();
         // A plain unpack never lets a snapshot choose the key.
         let plain_dst = dst.with_file_name("plain-dst");
         std::fs::create_dir_all(&plain_dst).unwrap();
@@ -753,7 +755,7 @@ mod tests {
             .unwrap()
             .key
             .clone();
-        let bytes = pack_with_os_crypt_key(&src).unwrap();
+        let bytes = pack_with_os_crypt_key(&src, None).unwrap();
         unpack_with_os_crypt_key(&bytes, &dst).unwrap();
 
         let after = LocalCrypt::open(&dst).unwrap();
@@ -780,7 +782,11 @@ mod tests {
         std::fs::write(src.join("Default/Preferences"), b"{}").unwrap();
         let plain = unpack(&pack(&src).unwrap(), &base.join("a")).unwrap();
         assert!(plain.os_crypt.is_none());
-        let asked = unpack(&pack_with_os_crypt_key(&src).unwrap(), &base.join("b")).unwrap();
+        let asked = unpack(
+            &pack_with_os_crypt_key(&src, None).unwrap(),
+            &base.join("b"),
+        )
+        .unwrap();
         // Only a platform with a per-profile key has one to carry.
         assert_eq!(asked.os_crypt.is_some(), cfg!(target_os = "windows"));
         let _ = std::fs::remove_dir_all(&base);
@@ -902,7 +908,7 @@ mod tests {
             cookies: vec![],
             logins: vec![],
             web_secrets: vec![],
-            os_crypt: None,
+            ..Default::default()
         };
         let state_json = serde_json::to_vec(&state).unwrap();
         let mut ph = tar::Header::new_gnu();

@@ -1,13 +1,12 @@
-import { useMemo } from "react";
-import { Button, Checkbox } from "@proxyshard/shardx-ui-kit";
+import { Checkbox } from "@proxyshard/shardx-ui-kit";
 import { CSSelect } from "../../shared/ui/CSSelect";
+import { DayPicker } from "../../shared/ui/DayPicker";
 import { Field } from "../../shared/ui/Field";
 import { useAutomation, type Project, type Schedule } from "../../entities/automation";
 import { useProfile } from "../../entities/profile";
 import { useLang, useT } from "../../shared/i18n";
 import { safeUiError } from "../../shared/lib/utils";
 
-const EVERY_DAY = [1, 2, 3, 4, 5, 6, 0];
 const REPEATS = [0, 15, 30, 60, 120, 240, 360, 720];
 
 /** When the project runs by itself. Saved with the project, not on change. */
@@ -22,23 +21,6 @@ export function ScheduleCard({ project }: { project: Project }) {
   };
   const set = (change: Partial<Schedule>) =>
     patch({ run: { ...project.run, schedule: { ...schedule, ...change } } });
-
-  const days = schedule.days.length ? schedule.days : EVERY_DAY;
-  const dayNames = useMemo(() => {
-    const [short, long] = (["short", "long"] as const).map(
-      (weekday) => new Intl.DateTimeFormat(lang, { weekday, timeZone: "UTC" }),
-    );
-    // 4 January 1970 was a Sunday, and Sunday is day 0.
-    return EVERY_DAY.map((day) => {
-      const date = new Date(Date.UTC(1970, 0, 4 + day));
-      return { day, short: short.format(date), long: long.format(date) };
-    });
-  }, [lang]);
-  const toggleDay = (day: number) => {
-    const next = days.includes(day) ? days.filter((d) => d !== day) : [...days, day];
-    // The last day stays: no day at all would be stored as every day.
-    if (next.length) set({ days: next.length === 7 ? [] : next });
-  };
 
   return (
     <div className="flex flex-col gap-3 rounded-12 bg-bg-weak-50 px-4 py-3">
@@ -88,21 +70,11 @@ export function ScheduleCard({ project }: { project: Project }) {
                 }))}
               />
             </div>
-            <div role="group" aria-label={t("automation.schedule.days")} className="flex gap-1">
-              {dayNames.map(({ day, short, long }) => (
-                <Button
-                  key={day}
-                  variant={days.includes(day) ? "primary" : "neutral"}
-                  mode={days.includes(day) ? "lighter" : "stroke"}
-                  size="small"
-                  aria-label={long}
-                  aria-pressed={days.includes(day)}
-                  onClick={() => toggleDay(day)}
-                >
-                  {short}
-                </Button>
-              ))}
-            </div>
+            <DayPicker
+              label={t("automation.schedule.days")}
+              value={schedule.days}
+              onChange={(days) => set({ days })}
+            />
           </div>
           <p className="m-0 text-paragraph-xs text-text-soft-400">{t("automation.schedule.help")}</p>
         </>

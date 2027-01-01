@@ -218,9 +218,11 @@ fn finish(dst: &Path) -> Result<()> {
 
 /// Fail before copying rather than half-way through: an external disk mounted
 /// read-only looks like an ordinary directory until something is written.
-fn writable(dir: &Path) -> Result<()> {
-    let probe = dir.join(".shardx-write-test");
-    std::fs::write(&probe, b"ok").with_context(|| {
+pub(crate) fn writable(dir: &Path) -> Result<()> {
+    // A new name, and only if nothing has it: others may write to this folder
+    // too, and a link they put there must not be followed.
+    let probe = dir.join(format!(".shardx-write-test-{}", uuid::Uuid::new_v4()));
+    write_new(&probe, b"ok").with_context(|| {
         crate::errcode::code_with(
             "migrate.notWritable",
             &[("path", &dir.display().to_string())],
@@ -228,6 +230,17 @@ fn writable(dir: &Path) -> Result<()> {
     })?;
     let _ = std::fs::remove_file(&probe);
     Ok(())
+}
+
+/// Write a file that must not exist yet, a link included, and flush it.
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn collect(src: &Path, dst: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {

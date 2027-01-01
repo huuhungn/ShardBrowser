@@ -12,6 +12,14 @@
 - New: a browser that ends right after its start now says so, with the exit status. Before, Start
   looked as if it had done nothing.
 - New: the Extensions page warns about an extension that can change the proxy.
+- New: automatic backups (Settings > Automatic backups). At the time you set, every profile is
+  written to a folder as an encrypted file. A file counts only after it was restored on trial, and
+  then only the newest ones of each profile stay. A missed time is made up, and a profile that is
+  open waits until it is closed. The launcher keeps the passphrase, on Windows encrypted for your
+  account and on Linux readable by your user only. Two-factor keys are not part of a backup.
+- New: a backup file can become a new profile, on another computer or after the profile was deleted.
+  Backups now carry the fingerprint and the proxy with its login, inside the encryption. As with an
+  import, browser switches are left out. Files of older versions still open on an existing profile.
 - Fixed: updating the MCP server on Windows failed with "Access is denied" when a program still
   used the server from two updates ago, and the launcher then showed the old server as up to date.
 - Fixed: when a page refuses a two-factor code, the run report no longer repeats the page's own error

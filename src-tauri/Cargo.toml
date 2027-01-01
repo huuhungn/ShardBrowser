@@ -110,3 +110,9 @@ tower = { version = "0.5", features = ["util"] }
 tungstenite = "0.24"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+
+# The key derivation of a backup takes seconds without this, and the tests make many.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

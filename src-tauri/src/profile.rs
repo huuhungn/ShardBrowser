@@ -370,6 +370,28 @@ pub fn prepare_import_batch(profiles: &mut [StoredProfile]) -> Result<()> {
     Ok(())
 }
 
+/// Save a profile that came out of a backup under `id`, where its data already
+/// is. Held to the rules of an import. Answers the name it got: another one when
+/// its own is taken.
+pub(crate) fn save_restored(mut stored: StoredProfile, id: &str) -> Result<String> {
+    let name = stored_profile_name(&stored);
+    // A name from before the rules, which the old profile could keep.
+    let allowed = name.replace(['/', '\\', '<', '>', ':', '"', '|', '?', '*'], "_");
+    let mut name = normalize_profile_name(name)
+        .or_else(|_| normalize_profile_name(&allowed))
+        .unwrap_or_else(|_| "Profile".into());
+    if ensure_profile_name_available(&name, None).is_err() {
+        name = next_available_clone_name(&name)?;
+    }
+    stored.config.insert("name".into(), name.into());
+    prepare_import_batch(std::slice::from_mut(&mut stored))?;
+    ensure_tag_count(&stored.meta.tags)?;
+    stored.meta.tags = canonical_tags(&stored.meta.tags, &tag_names_in_use()?);
+    stored.meta.id = id.to_string();
+    save_raw(&mut stored)?;
+    Ok(stored_profile_name(&stored).to_string())
+}
+
 /// The name as it will be stored, once no profile and no earlier entry of the
 /// same batch has it.
 fn reserve_batch_name(
@@ -479,6 +501,16 @@ where
         .collect();
     keys.push(PROFILE_NAME_CLAIM.to_string());
     begin_claim(keys, action, ProfileClaimKind::Mutation)
+}
+
+/// Claim one profile to read its data, or to fill the folder of one to come.
+/// Unlike [`begin_user_mutation`] other profiles can change meanwhile.
+pub(crate) fn begin_profile_backup(profile_id: &str) -> Result<ProfileClaimGuard> {
+    begin_claim(
+        [profile_id],
+        &crate::errcode::code("profile.actionBackUpProfile"),
+        ProfileClaimKind::Mutation,
+    )
 }
 
 pub fn begin_profile_creation(action: &str) -> Result<ProfileClaimGuard> {
@@ -890,7 +922,7 @@ pub(crate) fn remove(id: &str) -> Result<()> {
 
 /// Remove a folder a browser has just used: its helper processes let go of
 /// their files a moment after it is gone.
-fn remove_dir_settling(dir: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn remove_dir_settling(dir: &std::path::Path) -> std::io::Result<()> {
     for _ in 0..30 {
         match fs::remove_dir_all(dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
