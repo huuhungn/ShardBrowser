@@ -240,53 +240,53 @@ fn unused_dir(base: &Path) -> PathBuf {
     dir
 }
 
-/// A name to move the running server to. One that an older client still runs
-/// cannot be deleted and keeps its name; all others are cleared away.
-fn free_aside(out: &Path) -> PathBuf {
-    let mut free = None;
+/// Move the running server to a free name. One that an older client still runs
+/// keeps its name; all others are cleared away. None when it cannot be moved.
+fn move_aside(server: &Path) -> Option<PathBuf> {
+    let mut moved = None;
     for n in 0..100 {
         let aside = match n {
-            0 => out.with_extension("old"),
-            n => out.with_extension(format!("old-{n}")),
+            0 => server.with_extension("old"),
+            n => server.with_extension(format!("old-{n}")),
         };
         let _ = std::fs::remove_file(&aside);
-        if free.is_none() && !aside.exists() {
-            free = Some(aside);
+        if moved.is_none() && std::fs::rename(server, &aside).is_ok() {
+            moved = Some(aside);
         }
     }
-    free.unwrap_or_else(|| out.with_extension("old"))
+    moved
 }
 
-/// Replace `out` with `body`. The old file is removed first, so a link in the
-/// checkout is replaced rather than written through. Windows will not replace a
-/// running shardx-mcp.exe but lets it be renamed aside; it is put back if the
-/// write fails, so clients still start.
+/// Replace `out` with `body`, written beside it first, so a full disk costs
+/// nothing and a link in the checkout is replaced rather than written through.
+/// Windows will not replace a running shardx-mcp.exe but lets it be renamed
+/// aside; it is put back if the new one cannot take its place.
 fn write_release_file(out: &Path, rel: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
-    let server = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file();
-    let aside = server.then(|| free_aside(out));
-    let moved = aside.filter(|aside| std::fs::rename(out, aside).is_ok());
+    let mut fresh = out.as_os_str().to_owned();
+    fresh.push(".shardx-new");
+    let fresh = PathBuf::from(fresh);
+    let _ = std::fs::remove_file(&fresh);
     let write = || -> std::io::Result<()> {
-        match std::fs::remove_file(out) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
-            _ => {}
-        }
-        std::fs::write(out, body)?;
+        std::fs::write(&fresh, body)?;
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::PermissionsExt;
             // Plain permission bits only, as tar's own unpack does.
-            std::fs::set_permissions(out, std::fs::Permissions::from_mode(mode & 0o777))?;
+            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(mode & 0o777))?;
         }
         #[cfg(not(unix))]
         let _ = mode;
-        Ok(())
+        let server = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file();
+        let aside = if server { move_aside(out) } else { None };
+        std::fs::rename(&fresh, out).inspect_err(|_| {
+            if let Some(aside) = aside {
+                let _ = std::fs::rename(aside, out);
+            }
+        })
     };
-    if let Err(err) = write() {
-        if let Some(aside) = moved {
-            let _ = std::fs::rename(aside, out);
-        }
-        return Err(err.into());
-    }
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&fresh);
+    })?;
     Ok(())
 }
 
@@ -562,9 +562,16 @@ mod tests {
             ["shardx-mcp.exe", "shardx-mcp.old", "shardx-mcp.old-1"]
         );
 
-        // Nothing runs them any more: the next update clears them away.
-        extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
-        assert_eq!(files(), ["shardx-mcp.exe", "shardx-mcp.old"]);
+        // Nothing runs them any more: the next update clears them away. A virus
+        // scanner may hold one for a moment.
+        for attempt in 0.. {
+            extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
+            if files() == ["shardx-mcp.exe", "shardx-mcp.old"] {
+                break;
+            }
+            assert!(attempt < 20, "{:?}", files());
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
     }
 
     /// `package.json` says which version is installed, so it must not change
