@@ -41,7 +41,7 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
     try {
       const path = await open({
         multiple: false, directory: false, title: t("profileImport.title"),
-        filters: [{ name: t("profileImport.fileFilter"), extensions: ["csv", "tsv", "txt", "xlsx"] }],
+        filters: [{ name: t("profileImport.fileFilter"), extensions: ["csv", "tsv", "txt"] }],
       });
       if (typeof path !== "string") return;
       setReading(true);
@@ -115,7 +115,7 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
     );
   }
 
-  const { rows, unused, by_line } = file.preview;
+  const { rows, unused } = file.preview;
   const good = rows.filter((r) => !r.errors.length);
   const ready = rows.filter((r) => r.ticked);
   const allReady = ready.every((r) => chosen.has(r.row));
@@ -181,7 +181,7 @@ export function ProfileImportDialog({ onClose }: { onClose: () => void }) {
             <thead>
               <tr>
                 <th className={`${TH} w-10`}><span className="sr-only">{t("profileImport.use")}</span></th>
-                <th className={`${TH} w-14`}>{t(by_line ? "profileImport.line" : "profileImport.row")}</th>
+                <th className={`${TH} w-14`}>{t("profileImport.row")}</th>
                 <th className={TH}>{t("profileTable.name")}</th>
                 <th className={`${TH} w-[30%]`}>{t("profileTable.proxy")}</th>
                 <th className={`${TH} w-[120px]`}>{t("profileImport.signIn")}</th>

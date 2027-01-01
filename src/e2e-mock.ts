@@ -596,7 +596,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         row(5, "Shop Four", { proxy: "socks5://203.0.113.4:1080", warnings: ["[[shardx:profileImport.proxyTypeTaken|type=SOCKS5]]"] }),
       ];
       while (scenario === "profile-file-large" && rows.length < 1000) rows.push(row(rows.length + 2, `Row ${rows.length + 2}`));
-      return { digest: "fixture", by_line: false, unused: ["password", "ua"], rows };
+      return { digest: "fixture", unused: ["password", "ua"], rows };
     }
     case "profile_file_import": {
       const { digest, rows } = payload as { digest: string; rows: number[] };
@@ -699,7 +699,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
     case "plugin:dialog|open":
       if (JSON.stringify(payload ?? {}).includes("shxrecovery")) return "C:\\Users\\Example\\a.shxrecovery";
       if (JSON.stringify(payload ?? {}).includes("shxbak")) return "E:\\Backups\\Shop.shxbak";
-      if (JSON.stringify(payload ?? {}).includes("xlsx")) return "C:\\Users\\Example\\shops.csv";
+      if (JSON.stringify(payload ?? {}).includes("csv")) return "C:\\Users\\Example\\shops.csv";
       return scenario === "mcp-adopt-cancelled"
         ? null
         : "C:\\Users\\Example\\Existing-MCP";

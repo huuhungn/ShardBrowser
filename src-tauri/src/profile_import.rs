@@ -49,8 +49,6 @@ pub struct PreviewRow {
 pub struct Preview {
     /// Proves to `create` that the file is still the one shown.
     digest: String,
-    /// `row` counts lines of a text file, not rows of a table.
-    by_line: bool,
     /// Titles of the columns that hold something and are not used.
     unused: Vec<String>,
     rows: Vec<PreviewRow>,
@@ -127,7 +125,6 @@ pub fn preview(path: &Path) -> Result<Preview> {
     let (rows, unused) = plan(&table)?;
     Ok(Preview {
         digest,
-        by_line: table.by_line,
         unused: unused.into_iter().collect(),
         rows: rows
             .into_iter()
@@ -235,10 +232,9 @@ fn read_record(
         errors: record.problem.iter().cloned().collect(),
         ..Default::default()
     };
-    let by_line = table.by_line;
     let (mut kind, mut address, mut key) = ("", "", "");
     let mut hint = Hint::None;
-    let (mut unknown, mut stopped, mut after_cookie) = (false, false, false);
+    let (mut stopped, mut after_cookie) = (false, false);
     let mut seen = HashSet::new();
     for (title, value) in &record.fields {
         let mut field = Field::of(title);
@@ -256,9 +252,7 @@ fn read_record(
         }
         // Cookies in the wrong column, or cut in two at a semicolon.
         let pair = is_pair(value);
-        if Field::of(title) != Field::Cookies
-            && (is_cookie_json(value) || (!by_line && after_cookie && pair))
-        {
+        if Field::of(title) != Field::Cookies && (is_cookie_json(value) || (after_cookie && pair)) {
             row.errors.push(code("profileImport.cookiesElsewhere"));
             stopped = true;
             break;
@@ -266,13 +260,6 @@ fn read_record(
         after_cookie = field == Field::Cookies && pair;
         let found = match field {
             Field::Proxy | Field::Cookies => Hint::None,
-            // The pages to open at the start may well have a port.
-            _ if title.eq_ignore_ascii_case("tab") => value
-                .split(|c: char| matches!(c, ',' | ';') || c.is_whitespace())
-                .filter(|page| !is_page(page))
-                .map(address_in)
-                .max()
-                .unwrap_or(Hint::None),
             _ => address_in(value),
         };
         hint = hint.max(match field {
@@ -281,7 +268,6 @@ fn read_record(
             Field::ProxyPart | Field::ExitHint => Hint::Exit,
             _ => found,
         });
-        unknown |= by_line && Field::of(title) == Field::Unknown;
         match field {
             Field::Name => row.name = value.clone(),
             Field::Folder => row.folder = value.replace(char::is_control, " "),
@@ -317,14 +303,12 @@ fn read_record(
                         ));
                     }
                 }
-                // Cut off, or with other fields inside. In a table the rest of
-                // the cookies is in the next columns: do not read, keep or show it.
+                // Cut off: the rest of the cookies is in the next columns. Do not
+                // read, keep or show it.
                 Err(_) if value.starts_with(['[', '{']) || value.contains('\n') => {
                     row.errors.push(code("profileImport.cookiesBroken"));
-                    if !by_line {
-                        stopped = true;
-                        break;
-                    }
+                    stopped = true;
+                    break;
                 }
                 // Name=Value among them: it does not say which site they are for.
                 Err(_) => {
@@ -333,15 +317,10 @@ fn read_record(
                 }
             },
             Field::TwoFactor => key = value,
-            // In a text this may be a secret that lost its key.
-            Field::Unknown if by_line => {}
             Field::ExitHint | Field::ProxyPart | Field::Unused | Field::Unknown => {
                 unused.insert(title.chars().take(40).collect());
             }
         }
-    }
-    if unknown {
-        row.warnings.push(code("profileImport.unknownField"));
     }
     if !stopped {
         match read_proxy(kind, address, hint) {
@@ -440,16 +419,6 @@ fn address_in_word(word: &str) -> Hint {
         }
     }
     found
-}
-
-/// An address to open. One with a login, or with more after the port than a
-/// path, is a proxy.
-fn is_page(text: &str) -> bool {
-    url::Url::parse(text).is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url.username().is_empty()
-            && url.password().is_none()
-    })
 }
 
 /// Cookies as JSON, also when the end is missing.
@@ -800,7 +769,7 @@ mod tests {
         )
         .unwrap();
         let path = root.file(format!(
-            "name,group,tag,remark,proxytype,proxy,cookie,fakey,password,proxyid\n\
+            "name,group,tag,remark,proxytype,proxy,cookie,2fa,password,proxyid\n\
              Shop,QA,vip; new|NEW,hello,http,203.0.113.1:80:user:hidden-1,\"[{{\"\"name\"\":\"\"a\"\",\"\"value\"\":\"\"hidden-2\"\",\"\"domain\"\":\"\"example.com\"\"}},{{}}]\",{KEY},hidden-3,\n\
              TAKEN,,,,,,,,,\n\
              shop,,,,,,a=hidden-4,hidden-5!,,\n\
@@ -937,7 +906,6 @@ mod tests {
         for (titles, cells) in [
             ("time", "14:30"),
             ("created", "2026-01-01 14:30"),
-            ("tab", "https://example.com:8443"),
             ("proxytype,ip,countrycode", "noproxy,203.0.113.1,us"),
             ("proxytype,server", "noproxy,EU 3"),
         ] {
@@ -957,11 +925,8 @@ mod tests {
             "name,password\nA,203.0.113.1:80:u:hidden\n",
             "folder,name\nA,203.0.113.1:80:u:hidden\n",
             "name,cookie\nA,203.0.113.1:80:u:hidden\n",
-            "name,tab\nA,203.0.113.1:80:u:hidden\n",
-            "name,tab\nA,http://u:hidden@203.0.113.1:80\n",
-            "name,tab\nA,http://203.0.113.1:80:u:hidden\n",
-            "name,tab\nA,http://u:hid/den@203.0.113.1:80\n",
-            "name,tab\nA,\"https://example.com,203.0.113.1:80:u:hidden\"\n",
+            "name,site\nA,http://u:hidden@203.0.113.1:80\n",
+            "name,site\nA,\"https://example.com,203.0.113.1:80:u:hidden\"\n",
         ] {
             let row = first_row(&root, body);
             let shown = serde_json::to_string(&row).unwrap();
@@ -1041,12 +1006,8 @@ mod tests {
             [(true, false), (false, true), (true, false), (false, false)]
         );
         assert_eq!(ticked("name,proxy\nA,\n"), [(false, true)]);
-        assert_eq!(ticked("name=A\nproxy=\n"), [(false, true)]);
         assert_eq!(ticked("name\nA\n"), [(true, false)]);
-        assert_eq!(
-            ticked("name,tab\nA,https://example.com:8443/@shop\n"),
-            [(true, false)]
-        );
+        assert_eq!(ticked("name,platform\nA,example.com\n"), [(true, false)]);
         // The columns have slipped: the key or a cookie may be in the notes.
         for body in [
             "name,tags,2fa,notes\nA,vip,new,JBSWY3DPEHPK3PXP\n",
@@ -1061,7 +1022,6 @@ mod tests {
             "name,porxy\nA,\n",
             "name,proxyid\nA,\n",
             "name,proxyurl\nA,\n",
-            "name=A\nporxy=gate\n",
         ] {
             assert_eq!(ticked(body), [(false, true)], "{body}");
         }
@@ -1098,19 +1058,6 @@ mod tests {
     }
 
     #[test]
-    fn two_text_profiles_without_a_line_between_them_are_refused() {
-        let root = Root::new();
-        for (body, key) in [
-            ("name=A\nname=B\nproxy=http://203.0.113.1:80\n", "name"),
-            ("proxy=\nname=A\nproxy=http://203.0.113.1:80\n", "proxy"),
-        ] {
-            let row = first_row(&root, body);
-            let twice = code_with("profileImport.fieldRepeated", &[("field", key)]);
-            assert_eq!(row.errors, [twice]);
-        }
-    }
-
-    #[test]
     fn lines_of_a_cookie_without_quotes_are_not_profiles() {
         let root = Root::new();
         let cookie = "[\n  {\n    \"name\": \"a\",\n    \"value\": \"hidden\",\n  }\n]";
@@ -1131,34 +1078,17 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_beside_the_one_of_a_text_profile_is_mentioned() {
-        let root = Root::new();
-        let row = first_row(
-            &root,
-            "name=A\nproxy=http://203.0.113.1:80\nexit=203.0.113.2:80\n",
-        );
-        assert!(row.proxy.is_some());
-        assert_eq!(row.warnings, [code("profileImport.unknownField")]);
-    }
-
-    #[test]
     fn cookies_that_ran_into_other_fields_refuse_the_row_and_show_nothing() {
         let root = Root::new();
         let spilled = "name,cookie,notes,folder\n\
                        A,[{\"name\":\"a\",\"value\":\"hidden-1\",\"domain\":\"example.com\"}]\n";
-        let swallowed = "name=A\ncookie=[\nproxy: 203.0.113.1:80\n";
-        for (body, error) in [(spilled, "cookiesOpen"), (swallowed, "cookiesBroken")] {
+        let cut_off = "name,cookie\nA,\"[{\"\"name\"\":\"\"hidden\"\"\"\n";
+        for (body, error) in [(spilled, "cookiesOpen"), (cut_off, "cookiesBroken")] {
             let row = first_row(&root, body);
             assert_eq!(row.errors, [code(&format!("profileImport.{error}"))]);
             assert_eq!(row.name, "A");
             assert!(!serde_json::to_string(&row).unwrap().contains("hidden"));
         }
-        // A key that lost its name.
-        let stray = preview(&root.file(format!("name=A\n{KEY}=\n{KEY}==\n"))).unwrap();
-        assert!(!serde_json::to_string(&stray).unwrap().contains(KEY));
-        assert!(stray.rows[0]
-            .warnings
-            .contains(&code("profileImport.unknownField")));
     }
 
     #[test]
@@ -1203,21 +1133,21 @@ mod tests {
     fn the_chosen_rows_become_whole_profiles_with_fingerprints_of_their_own() {
         let root = Root::new();
         let path = root.file(format!(
-            "name=One\ngroup=QA\ntag=a\nremark=hello\nproxytype=http\nproxy=203.0.113.1:80:user:pass\n\
-             cookie=[{{\"name\":\"a\",\"value\":\"1\",\"domain\":\"example.com\"}}]\nfakey={KEY}\n\
-             username=me\npassword=hidden-1\nua=Mozilla\n\
-             ******\nname=Two\nproxytype=http\nproxy=203.0.113.1:80:user:pass\n\
-             ******\nname=Three\n******\nproxytype=ssh\n"
+            "name,group,tag,remark,proxytype,proxy,cookie,2fa,username,password,ua\n\
+             One,QA,a,hello,http,203.0.113.1:80:user:pass,\"[{{\"\"name\"\":\"\"a\"\",\"\"value\"\":\"\"1\"\",\"\"domain\"\":\"\"example.com\"\"}}]\",{KEY},me,hidden-1,Mozilla\n\
+             Two,,,,http,203.0.113.1:80:user:pass,,,,,\n\
+             Three,,,,,,,,,,\n\
+             ,,,,ssh,,,,,,\n"
         ));
         let digest = preview(&path).unwrap().digest;
-        assert!(create(&path, "other", &[1], None, |_| {})
+        assert!(create(&path, "other", &[2], None, |_| {})
             .unwrap_err()
             .to_string()
             .contains("fileChanged"));
         let heard = Cell::new(0);
-        let report = create(&path, &digest, &[1, 13, 19], None, |n| heard.set(n)).unwrap();
+        let report = create(&path, &digest, &[2, 3, 5], None, |n| heard.set(n)).unwrap();
         assert_eq!((report.created, heard.get()), (2, 3));
-        assert_eq!(report.failed[0].row, 19);
+        assert_eq!(report.failed[0].row, 5);
         assert!(report.failed[0].error.contains("proxyTypeUnsupported"));
 
         let all = profile::list_all().unwrap();

@@ -67,8 +67,6 @@ sha2 = "0.10"
 # Self-bootstrapping runtime: zip extraction of the chrome bundle
 # downloaded from Cloudflare R2 on first launch (src/runtime.rs).
 zip = { version = "9", default-features = false, features = ["deflate"] }
-# The worksheets of an .xlsx are XML (src/import_table.rs).
-quick-xml = "0.42"
 
 # Per-profile window icon: superellipse + text. Pure Rust, no C deps.
 tiny-skia = "0.11"
