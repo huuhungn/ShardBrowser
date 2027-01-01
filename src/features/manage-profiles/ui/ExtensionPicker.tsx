@@ -44,6 +44,7 @@ export function ExtensionPicker({
     () => value.map((id) => items.find((e) => e.id === id)).filter(Boolean) as ExtensionEntry[],
     [value, items],
   );
+  const everywhere = items.filter((e) => e.everywhere).map((e) => e.name);
   const shown = useMemo(() => {
     const needle = fold(q.trim());
     if (!needle) return items;
@@ -69,6 +70,11 @@ export function ExtensionPicker({
 
   return (
     <div className="flex flex-col gap-1.5">
+      {everywhere.length > 0 && (
+        <p className="m-0 text-paragraph-xs text-text-sub-600">
+          {t("extensions.onEverywhere", { names: everywhere.join(", ") })}
+        </p>
+      )}
       {picked.length > 0 && (
         <div className="flex max-h-[88px] flex-wrap gap-1.5 overflow-y-auto scrollbar">
           {picked.map((e) => (

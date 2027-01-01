@@ -23,7 +23,8 @@ the wrapper keeps working until you switch.
 
 Through the chosen proxy: update check and update download, runtime manifest,
 engine, Widevine and fingerprint archive downloads, MCP package download,
-extension imports and the billing API (ProxyShard).
+extension imports and updates, the search and icons of the extension market,
+and the billing API (ProxyShard).
 
 Never through it, on purpose:
 

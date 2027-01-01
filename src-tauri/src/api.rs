@@ -1669,6 +1669,9 @@ fn extension_json(e: &crate::extensions::ExtensionEntry, with_icon: bool) -> Val
         "description": e.description,
         "size_bytes": e.size_bytes,
         "added_at": e.added_at,
+        "store_id": e.store_id,
+        "everywhere": e.everywhere,
+        "access": e.access,
         // Data URLs run to hundreds of kilobytes each; a listing of thirty
         // extensions is not the place for them.
         "icon": with_icon.then(|| e.icon.clone()),

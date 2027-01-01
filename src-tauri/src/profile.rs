@@ -552,6 +552,14 @@ pub(crate) fn begin_data_root_move() -> Result<ProfileClaimGuard> {
     })
 }
 
+/// Keep every browser from starting while an extension's files change places.
+pub(crate) fn begin_extension_update() -> Result<ProfileClaimGuard> {
+    begin_bulk_mutation(
+        &crate::errcode::code("profile.actionUpdateExtension"),
+        || Ok(Vec::new()),
+    )
+}
+
 /// Claim every profile for a folder or tag change; `affected` is read under the claim.
 fn begin_bulk_mutation(
     action: &str,
@@ -1425,6 +1433,20 @@ pub fn set_tags(id: &str, tags: &[String]) -> Result<Vec<String>> {
     let body = serde_json::to_string_pretty(&p)?;
     atomic_write(&path, body.as_bytes())?;
     Ok(p.meta.tags)
+}
+
+/// Put one library extension on a profile or take it off, whatever else it has.
+pub fn set_extension(id: &str, extension: &str, on: bool) -> Result<()> {
+    let mut p = load_raw(id)?;
+    p.meta.extensions.retain(|x| x != extension);
+    if on {
+        if crate::extensions::load_path(extension).is_none() {
+            anyhow::bail!(crate::errcode::code("extensions.invalidId"));
+        }
+        p.meta.extensions.push(extension.to_string());
+    }
+    let body = serde_json::to_string_pretty(&p)?;
+    atomic_write(&path_for(&p.meta.id)?, body.as_bytes())
 }
 
 /// Set or clear a tag's color. Coloring an unused name creates an empty tag.
