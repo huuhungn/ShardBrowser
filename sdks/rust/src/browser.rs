@@ -521,9 +521,6 @@ mod tests {
             with_disabled_features(argv.to_vec(), &["WebGPU"]),
             ["--a", "--b", "--disable-features=WebGPU,Foo,Bar"]
         );
-        assert_eq!(
-            with_disabled_features(vec!["--a".into()], &[]),
-            ["--a"]
-        );
+        assert_eq!(with_disabled_features(vec!["--a".into()], &[]), ["--a"]);
     }
 }

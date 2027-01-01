@@ -47,8 +47,14 @@ export function BrowsersPage() {
         {/* The selection bar shares the title row, which has room for it at
             minWidth 1024, so selecting a profile does not push the table down. */}
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex items-center gap-4">
-            <h1 className="m-0 text-title-h5 text-text-strong-950">{t("browsers.title")}</h1>
+          <h1 className="m-0 text-title-h5 text-text-strong-950">{t("browsers.title")}</h1>
+          <BulkActionsBar />
+        </div>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0 flex-[1_1_24rem]">
+            <FolderTabs />
+          </div>
+          <ProfileToolbar>
             {/* Only Windows can draw another program's window. */}
             {HOST_OS === "Windows" && (
               <SegmentControl
@@ -59,14 +65,7 @@ export function BrowsersPage() {
                 onChange={(v) => setView(v as "list" | "live")}
               />
             )}
-          </div>
-          <BulkActionsBar />
-        </div>
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0 flex-[1_1_24rem]">
-            <FolderTabs />
-          </div>
-          <ProfileToolbar />
+          </ProfileToolbar>
         </div>
       </div>
 
