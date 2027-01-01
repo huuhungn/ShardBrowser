@@ -30,7 +30,8 @@ from .geo import GeoInfo, geo_check_via
 from .profile import Profile, user_data_dir as _user_data_dir
 from .proxy import ParsedProxy, parse_proxy, probe_udp
 from .runtime import (
-    Runtime, apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, linux_proxy_crashes,
+    Runtime, apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, ensure_name,
+    linux_proxy_crashes,
 )
 from .screen import apply_screen_strategy, default_mode_for
 
@@ -209,6 +210,7 @@ class Browser:
         if profile.claims_mobile:
             apply_chrome_brand(profile.config)
         apply_noise_seeds(profile.config, profile.id)
+        ensure_name(profile.config, profile.id)
         fp_file = udd / "fingerprint.json"
         fp_file.write_text(json.dumps(profile.config), encoding="utf-8")
 

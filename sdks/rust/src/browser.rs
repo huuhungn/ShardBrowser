@@ -280,6 +280,7 @@ impl Browser {
             crate::profile::apply_chrome_brand(&mut profile.config);
         }
         apply_noise_seeds(&mut profile.config, &profile.id);
+        crate::profile::ensure_name(&mut profile.config, &profile.id);
         let fp_file = udd.join("fingerprint.json");
         std::fs::write(&fp_file, serde_json::to_string(&profile.config)?)?;
 

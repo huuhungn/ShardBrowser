@@ -71,6 +71,19 @@ class DesktopVersionTest(unittest.TestCase):
             self.assertEqual(runtime.claimed_chromium_version("Android", True), "158.0.8127.42")
 
 
+class NameTest(unittest.TestCase):
+    def test_a_profile_without_a_name_gets_one(self):
+        for config in ({}, {"name": ""}, {"name": 5}, {"name": None}):
+            rt.ensure_name(config, "shop")
+            self.assertEqual(config["name"], "shop")
+        named = {"name": "Mine"}
+        rt.ensure_name(named, "shop")
+        self.assertEqual(named["name"], "Mine")
+        bare = {}
+        rt.ensure_name(bare, "")
+        self.assertEqual(bare["name"], "anonymous")
+
+
 class ChromeBrandTest(unittest.TestCase):
     def test_a_missing_brand_becomes_google_chrome_and_a_named_one_stays(self):
         bare = phone()

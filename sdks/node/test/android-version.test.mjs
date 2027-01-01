@@ -4,11 +4,24 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyChromeBrand, applyEngineVersion } from "../dist/profile.js";
+import { applyChromeBrand, applyEngineVersion, ensureName } from "../dist/profile.js";
 import { Runtime } from "../dist/runtime.js";
 
 const phone = () => ({ navigator: { user_agent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36" },
   client_hints: { mobile: true, brand_full_version: "156.0.8078.48" } });
+
+test("a profile without a name gets one, or the engine drops its fingerprint", () => {
+  for (const cfg of [{}, { name: "" }, { name: 5 }, { name: null }]) {
+    ensureName(cfg, "shop");
+    assert.equal(cfg.name, "shop");
+  }
+  const named = { name: "Mine" };
+  ensureName(named, "shop");
+  assert.equal(named.name, "Mine");
+  const bare = {};
+  ensureName(bare, "");
+  assert.equal(bare.name, "anonymous");
+});
 
 test("a phone gets the Android build, with the build and patch from it", () => {
   const cfg = phone();

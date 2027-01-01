@@ -64,7 +64,7 @@ mod proxy_relay;
 mod psapi;
 mod runtime;
 mod settings;
-mod speech;
+pub mod speech;
 mod startup;
 /// Where the launcher keeps its files.
 ///

@@ -375,6 +375,8 @@ pub async fn launch_profile_synced(
     remove_unavailable_custom_fonts(&mut raw);
     let source = resolve_auto_fields(&mut raw, bound_proxy.as_ref(), exit_geo.clone()).await;
     fill_locale_from_language(&mut raw);
+    crate::speech::settle_voices(&mut raw);
+    ensure_name(&mut raw, profile_id);
     let last_launch = crate::last_launch::capture(
         &raw,
         exit_geo.as_ref(),
@@ -975,6 +977,18 @@ fn fill_locale_from_language(cfg: &mut serde_json::Map<String, serde_json::Value
     }
 }
 
+/// The engine refuses a whole fingerprint without a name, says nothing, and shows
+/// pages this computer's own values instead.
+fn ensure_name(cfg: &mut serde_json::Map<String, serde_json::Value>, id: &str) {
+    if cfg
+        .get("name")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        cfg.insert("name".into(), id.into());
+    }
+}
+
 /// Resolve "auto" sentinels in profile JSON; with proxy: live → cached → country tag → host warn.
 /// `exit_geo` is the launch's own lookup through the proxy, None when it failed.
 /// Returns where the values came from (empty when nothing was auto).
@@ -1132,12 +1146,6 @@ async fn resolve_auto_fields(
         }
         // Always overwrite icu_locale so it matches resolved navigator.language.
         cfg.insert("icu_locale".into(), serde_json::Value::String(language));
-
-        // The bundled presets all carry one Russian donor's SAPI voices, which
-        // contradicts every other locale signal: a profile claiming en-US that
-        // enumerates Irina and Pavel is a profile that stands out. Overwrite
-        // them to match the locale actually resolved above.
-        crate::speech::align_voices_with_locale(cfg, &resolved_locale);
     }
 
     if want_geo_auto {
@@ -1828,6 +1836,25 @@ mod real_screen_and_widevine_hint_tests {
             serde_json::from_str(&std::fs::read_to_string(&hint).unwrap()).unwrap();
         assert_eq!(got["Path"], newer.to_string_lossy().as_ref());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_fingerprint_without_a_name_gets_one() {
+        for (cfg, want) in [
+            (json!({}), "id-1"),
+            (json!({ "name": "" }), "id-1"),
+            (json!({ "name": 5 }), "id-1"),
+            (json!({ "name": "Shop" }), "Shop"),
+        ] {
+            let mut cfg = cfg.as_object().unwrap().clone();
+            super::ensure_name(&mut cfg, "id-1");
+            assert_eq!(cfg["name"], want);
+        }
     }
 }
 

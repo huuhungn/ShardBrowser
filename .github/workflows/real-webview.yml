@@ -10,7 +10,9 @@ on:
       - 'src-tauri/src/cdp.rs'
       - 'src-tauri/src/launch.rs'
       - 'src-tauri/src/process.rs'
+      - 'src-tauri/src/speech.rs'
       - 'src-tauri/src/proxy_auth_engine_tests.rs'
+      - 'src-tauri/tests/locale_coherence_it.rs'
       - 'scripts/check-real-webview.mjs'
       - '.github/workflows/real-webview.yml'
 
@@ -54,7 +56,7 @@ jobs:
         run: node scripts/check-real-webview.mjs src-tauri/target/release/shardx-launcher.exe
 
       # The window check has just installed the engine. A scratch folder this deep is part of the test.
-      - name: Check Stop, Cancel and proxy logins with the real engine
+      - name: Check Stop, Cancel, proxy logins, voices and language with the real engine
         timeout-minutes: 25
         shell: bash
         working-directory: src-tauri
@@ -65,3 +67,4 @@ jobs:
           export SHARDX_TEST_SCRATCH="$deep"
           cargo test --lib engine_tests -- --ignored --nocapture --test-threads=1
           SHARDX_TEST_HEADED=1 cargo test --lib engine_tests::stop -- --ignored --nocapture --test-threads=1
+          cargo test --test locale_coherence_it -- --nocapture --test-threads=1

@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 import { hasAutoFields, resolveAutoFields } from "./autoResolve.js";
 import { geoCheckVia, type GeoInfo } from "./geo.js";
-import { Profile, userDataDir, applyAppleWebGpuFeatures, applyChromeBrand, applyEngineVersion } from "./profile.js";
+import { Profile, userDataDir, applyAppleWebGpuFeatures, applyChromeBrand, applyEngineVersion, ensureName } from "./profile.js";
 import { parseProxy, probeUdp, proxyToArg, type ParsedProxy } from "./proxy.js";
 import { linuxProxyCrashes, type Runtime } from "./runtime.js";
 import { applyScreenStrategy, defaultScreenModeFor, type ScreenStrategy } from "./screen.js";
@@ -211,6 +211,7 @@ export class Browser {
     applyAppleWebGpuFeatures(profile.config);
     if (profile.claimsMobile) applyChromeBrand(profile.config);
     applyNoiseSeeds(profile.config, profile.id);
+    ensureName(profile.config, profile.id);
     const fpFile = join(udd, "fingerprint.json");
     writeFileSync(fpFile, JSON.stringify(profile.config));
 

@@ -4,7 +4,7 @@
 // launcher assumes:
 //
 //   #81  --lang=<locale>     -> the browser's OWN strings follow the profile
-//   #80  speech.voices[]     -> getVoices() reports the corrected local voices
+//   #80  speech.voices[]     -> getVoices() reports the voices written there
 //
 // A unit test can prove the launcher builds the right command line; only the
 // engine can prove the command line means what we think. This test launches
@@ -167,84 +167,90 @@ fn eval(ws_url: &str, expression: &str) -> Value {
     recv_id(&mut sock, 3)["result"]["result"]["value"].clone()
 }
 
-/// A profile the way the launcher hands one to the engine, after the fixes.
-fn english_profile() -> Value {
+/// A profile the way the launcher hands one to the engine. The name is not
+/// decoration: without one the engine drops the whole fingerprint.
+fn profile(platform: &str, locale: &str) -> Value {
     json!({
+        "name": "locale test",
         "navigator": {
-            "language": "en-US",
-            "languages": ["en-US", "en"],
-            "accept_language": "en-US,en;q=0.9"
+            "platform": platform,
+            "language": locale,
+            "languages": [locale],
+            "accept_language": locale,
+            "hardware_concurrency": CLAIMED_CORES
         },
-        "icu_locale": "en-US",
-        "speech": {
-            "voices": [
-                { "name": "Microsoft David - English (United States)", "lang": "en-US",
-                  "local_service": true, "is_default": true },
-                { "name": "Microsoft Zira - English (United States)", "lang": "en-US",
-                  "local_service": true, "is_default": false },
-                { "name": "Google US English", "lang": "en-US",
-                  "local_service": false, "is_default": false }
-            ]
-        }
+        "icu_locale": locale
     })
 }
 
-#[test]
-fn the_engine_reports_the_voices_the_launcher_wrote() {
-    let Some((_engine, ws)) = launch(english_profile(), Some("en-US")) else {
+/// No computer has this many, so a page that reads it saw the fingerprint.
+const CLAIMED_CORES: u64 = 7;
+
+/// Cores, then the local voices, as a page sees them.
+const CORES_AND_VOICES: &str = r#"(async () => {
+    speechSynthesis.getVoices();
+    // They arrive in steps: the network ones first.
+    await new Promise(done => setTimeout(done, 3000));
+    return [navigator.hardwareConcurrency, speechSynthesis.getVoices()
+      .filter(v => v.localService)
+      .map(v => v.name + '|' + v.lang)];
+  })()"#;
+
+fn check_voices(platform: &str, locale: &str, speech: Option<Value>) {
+    let what = format!("{platform} {locale}");
+    let mut cfg = profile(platform, locale);
+    if let Some(speech) = speech {
+        cfg["speech"] = speech;
+    }
+    shardx_launcher_lib::speech::settle_voices(cfg.as_object_mut().unwrap());
+    let written: Vec<String> = cfg["speech"]["voices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["local_service"] == json!(true))
+        .map(|v| {
+            format!(
+                "{}|{}",
+                v["name"].as_str().unwrap(),
+                v["lang"].as_str().unwrap()
+            )
+        })
+        .collect();
+    let Some((_engine, ws)) = launch(cfg, Some(locale)) else {
         eprintln!("no engine installed; skipping");
         return;
     };
+    let seen = eval(&ws, CORES_AND_VOICES);
+    assert_eq!(seen[0], json!(CLAIMED_CORES), "{what}: fingerprint refused");
+    assert_eq!(seen[1], json!(written), "{what}");
+}
 
-    // The platform voice service starts with the browser, so the very first
-    // page of a cold profile can see an empty list through no fault of the
-    // fingerprint. Ask again rather than read that as evidence.
-    let mut list: Vec<String> = Vec::new();
-    for _ in 0..5 {
-        let voices = eval(
-            &ws,
-            r#"new Promise(resolve => {
-                 const read = () => speechSynthesis.getVoices()
-                   .filter(v => v.localService)
-                   .map(v => v.name + '|' + v.lang);
-                 const first = read();
-                 if (first.length) return resolve(first);
-                 speechSynthesis.onvoiceschanged = () => resolve(read());
-                 setTimeout(() => resolve(read()), 5000);
-               })"#,
-        );
-        list = voices
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if !list.is_empty() {
-            break;
-        }
-    }
-
-    assert!(
-        !list.is_empty(),
-        "the engine reported no local voices at all"
-    );
-    assert!(
-        list.iter().all(|v| v.ends_with("|en-US")),
-        "an en-US profile must not report voices from another locale: {list:?}"
-    );
-    assert!(
-        !list
-            .iter()
-            .any(|v| v.contains("Irina") || v.contains("Pavel")),
-        "the Russian donor's voices leaked into an English profile: {list:?}"
-    );
+#[test]
+fn a_page_sees_the_voices_the_launcher_wrote() {
+    let mac = json!({ "voices": [
+        { "name": "Samantha", "lang": "en-US", "local_service": true, "is_default": true },
+        { "name": "Google Deutsch", "lang": "de-DE", "local_service": false, "is_default": false }
+    ] });
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            check_voices("Windows", "en-US", None);
+            check_voices("Windows", "en-GB", None);
+            // A region without voices of its own, and a language without any.
+            check_voices("Windows", "es-AR", None);
+            check_voices("Windows", "uk-UA", None);
+        });
+        s.spawn(|| {
+            check_voices("macOS", "en-US", Some(mac));
+            // Without a list these showed the voices of this computer.
+            check_voices("macOS", "en-US", None);
+            check_voices("Linux", "en-US", None);
+        });
+    });
 }
 
 #[test]
 fn the_browsers_own_strings_follow_the_profile_not_the_host() {
-    let Some((_engine, ws)) = launch(english_profile(), Some("en-US")) else {
+    let Some((_engine, ws)) = launch(profile("Windows", "en-US"), Some("en-US")) else {
         eprintln!("no engine installed; skipping");
         return;
     };
