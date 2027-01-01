@@ -11,11 +11,13 @@
 // the engine that is actually installed, with a fingerprint file written the
 // way `launch.rs` writes one, and reads the result back over CDP.
 //
-// Skipped, not failed, when no engine is installed -- CI runners have no
-// runtime and a missing engine is not a broken fix.
+// Skipped, not failed, when no engine is installed: most CI jobs have none.
+// The Real WebView2 workflow has one and names it in SHARDX_TEST_ENGINE; there
+// an engine that is missing or does not start is a failure.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -35,25 +37,29 @@ impl Drop for Engine {
     }
 }
 
+static FOLDERS: AtomicU32 = AtomicU32::new(0);
+
 /// Write a fingerprint the way launch.rs does, start the engine on a free
 /// debugging port, and return the websocket URL CDP listens on.
 fn launch(fingerprint: Value, lang: Option<&str>) -> Option<(Engine, String)> {
     let bin = shardx_launcher_lib::runtime_binary_path_for_tests().ok()?;
-    if !bin.exists() {
+    if !bin.exists() && std::env::var_os("SHARDX_TEST_ENGINE").is_none() {
+        eprintln!("no engine installed; skipping");
         return None;
     }
 
     let udd = std::env::temp_dir().join(format!(
-        "shardx-locale-it-{}",
+        "shardx-locale-it-{}-{}",
+        FOLDERS.fetch_add(1, Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
     ));
-    std::fs::create_dir_all(&udd).ok()?;
+    std::fs::create_dir_all(&udd).unwrap();
 
     let fp_file = udd.join("fingerprint.json");
-    std::fs::write(&fp_file, serde_json::to_string(&fingerprint).unwrap()).ok()?;
+    std::fs::write(&fp_file, serde_json::to_string(&fingerprint).unwrap()).unwrap();
 
     // Port 0 makes the engine pick a free port and report it on stderr, which
     // avoids a race against anything else using a fixed port.
@@ -69,8 +75,10 @@ fn launch(fingerprint: Value, lang: Option<&str>) -> Option<(Engine, String)> {
         cmd.arg(format!("--lang={l}"));
     }
 
-    let mut child = cmd.spawn().ok()?;
-    let stderr = child.stderr.take()?;
+    let mut child = cmd.spawn().expect("start the engine");
+    let stderr = child.stderr.take().unwrap();
+    // Owns the process from here on, so that a failure below ends it too.
+    let engine = Engine { child, udd };
 
     // "DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>"
     let mut ws = None;
@@ -91,19 +99,24 @@ fn launch(fingerprint: Value, lang: Option<&str>) -> Option<(Engine, String)> {
         }
     }
 
-    let ws = ws?;
+    let ws = ws.expect("the engine ended before it offered DevTools");
 
     // Keep draining stderr for the rest of the run. Dropping the pipe here
     // leaves the engine writing into a closed handle, which stalls the helper
     // processes -- including the one that enumerates the speech voices.
     std::thread::spawn(move || for _ in reader.lines().map_while(Result::ok) {});
 
-    Some((Engine { child, udd }, ws))
+    Some((engine, ws))
 }
 
 /// Evaluate an expression in a fresh tab and return the JSON result.
 fn eval(ws_url: &str, expression: &str) -> Value {
     let (mut sock, _) = connect(ws_url).expect("connect to the engine");
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = sock.get_ref() {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+    }
 
     // Target.createTarget + attach gives a page to run in; the browser-level
     // endpoint cannot evaluate page script on its own.
@@ -115,7 +128,7 @@ fn eval(ws_url: &str, expression: &str) -> Value {
     };
     let recv_id = |sock: &mut tungstenite::WebSocket<_>, want: u64| -> Value {
         loop {
-            if let Ok(Message::Text(t)) = sock.read() {
+            if let Message::Text(t) = sock.read().expect("an answer from the engine") {
                 let v: Value = serde_json::from_str(&t).unwrap();
                 if v["id"] == json!(want) {
                     return v;
@@ -183,46 +196,51 @@ fn profile(platform: &str, locale: &str) -> Value {
     })
 }
 
-/// No computer has this many, so a page that reads it saw the fingerprint.
+/// An unusual count: a page that reads it saw the fingerprint, not this computer.
 const CLAIMED_CORES: u64 = 7;
 
-/// Cores, then the local voices, as a page sees them.
+/// Cores, then every voice, as a page sees them.
 const CORES_AND_VOICES: &str = r#"(async () => {
     speechSynthesis.getVoices();
-    // They arrive in steps: the network ones first.
+    // They arrive in steps.
     await new Promise(done => setTimeout(done, 3000));
     return [navigator.hardwareConcurrency, speechSynthesis.getVoices()
-      .filter(v => v.localService)
-      .map(v => v.name + '|' + v.lang)];
+      .map(v => [v.name, v.lang, v.localService].join('|')).sort()];
   })()"#;
 
 fn check_voices(platform: &str, locale: &str, speech: Option<Value>) {
-    let what = format!("{platform} {locale}");
     let mut cfg = profile(platform, locale);
     if let Some(speech) = speech {
         cfg["speech"] = speech;
     }
     shardx_launcher_lib::speech::settle_voices(cfg.as_object_mut().unwrap());
-    let written: Vec<String> = cfg["speech"]["voices"]
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    let mut written: Vec<String> = cfg["speech"]["voices"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["local_service"] == json!(true))
         .map(|v| {
-            format!(
-                "{}|{}",
-                v["name"].as_str().unwrap(),
-                v["lang"].as_str().unwrap()
-            )
+            let (name, lang) = (text(&v["name"]), text(&v["lang"]));
+            format!("{name}|{lang}|{}", v["local_service"])
         })
         .collect();
+    written.sort();
     let Some((_engine, ws)) = launch(cfg, Some(locale)) else {
-        eprintln!("no engine installed; skipping");
         return;
     };
-    let seen = eval(&ws, CORES_AND_VOICES);
-    assert_eq!(seen[0], json!(CLAIMED_CORES), "{what}: fingerprint refused");
-    assert_eq!(seen[1], json!(written), "{what}");
+    let want = json!([CLAIMED_CORES, written]);
+    // A page that is still loading loses the script, and a cold engine is slow:
+    // ask again for what is missing, never for a voice that must not be there.
+    let mut seen = Value::Null;
+    for _ in 0..4 {
+        seen = eval(&ws, CORES_AND_VOICES);
+        let voices = seen[1].as_array().cloned().unwrap_or_default();
+        let foreign = |v: &Value| !written.iter().any(|w| v == w);
+        if seen == want || voices.iter().any(foreign) {
+            break;
+        }
+    }
+    assert_eq!(seen, want, "{platform} {locale}: what a page sees (left)");
 }
 
 #[test]
@@ -238,6 +256,12 @@ fn a_page_sees_the_voices_the_launcher_wrote() {
             // A region without voices of its own, and a language without any.
             check_voices("Windows", "es-AR", None);
             check_voices("Windows", "uk-UA", None);
+            // Four voices from David on, like a computer with one voice more
+            // than its English ones: the engine showed that computer's.
+            let short = json!({ "voices": [
+                { "name": "Google Deutsch", "lang": "de-DE", "local_service": false, "is_default": false }
+            ] });
+            check_voices("Windows", "en-US", Some(short));
         });
         s.spawn(|| {
             check_voices("macOS", "en-US", Some(mac));
@@ -251,7 +275,6 @@ fn a_page_sees_the_voices_the_launcher_wrote() {
 #[test]
 fn the_browsers_own_strings_follow_the_profile_not_the_host() {
     let Some((_engine, ws)) = launch(profile("Windows", "en-US"), Some("en-US")) else {
-        eprintln!("no engine installed; skipping");
         return;
     };
 

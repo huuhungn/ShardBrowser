@@ -6,12 +6,15 @@
 //
 // - no list, or an empty one: the page gets this computer's own voices;
 // - a Windows profile: the local voices come from the engine's own table, by
-//   `icu_locale`, and only the network voices come from the list;
+//   `icu_locale`, and only the network voices come from the list. When that
+//   makes as many voices as this computer has, from the same first one on, the
+//   page gets this computer's own instead;
 // - a macOS or Linux profile: the list as it is;
 // - a phone: Android's own voices, without a list.
 //
 // So the launcher never sends a desktop profile without a list, writes the
-// table's voices for Windows (the details of the last launch show them), and
+// table's voices for Windows (the details of the last launch show them) with no
+// network voice missing, which is more than a computer has of its own, and
 // leaves the voices of other systems alone.
 
 use serde_json::{json, Map, Value};
@@ -154,10 +157,18 @@ pub fn settle_voices(cfg: &mut Map<String, Value>) {
         return;
     }
     let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
-    let platform = text(cfg.get("navigator").and_then(|n| n.get("platform"))).to_ascii_lowercase();
-    let windows = !["mac", "linux", "x11"]
-        .iter()
-        .any(|other| platform.starts_with(other));
+    let field = |group: &str, key: &str| text(cfg.get(group).and_then(|g| g.get(key)));
+    // A fingerprint from elsewhere can name its system in one of these only.
+    let system = [
+        field("navigator", "platform"),
+        field("client_hints", "platform"),
+        field("navigator", "user_agent"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    let windows = !["mac", "linux", "x11"].iter().any(|s| system.contains(s));
     let mut list = cfg
         .get("speech")
         .and_then(|s| s["voices"].as_array())
@@ -169,12 +180,11 @@ pub fn settle_voices(cfg: &mut Map<String, Value>) {
     if windows {
         list.retain(|v| v["local_service"].as_bool() != Some(true));
     }
-    if list.is_empty() {
-        list.extend(
-            NETWORK_VOICES
-                .iter()
-                .map(|(name, lang)| voice(name, lang, false, false)),
-        );
+    if list.len() < NETWORK_VOICES.len() {
+        list = NETWORK_VOICES
+            .iter()
+            .map(|(name, lang)| voice(name, lang, false, false))
+            .collect();
     }
     if windows {
         let mut local = windows_voices(&text(cfg.get("icu_locale")));
@@ -240,7 +250,8 @@ mod tests {
             let defaults: Vec<_> = voices.iter().filter(|v| v["is_default"] == true).collect();
             assert_eq!(defaults.len(), 1, "one default voice for {locale}");
             assert_eq!(defaults[0]["name"], first);
-            assert_eq!(voices.last().unwrap()["name"], "Google Deutsch");
+            // The fingerprint had one network voice; Chrome has them all.
+            assert_eq!(voices.len(), count + NETWORK_VOICES.len(), "{locale}");
         }
         // Windows has no Ukrainian voice; the donor's must not stay instead.
         assert!(local(&settled(donor("Windows", "uk-UA"))).is_empty());
@@ -248,10 +259,15 @@ mod tests {
 
     #[test]
     fn a_mac_or_linux_profile_keeps_its_own_voices() {
-        for platform in ["macOS", "MacIntel", "Linux", "X11"] {
-            let cfg = donor(platform, "en-US");
+        let mut by_hint = donor("", "en-US");
+        by_hint["client_hints"] = json!({ "platform": "macOS" });
+        let mut by_agent = donor("", "en-US");
+        by_agent["navigator"]["user_agent"] =
+            json!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+        let named = ["macOS", "MacIntel", "Linux", "X11"].map(|p| donor(p, "en-US"));
+        for cfg in named.into_iter().chain([by_hint, by_agent]) {
             let before = cfg["speech"]["voices"].as_array().unwrap().clone();
-            assert_eq!(settled(cfg), before, "{platform}");
+            assert_eq!(settled(cfg), before);
         }
     }
 
