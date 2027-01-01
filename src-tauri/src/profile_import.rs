@@ -40,7 +40,8 @@ pub struct PreviewRow {
     errors: Vec<String>,
     /// The row is created, but not quite as written.
     warnings: Vec<String>,
-    /// To be created unless the operator says otherwise.
+    /// To be created unless the operator says otherwise. Not with the real IP,
+    /// nor when the columns may have slipped and a secret sits in the notes.
     ticked: bool,
 }
 
@@ -140,7 +141,12 @@ pub fn preview(path: &Path) -> Result<Preview> {
                 cookies: row.cookies.len(),
                 two_factor: row.two_factor.is_some(),
                 ticked: row.errors.is_empty()
-                    && !row.warnings.contains(&code("profileImport.realIp")),
+                    && !["realIp", "cookiesUnreadable", "badTwoFactor"]
+                        .iter()
+                        .any(|key| {
+                            row.warnings
+                                .contains(&code(&format!("profileImport.{key}")))
+                        }),
                 errors: row.errors,
                 warnings: row.warnings,
             })
@@ -263,7 +269,7 @@ fn read_record(
             // The pages to open at the start may well have a port.
             _ if title.eq_ignore_ascii_case("tab") => value
                 .split(|c: char| matches!(c, ',' | ';') || c.is_whitespace())
-                .filter(|page| !page.starts_with("http://") && !page.starts_with("https://"))
+                .filter(|page| !is_page(page))
                 .map(address_in)
                 .max()
                 .unwrap_or(Hint::None),
@@ -421,7 +427,8 @@ fn address_in_word(word: &str) -> Hint {
         }
         // Not the hours of a day.
         let login = rest.strip_prefix(':').and_then(|rest| rest.split_once(':'));
-        let login = lead.ends_with('@')
+        // A mail address has no password before the @.
+        let login = lead.strip_suffix('@').is_some_and(|l| l.contains(':'))
             || login.is_some_and(|(user, _)| user.contains(char::is_alphabetic));
         if host.contains(char::is_alphabetic) {
             if login && host.contains('.') {
@@ -433,6 +440,14 @@ fn address_in_word(word: &str) -> Hint {
         }
     }
     found
+}
+
+/// An address to open. One with a login in it is a proxy.
+fn is_page(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"));
+    rest.is_some_and(|rest| !rest.split('/').next().unwrap_or_default().contains('@'))
 }
 
 /// Cookies as JSON, also when the end is missing.
@@ -941,6 +956,7 @@ mod tests {
             "folder,name\nA,203.0.113.1:80:u:hidden\n",
             "name,cookie\nA,203.0.113.1:80:u:hidden\n",
             "name,tab\nA,203.0.113.1:80:u:hidden\n",
+            "name,tab\nA,http://u:hidden@203.0.113.1:80\n",
             "name,tab\nA,\"https://example.com,203.0.113.1:80:u:hidden\"\n",
         ] {
             let row = first_row(&root, body);
@@ -974,6 +990,7 @@ mod tests {
             ("last ip 203.0.113.1", false),
             ("[2001:db8::1]", false),
             ("TP.HCM:20 Le Loi", false),
+            ("me@gmail.com:2024", false),
             ("TP.HCM:10:30-11:00", false),
             ("call at 10:30", true),
             ("open 9.30:11.00, 10:30-12:45", true),
@@ -1022,6 +1039,18 @@ mod tests {
         assert_eq!(ticked("name,proxy\nA,\n"), [(false, true)]);
         assert_eq!(ticked("name=A\nproxy=\n"), [(false, true)]);
         assert_eq!(ticked("name\nA\n"), [(true, false)]);
+        assert_eq!(
+            ticked("name,tab\nA,https://example.com:8443/@shop\n"),
+            [(true, false)]
+        );
+        // The columns have slipped: the key or a cookie may be in the notes.
+        for body in [
+            "name,tags,2fa,notes\nA,vip,new,JBSWY3DPEHPK3PXP\n",
+            "name,2fa\nA,none\n",
+            "name,cookie,notes\nA,sid=x; pref=a,b; token=hidden\n",
+        ] {
+            assert_eq!(ticked(body), [(false, false)], "{body}");
+        }
         for body in [
             "name,porxy\nA,gate:8080\n",
             "name,porxy\nA,203.0.113.1|8080|u|p\n",

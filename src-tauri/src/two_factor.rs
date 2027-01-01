@@ -158,9 +158,10 @@ fn parse(input: &str) -> Result<Account> {
     Ok(account)
 }
 
-/// Whether `input` is a secret [`set`] would keep.
+/// Whether `input` is a secret [`set`] would keep, and long enough to be one:
+/// "none" or "new" in a table is base32 as well.
 pub fn is_secret(input: &str) -> bool {
-    parse(input).is_ok()
+    parse(input).is_ok_and(|account| account.secret.trim_end_matches('=').len() >= 16)
 }
 
 fn code_at(account: &Account, unix_ms: u64) -> Result<Code> {

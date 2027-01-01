@@ -893,7 +893,7 @@
   "profileImport.proxyTypeTaken": "Proxy sẽ được dùng dạng {type}.",
   "profileImport.proxyTypeUnsupported": "Không hỗ trợ loại proxy này. Hãy dùng http, https hoặc socks5 kèm địa chỉ.",
   "profileImport.proxyUnreadable": "Không đọc được địa chỉ proxy. Hãy ghi host:port:user:pass.",
-  "profileImport.realIp": "Dòng này không có proxy nên hồ sơ sẽ dùng IP thật của bạn. Chỉ chọn nếu bạn muốn vậy.",
+  "profileImport.realIp": "Dòng này không có proxy nên hồ sơ sẽ dùng IP thật của bạn. Chỉ chọn nếu bạn muốn vậy, hoặc ghi noproxy trong cột proxytype.",
   "profileImport.realIpCount": "Số hồ sơ sẽ dùng IP thật của bạn: {n}",
   "profileImport.row": "Dòng",
   "profileImport.rowFailed": "Không lưu được hồ sơ. Không giữ lại phần nào của hồ sơ này.",

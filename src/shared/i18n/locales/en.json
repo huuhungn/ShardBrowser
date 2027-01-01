@@ -893,7 +893,7 @@
   "profileImport.proxyTypeTaken": "The proxy will be used as {type}.",
   "profileImport.proxyTypeUnsupported": "This type of proxy is not supported. Use http, https or socks5 with an address.",
   "profileImport.proxyUnreadable": "The proxy address cannot be read. Give host:port:user:pass.",
-  "profileImport.realIp": "This row has no proxy, so the profile would use your real IP. Tick it only if you want that.",
+  "profileImport.realIp": "This row has no proxy, so the profile would use your real IP. Tick it only if you want that, or write noproxy in a proxytype column.",
   "profileImport.realIpCount": "Profiles that will use your real IP: {n}",
   "profileImport.row": "Row",
   "profileImport.rowFailed": "The profile could not be saved. Nothing of it was kept.",
