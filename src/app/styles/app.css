@@ -277,13 +277,13 @@
   align-items: center;
   grid-template-columns:
     28px minmax(160px, 1.4fr) 80px minmax(140px, 1.2fr)
-    minmax(110px, 0.8fr) 64px minmax(180px, 1.4fr) minmax(180px, auto);
+    minmax(110px, 0.8fr) 84px minmax(180px, 1.4fr) minmax(180px, auto);
 }
 @media (max-width: 1366px) {
   .p-cols {
     grid-template-columns:
       28px minmax(120px, 1.4fr) 72px minmax(120px, 1.2fr)
-      minmax(80px, 0.8fr) 56px minmax(140px, 1.2fr) minmax(140px, auto);
+      minmax(80px, 0.8fr) 84px minmax(128px, 1.1fr) minmax(140px, auto);
   }
 }
 
@@ -294,7 +294,7 @@
   .p-cols {
     grid-template-columns:
       28px minmax(110px, 1.3fr) 64px minmax(110px, 1.2fr)
-      52px minmax(110px, 1fr) minmax(8.75rem, auto);
+      84px minmax(100px, 1fr) minmax(8.75rem, auto);
   }
   .p-cols > .cell-country,
   .p-cols > .head-country {

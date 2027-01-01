@@ -9,6 +9,8 @@
   brought WebGPU back in profiles without it. Both lists now go in one switch, in the SDKs too.
 - New: a browser window reopens at the size you closed it with, not only at the same place. Editing the
   screen of a profile resets it. Starts for automation keep the size of the profile.
+- Fixed: the Stop button glared in pale pink in the dark theme, and the Profiles column of the proxy
+  list cut its own title.
 
 ## v2.20.1
 
