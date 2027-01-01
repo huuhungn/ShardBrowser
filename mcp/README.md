@@ -13,8 +13,8 @@ Clients run **`shardx-mcp`** (`shardx-mcp.exe` on Windows), a single Rust
 binary that answers every tool itself. It needs no Node.js and no
 `npm install`. The app itself does **not** run this server — it only
 downloads it for you (**Settings → MCP server → Download MCP server**, pick a
-folder). You then register it with your MCP client. Close MCP clients before
-a repair download: Windows will not overwrite a running `shardx-mcp.exe`.
+folder). You then register it with your MCP client. An update may run while
+clients are open; each keeps its old server until you restart that client.
 
 ### 1. Download
 

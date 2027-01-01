@@ -12,6 +12,8 @@
 - New: a browser that ends right after its start now says so, with the exit status. Before, Start
   looked as if it had done nothing.
 - New: the Extensions page warns about an extension that can change the proxy.
+- Fixed: updating the MCP server on Windows failed with "Access is denied" when a program still
+  used the server from two updates ago, and the launcher then showed the old server as up to date.
 - Changed: the launcher no longer enables the CDP `Runtime` domain, a known sign of automation.
 - Changed: on Linux, profile files and the two-factor keys are created readable by your user only.
 

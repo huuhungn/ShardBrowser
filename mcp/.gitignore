@@ -6,3 +6,4 @@ dist/
 .shardx-manifest.json
 # The running Windows server, set aside so an update can replace it.
 shardx-mcp.old
+shardx-mcp.old-*

@@ -148,10 +148,12 @@ fn archive_files(bytes: &[u8]) -> Result<Vec<ReleaseFile>> {
 /// and are not copied. Every copy is made before the first write, so a failure
 /// part-way still names the backup. Returns the backup folder when used.
 fn extract_archive(bytes: &[u8], dest: &Path, backup_dir: &Path) -> Result<Option<PathBuf>> {
-    let files = archive_files(bytes)?;
+    let mut files = archive_files(bytes)?;
     if files.is_empty() {
         anyhow::bail!(crate::errcode::code("mcp.archiveEmpty"));
     }
+    // It names the installed version, so it is written once the rest is there.
+    files.sort_by_key(|(rel, ..)| rel == Path::new("package.json"));
     std::fs::create_dir_all(dest)?;
     let written: std::collections::HashMap<String, String> =
         std::fs::read_to_string(dest.join(MANIFEST))
@@ -238,38 +240,53 @@ fn unused_dir(base: &Path) -> PathBuf {
     dir
 }
 
-/// Replace `out` with `body`. The old file is removed first, so a link in the
-/// checkout is replaced rather than written through. Windows will not replace a
-/// running shardx-mcp.exe but lets it be renamed aside; it is put back if the
-/// write fails, so clients still start.
-fn write_release_file(out: &Path, rel: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
-    let aside = out.with_extension("old");
-    let moved = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file() && {
+/// Move the running server to a free name. One that an older client still runs
+/// keeps its name; all others are cleared away. None when it cannot be moved.
+fn move_aside(server: &Path) -> Option<PathBuf> {
+    let mut moved = None;
+    for n in 0..100 {
+        let aside = match n {
+            0 => server.with_extension("old"),
+            n => server.with_extension(format!("old-{n}")),
+        };
         let _ = std::fs::remove_file(&aside);
-        std::fs::rename(out, &aside).is_ok()
-    };
-    let write = || -> std::io::Result<()> {
-        match std::fs::remove_file(out) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
-            _ => {}
+        if moved.is_none() && std::fs::rename(server, &aside).is_ok() {
+            moved = Some(aside);
         }
-        std::fs::write(out, body)?;
+    }
+    moved
+}
+
+/// Replace `out` with `body`, written beside it first, so a full disk costs
+/// nothing and a link in the checkout is replaced rather than written through.
+/// Windows will not replace a running shardx-mcp.exe but lets it be renamed
+/// aside; it is put back if the new one cannot take its place.
+fn write_release_file(out: &Path, rel: &Path, body: &[u8], mode: Option<u32>) -> Result<()> {
+    let mut fresh = out.as_os_str().to_owned();
+    fresh.push(".shardx-new");
+    let fresh = PathBuf::from(fresh);
+    let _ = std::fs::remove_file(&fresh);
+    let write = || -> std::io::Result<()> {
+        std::fs::write(&fresh, body)?;
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::PermissionsExt;
             // Plain permission bits only, as tar's own unpack does.
-            std::fs::set_permissions(out, std::fs::Permissions::from_mode(mode & 0o777))?;
+            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(mode & 0o777))?;
         }
         #[cfg(not(unix))]
         let _ = mode;
-        Ok(())
+        let server = cfg!(windows) && rel == Path::new(SERVER_BINARY) && out.is_file();
+        let aside = if server { move_aside(out) } else { None };
+        std::fs::rename(&fresh, out).inspect_err(|_| {
+            if let Some(aside) = aside {
+                let _ = std::fs::rename(aside, out);
+            }
+        })
     };
-    if let Err(err) = write() {
-        if moved {
-            let _ = std::fs::rename(&aside, out);
-        }
-        return Err(err.into());
-    }
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&fresh);
+    })?;
     Ok(())
 }
 
@@ -495,6 +512,87 @@ mod tests {
             std::fs::read(tmp.0.join("shardx-mcp")).unwrap(),
             b"new linux"
         );
+    }
+
+    /// Two clients, each started from another release: the older one still runs
+    /// the file an earlier update moved aside.
+    #[cfg(windows)]
+    #[test]
+    fn an_update_works_while_older_servers_still_run() {
+        let tmp = TempDir::new("extract-running");
+        let run = |name: &str| {
+            let exe = tmp.0.join(name);
+            std::fs::copy(std::env::var("ComSpec").unwrap(), &exe).unwrap();
+            std::process::Command::new(exe)
+                .args(["/D", "/K"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut running = [run("shardx-mcp.old.exe"), run("shardx-mcp.exe")];
+        std::fs::rename(
+            tmp.0.join("shardx-mcp.old.exe"),
+            tmp.0.join("shardx-mcp.old"),
+        )
+        .unwrap();
+        std::fs::write(tmp.0.join("shardx-mcp.old-1"), "no longer used").unwrap();
+
+        let bytes = archive(&[("shardx-mcp.exe", b"new windows")]);
+        let done = extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk"));
+        let files = || {
+            let mut names: Vec<_> = std::fs::read_dir(&tmp.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with("shardx-mcp"))
+                .collect();
+            names.sort();
+            names
+        };
+        let during = files();
+        let server = std::fs::read(tmp.0.join("shardx-mcp.exe")).unwrap();
+        for child in &mut running {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        done.unwrap();
+        assert_eq!(server, b"new windows");
+        assert_eq!(
+            during,
+            ["shardx-mcp.exe", "shardx-mcp.old", "shardx-mcp.old-1"]
+        );
+
+        // Nothing runs them any more: the next update clears them away. A virus
+        // scanner may hold one for a moment.
+        for attempt in 0.. {
+            extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).unwrap();
+            if files() == ["shardx-mcp.exe", "shardx-mcp.old"] {
+                break;
+            }
+            assert!(attempt < 20, "{:?}", files());
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// `package.json` says which version is installed, so it must not change
+    /// when the server could not be replaced.
+    #[test]
+    fn a_failed_update_still_reads_as_the_old_version() {
+        let tmp = TempDir::new("extract-order");
+        let old = r#"{"name":"shardx-mcp","version":"1.0.0"}"#;
+        std::fs::write(tmp.0.join("package.json"), old).unwrap();
+        // A folder where the release has a file: that write fails.
+        std::fs::create_dir_all(tmp.0.join("shardx-mcp").join("x")).unwrap();
+        let bytes = archive(&[
+            (
+                "package.json",
+                br#"{"name":"shardx-mcp","version":"2.0.0"}"#,
+            ),
+            ("shardx-mcp", b"new linux"),
+        ]);
+
+        assert!(extract_archive(&bytes, &tmp.0, &tmp.0.join(".bk")).is_err());
+        assert_eq!(package_version(&tmp.0).as_deref(), Some("1.0.0"));
     }
 
     #[test]
