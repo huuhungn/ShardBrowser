@@ -1,6 +1,11 @@
 //! Extension library. Name, description and icon are read out of the extension
 //! itself, so the grid matches what the browser will load.
 
+mod crx;
+mod manifest;
+pub mod market;
+pub mod updates;
+
 use crate::errcode;
 use crate::store;
 use anyhow::{Context, Result};
@@ -8,9 +13,9 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ExtensionEntry {
     pub id: String,
     pub name: String,
@@ -26,10 +31,64 @@ pub struct ExtensionEntry {
     pub added_at: String,
     /// Asks for the `proxy` permission, so it can change the profile's exit.
     pub controls_proxy: bool,
+    /// The Chrome Web Store's id for it; empty when it did not come from there.
+    pub store_id: String,
+    /// Loaded in every profile, whatever the profile itself picked.
+    pub everywhere: bool,
+    pub access: manifest::Access,
+}
+
+/// When it was added, and what the library knows of it that the extension
+/// itself does not say. Both lie in the extension's folder.
+const ADDED: &str = ".added";
+const SIDECAR: &str = ".library.json";
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Sidecar {
+    store_id: String,
+    everywhere: bool,
+}
+
+fn sidecar(dir: &Path) -> Sidecar {
+    fs::read_to_string(dir.join(SIDECAR))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Load it in every profile, or only where it is picked.
+pub fn set_everywhere(id: &str, on: bool) -> Result<()> {
+    refuse_while_moving()?;
+    let dir = dir_for(id)?;
+    if !dir.is_dir() {
+        anyhow::bail!("{}", errcode::code("extensions.invalidId"));
+    }
+    let _lock = updates::library_lock();
+    let side = Sidecar {
+        everywhere: on,
+        ..sidecar(&dir)
+    };
+    crate::profile::atomic_write(&dir.join(SIDECAR), serde_json::to_string(&side)?.as_bytes())
+}
+
+/// What a profile loads: its own picks, then what every profile loads. Kept by
+/// profile, so an update knows which browsers to wait for.
+pub fn launch_paths(profile_id: &str, picked: &[String]) -> Vec<PathBuf> {
+    let mut ids = picked.to_vec();
+    let mut shared = library_ids().unwrap_or_default();
+    shared.retain(|id| dir_for(id).is_ok_and(|dir| sidecar(&dir).everywhere));
+    shared.sort();
+    ids.extend(shared);
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    let paths = ids.iter().filter_map(|id| load_path(id)).collect();
+    updates::loaded().insert(profile_id.to_string(), ids);
+    paths
 }
 
 fn dir_for(id: &str) -> Result<PathBuf> {
-    if id.is_empty() || id.contains(['/', '\\', '.']) {
+    if id.is_empty() || id.contains(['/', '\\', '.', ':']) {
         anyhow::bail!("{}", errcode::code("extensions.invalidId"));
     }
     Ok(store::extensions_dir()?.join(id))
@@ -54,19 +113,24 @@ fn manifest_root(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
-pub fn list() -> Result<Vec<ExtensionEntry>> {
+fn library_ids() -> Result<Vec<String>> {
     let root = store::extensions_dir()?;
+    updates::settle(&root);
     let mut out = Vec::new();
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
-        if !entry.path().is_dir() {
-            continue;
-        }
-        let id = entry.file_name().to_string_lossy().to_string();
-        if let Ok(e) = read_entry(&id) {
-            out.push(e);
+        if entry.path().is_dir() {
+            out.push(entry.file_name().to_string_lossy().to_string());
         }
     }
+    Ok(out)
+}
+
+pub fn list() -> Result<Vec<ExtensionEntry>> {
+    let mut out: Vec<ExtensionEntry> = library_ids()?
+        .iter()
+        .filter_map(|id| read_entry(id).ok())
+        .collect();
     out.sort_by_key(|a| a.name.to_lowercase());
     Ok(out)
 }
@@ -81,8 +145,8 @@ pub fn load_path(id: &str) -> Option<PathBuf> {
 fn read_entry(id: &str) -> Result<ExtensionEntry> {
     let dir = dir_for(id)?;
     let root = manifest_root(&dir);
-    let manifest: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(root.join("manifest.json"))?)?;
+    let manifest = manifest::read_json(&root.join("manifest.json"))?;
+    let side = sidecar(&dir);
     let msgs = locale_messages(&root, &manifest);
     let sv = |key: &str| -> String {
         resolve_msg(
@@ -90,7 +154,7 @@ fn read_entry(id: &str) -> Result<ExtensionEntry> {
             &msgs,
         )
     };
-    let added_at = fs::read_to_string(dir.join(".added"))
+    let added_at = fs::read_to_string(dir.join(ADDED))
         .ok()
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
@@ -111,6 +175,9 @@ fn read_entry(id: &str) -> Result<ExtensionEntry> {
         size_bytes: dir_size(&dir),
         added_at,
         controls_proxy: asks_for_proxy(&manifest),
+        store_id: side.store_id,
+        everywhere: side.everywhere,
+        access: manifest::Access::of(&manifest),
     })
 }
 
@@ -124,6 +191,15 @@ fn asks_for_proxy(manifest: &serde_json::Value) -> bool {
         .any(|p| p == "proxy")
 }
 
+/// A path the manifest names, when it stays in the extension's folder. Joining
+/// `\\host\share` would even sign in to that host, just by looking.
+fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = Path::new(rel);
+    rel.components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        .then(|| root.join(rel))
+}
+
 /// `__MSG_key__` placeholders, resolved against the default locale's
 /// messages.json — Chrome Web Store extensions name themselves that way, and
 /// without this the grid would read "__MSG_appName__".
@@ -131,11 +207,9 @@ fn locale_messages(root: &Path, manifest: &serde_json::Value) -> serde_json::Val
     let Some(loc) = manifest.get("default_locale").and_then(|v| v.as_str()) else {
         return serde_json::Value::Null;
     };
-    let p = root.join("_locales").join(loc).join("messages.json");
-    fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(serde_json::Value::Null)
+    inside(&root.join("_locales"), loc)
+        .and_then(|dir| manifest::read_json(&dir.join("messages.json")).ok())
+        .unwrap_or_default()
 }
 
 fn resolve_msg(raw: &str, msgs: &serde_json::Value) -> String {
@@ -145,8 +219,10 @@ fn resolve_msg(raw: &str, msgs: &serde_json::Value) -> String {
     else {
         return raw.to_string();
     };
-    msgs.get(key)
-        .and_then(|v| v.get("message"))
+    // Chrome looks message names up ignoring case.
+    msgs.as_object()
+        .and_then(|all| all.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)))
+        .and_then(|(_, v)| v.get("message"))
         .and_then(|v| v.as_str())
         .unwrap_or(raw)
         .to_string()
@@ -182,7 +258,7 @@ fn best_icon(root: &Path, manifest: &serde_json::Value) -> Option<String> {
         }
     }
     let (_, rel) = best?;
-    let path = root.join(rel.trim_start_matches('/'));
+    let path = inside(root, rel.trim_start_matches('/'))?;
     let bytes = fs::read(&path).ok()?;
     let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "svg" => "image/svg+xml",
@@ -209,75 +285,115 @@ fn dir_size(dir: &Path) -> u64 {
     total
 }
 
-/// Import a .crx, a .zip or an already-unpacked folder. Returns the new entry.
-pub fn import(src: &Path) -> Result<ExtensionEntry> {
+fn refuse_while_moving() -> Result<()> {
     // A move of the data root would delete what this writes into the old one.
     if crate::migrate::in_progress() {
         anyhow::bail!("{}", errcode::code("profile.beingMovedRetry"));
     }
+    Ok(())
+}
+
+/// Import a .crx, a .zip or an already-unpacked folder. Returns the new entry,
+/// or the one the library has when it is the same Web Store extension.
+pub fn import(src: &Path) -> Result<ExtensionEntry> {
+    refuse_while_moving()?;
+    if src.is_dir() {
+        return install(|dst| copy_dir(src, dst).map(|()| None));
+    }
+    let size = fs::metadata(src)
+        .with_context(|| format!("read {}", src.display()))?
+        .len();
+    if size > MAX_ARCHIVE_BYTES {
+        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+    }
+    let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
+    // A package saved from the Web Store is known by the store's signature.
+    install_package(&bytes, crx::verify(&bytes, crx::WEB_STORE).ok())
+}
+
+fn install_package(bytes: &[u8], signed: Option<crx::Signed>) -> Result<ExtensionEntry> {
+    if let Some(have) = signed.as_ref().and_then(|s| in_library(&s.id)) {
+        return Ok(have);
+    }
+    install(|dst| {
+        unpack(bytes, dst, signed.as_ref())?;
+        Ok(signed)
+    })
+}
+
+/// The one with this Web Store id: a browser loads no second one.
+fn in_library(store_id: &str) -> Option<ExtensionEntry> {
+    list().ok()?.into_iter().find(|e| e.store_id == store_id)
+}
+
+/// A new library folder, filled by `fill`, which says what the package was signed for.
+fn install(fill: impl FnOnce(&Path) -> Result<Option<crx::Signed>>) -> Result<ExtensionEntry> {
+    refuse_while_moving()?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let dst = dir_for(&id)?;
     fs::create_dir_all(&dst)?;
-
-    let res = if src.is_dir() {
-        copy_dir(src, &dst)
-    } else {
-        unpack_archive(src, &dst)
-    };
-    if let Err(e) = res {
+    let done = fill(&dst).and_then(|signed| {
+        if !manifest_root(&dst).join("manifest.json").exists() {
+            anyhow::bail!("{}", errcode::code("extensions.noManifest"));
+        }
+        // Written over whatever the package itself brought under these names.
+        let side = Sidecar {
+            store_id: signed.map(|s| s.id).unwrap_or_default(),
+            everywhere: false,
+        };
+        fs::write(dst.join(SIDECAR), serde_json::to_string(&side)?)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        fs::write(dst.join(ADDED), format!("@{now}"))?;
+        read_entry(&id)
+    });
+    if done.is_err() {
         let _ = fs::remove_dir_all(&dst);
-        return Err(e);
     }
-    if !manifest_root(&dst).join("manifest.json").exists() {
-        let _ = fs::remove_dir_all(&dst);
-        anyhow::bail!("{}", errcode::code("extensions.noManifest"));
-    }
-    let _ = fs::write(
-        dst.join(".added"),
-        format!(
-            "@{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-        ),
-    );
-    read_entry(&id)
+    done
 }
 
 /// Import from a Web Store page, a bare extension id, or a direct .crx / .zip
 /// URL. A store page is not the file, so the id is pulled out and the download
-/// built from it.
+/// built from it. One already in the library is returned as it is.
 pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
+    refuse_while_moving()?;
     let url = resolve_download_url(raw)?;
-    let client = crate::net::client_builder()?
+    let store_id = webstore_id(raw.trim());
+    if let Some(have) = store_id.as_deref().and_then(in_library) {
+        return Ok(have);
+    }
+    let bytes = download_package(&url).await?;
+    let signed = match &store_id {
+        Some(id) => Some(from_store(&bytes, id, crx::WEB_STORE)?),
+        None => crx::verify(&bytes, crx::WEB_STORE).ok(),
+    };
+    install_package(&bytes, signed)
+}
+
+/// The package, when the Web Store signed it for `id`.
+fn from_store(bytes: &[u8], id: &str, publisher: [u8; 32]) -> Result<crx::Signed> {
+    let signed = crx::verify(bytes, publisher)?;
+    if signed.id != id {
+        anyhow::bail!("{}", errcode::code("extensions.badSignature"));
+    }
+    Ok(signed)
+}
+
+/// Requests to the store, or for a package: through the Launcher network setting.
+fn store_client() -> Result<reqwest::ClientBuilder> {
+    Ok(crate::net::client_builder()?
         .user_agent(format!(
             "Mozilla/5.0 Chrome/{}",
             crate::runtime::CHROMIUM_VERSION
         ))
-        .build()?;
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .with_context(|| format!("fetch {url}"))?;
-    let status = resp.status();
-    // The store answers 204 for an id it does not know rather than 404.
-    if status == reqwest::StatusCode::NO_CONTENT {
-        anyhow::bail!("{}", errcode::code("extensions.notInWebStore"));
-    }
-    let resp = resp
-        .error_for_status()
-        .with_context(|| format!("fetch {url}"))?;
-    // The cap holds while streaming: a missing or false Content-Length proves nothing.
-    let mut resp = resp;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        if (bytes.len() + chunk.len()) as u64 > MAX_ARCHIVE_BYTES {
-            anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(30)))
+}
+
+async fn download_package(url: &str) -> Result<Vec<u8>> {
+    let bytes = download(&store_client()?.build()?, url, MAX_ARCHIVE_BYTES).await?;
     if bytes.len() < 4 {
         anyhow::bail!("{}", errcode::code("extensions.emptyDownload"));
     }
@@ -285,14 +401,31 @@ pub async fn import_url(raw: &str) -> Result<ExtensionEntry> {
     if bytes.starts_with(b"<") {
         anyhow::bail!("{}", errcode::code("extensions.linkIsWebPage"));
     }
+    Ok(bytes)
+}
 
-    let tmp =
-        std::env::temp_dir().join(format!("shardx-ext-{}.crx", uuid::Uuid::new_v4().simple()));
-    fs::write(&tmp, &bytes)?;
-    drop(bytes);
-    let out = import(&tmp);
-    let _ = fs::remove_file(&tmp);
-    out
+async fn download(client: &reqwest::Client, url: &str, max: u64) -> Result<Vec<u8>> {
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("fetch {url}"))?;
+    // The store answers 204 for an id it does not know rather than 404.
+    if resp.status() == reqwest::StatusCode::NO_CONTENT {
+        anyhow::bail!("{}", errcode::code("extensions.notInWebStore"));
+    }
+    let mut resp = resp
+        .error_for_status()
+        .with_context(|| format!("fetch {url}"))?;
+    // The cap holds while streaming: a missing or false Content-Length proves nothing.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if (bytes.len() + chunk.len()) as u64 > max {
+            anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// Web Store address or bare id → the update endpoint that serves the .crx.
@@ -332,8 +465,12 @@ fn webstore_id(raw: &str) -> Option<String> {
 
 pub fn delete(id: &str) -> Result<()> {
     let dir = dir_for(id)?;
-    if dir.exists() {
-        fs::remove_dir_all(dir)?;
+    let _lock = updates::library_lock();
+    // What an update left behind goes first: it would bring the extension back.
+    for dir in [dir.with_extension("old"), dir.with_extension("new"), dir] {
+        if dir.exists() {
+            fs::remove_dir_all(dir)?;
+        }
     }
     Ok(())
 }
@@ -349,22 +486,19 @@ const MAX_ENTRIES: usize = 50_000;
 /// Real CRX headers (a few signatures and a public key) are well under this.
 const MAX_CRX_HEADER_BYTES: usize = 1 << 20;
 
-/// A .crx is a header followed by a plain zip; strip the header and unzip.
-fn unpack_archive(src: &Path, dst: &Path) -> Result<()> {
-    let size = fs::metadata(src)
-        .with_context(|| format!("read {}", src.display()))?
-        .len();
-    if size > MAX_ARCHIVE_BYTES {
-        anyhow::bail!("{}", errcode::code("extensions.archiveTooLarge"));
-    }
-    let bytes = fs::read(src).with_context(|| format!("read {}", src.display()))?;
-    let zip_start = crx_payload_offset(&bytes)?;
+/// A .crx is a header followed by a plain zip; strip the header and unzip. A
+/// signed one gets the key that gives it the id its store page has.
+fn unpack(bytes: &[u8], dst: &Path, signed: Option<&crx::Signed>) -> Result<()> {
     unpack_zip(
-        &bytes[zip_start..],
+        &bytes[crx_payload_offset(bytes)?..],
         dst,
         MAX_ENTRY_BYTES,
         MAX_UNPACKED_BYTES,
-    )
+    )?;
+    match signed {
+        Some(s) => manifest::set_key(&manifest_root(dst), &s.key),
+        None => Ok(()),
+    }
 }
 
 fn unpack_zip(zip_bytes: &[u8], dst: &Path, max_entry: u64, max_total: u64) -> Result<()> {
@@ -440,6 +574,72 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// A scratch library, and the locks that keep it this test's own.
+    pub fn library() -> (
+        tempfile::TempDir,
+        std::sync::MutexGuard<'static, ()>,
+        std::sync::MutexGuard<'static, ()>,
+    ) {
+        let config = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let lifecycle = crate::profile::lifecycle_test_guard();
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        (dir, config, lifecycle)
+    }
+
+    /// A zipped extension that also claims a place in the library.
+    pub fn packed(version: &str, permissions: &[&str]) -> Vec<u8> {
+        let manifest = serde_json::json!({
+            "name": "__MSG_AppName__", "default_locale": "en", "version": version,
+            "manifest_version": 3, "permissions": permissions,
+        });
+        zip_of(&[
+            ("manifest.json", manifest.to_string().into_bytes()),
+            (
+                "_locales/en/messages.json",
+                br#"{"appname": {"message": "Shop helper"}}"#.to_vec(),
+            ),
+            (
+                ".library.json",
+                br#"{"store_id": "claimed", "everywhere": true}"#.to_vec(),
+            ),
+        ])
+    }
+
+    #[test]
+    fn every_profile_loads_what_is_on_everywhere_after_its_own_picks() {
+        let (dir, _config, _lifecycle) = library();
+        let add = |version: &str| {
+            let file = dir.path().join("ext.zip");
+            std::fs::write(&file, packed(version, &[])).unwrap();
+            super::import(&file).unwrap()
+        };
+        let (picked, shared, other) = (add("1"), add("2"), add("3"));
+        assert_eq!(picked.name, "Shop helper");
+        // What a package says of itself under the library's names does not count.
+        assert!(!picked.everywhere && picked.store_id.is_empty());
+
+        let paths = |ids: &[&str]| -> Vec<String> {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            super::launch_paths("any", &ids)
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+                .collect()
+        };
+        assert_eq!(paths(&[&picked.id]), [picked.id.as_str()]);
+        super::set_everywhere(&shared.id, true).unwrap();
+        assert_eq!(paths(&[&picked.id]), [picked.id.as_str(), &shared.id]);
+        assert_eq!(paths(&[&shared.id, "gone"]), [shared.id.as_str()]);
+        super::set_everywhere(&shared.id, false).unwrap();
+        assert!(paths(&[]).is_empty());
+        assert!(super::set_everywhere("../x", true).is_err());
+        assert!(super::set_everywhere("nobody", true).is_err());
+        super::delete(&other.id).unwrap();
+        assert_eq!(super::list().unwrap().len(), 2);
+    }
+
     #[test]
     fn an_extension_that_can_change_the_proxy_is_told_apart() {
         let asks = |m: serde_json::Value| super::asks_for_proxy(&m);
@@ -563,5 +763,24 @@ mod tests {
         );
         assert!(super::resolve_download_url("not a link").is_err());
         assert!(super::resolve_download_url("").is_err());
+    }
+
+    #[test]
+    fn a_manifest_names_only_files_of_its_own_folder() {
+        let root = std::path::Path::new("library");
+        assert!(super::inside(root, "img/./icon.png").is_some());
+        for out in ["../secret.png", "img/../../secret.png", "/etc/passwd"] {
+            assert!(super::inside(root, out).is_none(), "{out}");
+        }
+        #[cfg(windows)]
+        for out in [
+            r"\\host\share\i.png",
+            "//host/share/i.png",
+            r"C:\i.png",
+            "C:i.png",
+            r"\i.png",
+        ] {
+            assert!(super::inside(root, out).is_none(), "{out}");
+        }
     }
 }

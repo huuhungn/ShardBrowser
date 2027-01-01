@@ -28,6 +28,8 @@ const en = read("en.json");
 // name here is a deliberate line in a diff, and a genuinely untranslated
 // sentence can never slip past by being brief.
 const SAME_IN_EVERY_LANGUAGE = new Set([
+  "extensions.market.category.amazon",
+  "extensions.market.category.shopify",
   "settings.helper.title",
   "helper.email",
   "ps.relay",
