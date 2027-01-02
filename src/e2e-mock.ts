@@ -45,6 +45,7 @@ type Proxy = {
   password: string;
   country: string;
   notes: string;
+  via?: string;
 };
 
 const params = new URLSearchParams(location.search);
@@ -146,6 +147,7 @@ const profiles = scenario === "profiles-empty" ? []
   : scenario === "real-data" ? realDataProfiles
   : scenario === "many-profiles" ? manyProfiles
   : scenario === "proxy-ux" ? proxyUxProfiles
+  : scenario === "proxy-chain" ? [{ ...fixtureProfiles[0], proxy_id: "exit-tokyo" }, fixtureProfiles[1]]
     : fixtureProfiles;
 
 // Tags behave like the launcher's: names on each profile, colors on the side,
@@ -216,7 +218,16 @@ const picksProxies: Proxy[] = [
   pickProxy("pick-ok-3", "Good Three"),
 ];
 
-const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy-picks" ? picksProxies : scenario === "proxy-twins" ? twinProxies : [
+// "proxy-chain": two proxies go through "First Hop", one through a deleted proxy.
+const chainProxies: Proxy[] = [
+  pickProxy("plain", "Plain"),
+  pickProxy("first-hop", "First Hop"),
+  { ...pickProxy("exit-tokyo", "Exit Tokyo"), via: "first-hop" },
+  { ...pickProxy("exit-paris", "Exit Paris"), via: "first-hop" },
+  { ...pickProxy("orphan", "Orphan"), via: "proxy-deleted" },
+];
+
+const proxies: Proxy[] = scenario === "proxies-empty" ? [] : scenario === "proxy-chain" ? chainProxies : scenario === "proxy-picks" ? picksProxies : scenario === "proxy-twins" ? twinProxies : [
   {
     id: "proxy-us",
     name: "US Sanitize 1",
@@ -495,7 +506,8 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
         if ((scenario === "proxy-error-once" && proxyListCalls === 2) || (scenario === "launcher-proxy-list-error" && proxyListCalls >= 2)) {
           throw new Error("fixture proxy list failed");
         }
-        return proxies;
+        // A copy, as from the backend, so the page sees a saved or deleted proxy.
+        return [...proxies];
       } finally {
         proxyListsInFlight -= 1;
       }
@@ -647,6 +659,28 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       const fresh = testedSnapshot("203.0.113.55", "US", "United States", "Chicago");
       proxySnapshots[entry.id] = fresh;
       return fresh;
+    }
+    // Only `host:port` lines; the real formats are the backend's own tests.
+    case "proxy_bulk_parse": {
+      const lines = (payload as { text: string }).text.split("\n").map((l) => /^([\w.-]+):(\d+)$/.exec(l.trim()));
+      return [lines.flatMap((m) => m ? [{ ...pickProxy("", m[1]), host: m[1], port: Number(m[2]) }] : []), []];
+    }
+    case "proxy_add":
+    case "proxy_save": {
+      const { entry } = payload as { entry: Proxy };
+      const copy = cmd === "proxy_add" && proxies.find((p) =>
+        p.host === entry.host && p.port === entry.port && p.username === entry.username && p.password === entry.password);
+      if (copy) return copy;
+      const saved = { ...entry, id: entry.id || "proxy-new" };
+      const at = proxies.findIndex((p) => p.id === saved.id);
+      if (at < 0) proxies.push(saved); else proxies[at] = saved;
+      document.documentElement.dataset.e2eSavedProxy = JSON.stringify(saved);
+      return saved;
+    }
+    case "proxy_delete": {
+      const at = proxies.findIndex((p) => p.id === (payload as { id: string }).id);
+      if (at >= 0) proxies.splice(at, 1);
+      return null;
     }
     case "proxy_latest_tests":
       return { ...proxySnapshots };

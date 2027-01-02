@@ -111,6 +111,13 @@ profile, persistent cookies, Widevine pre-warming and QUIC over the
 proxy UDP relay. WebRTC traffic follows the configured proxy policy and
 does not expose the host IP.
 
+A proxy can also be reached through another stored proxy ("Go through another
+proxy first" in the proxy editor, `via` in the API). Sites see the second
+proxy, and only the first one sees your computer. When either of them fails,
+nothing is sent directly: no address and no DNS lookup leaves your computer.
+Two proxies in a row at most, and a chain carries no UDP, so QUIC is off and
+WebRTC uses TCP. Exported proxy lines do not say what goes first.
+
 ShardX is free to use. ProxyShard proxies support end-to-end QUIC and
 WebRTC over SOCKS5 UDP relay. Other proxy providers can also be used,
 but full QUIC and WebRTC operation requires SOCKS5 UDP relay support.

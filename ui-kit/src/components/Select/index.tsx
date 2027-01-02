@@ -289,6 +289,8 @@ export default function Select({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-invalid={hasError || undefined}
+        aria-describedby={hint || error ? `${id}-note` : undefined}
         aria-activedescendant={open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
         className={cn(
           'flex w-full items-center justify-between gap-2 rounded-[10px] bg-bg-white-0 text-left ring-1 ring-inset ring-stroke-soft-200 transition-shadow',
@@ -299,7 +301,7 @@ export default function Select({
           disabled && 'pointer-events-none bg-bg-weak-50 text-text-disabled-300',
         )}
       >
-        <span className={cn('flex min-w-0 items-center gap-2 text-paragraph-sm', selected ? 'text-text-strong-950' : 'text-text-soft-400')}>
+        <span className={cn('flex min-w-0 items-center gap-2 text-paragraph-sm', disabled ? 'text-text-disabled-300' : selected ? 'text-text-strong-950' : 'text-text-soft-400')}>
           {selected?.icon && <span className="flex size-5 shrink-0 items-center justify-center">{selected.icon}</span>}
           <span className="truncate">{selected ? selected.label : placeholder}</span>
         </span>
@@ -309,7 +311,7 @@ export default function Select({
       {dropdown}
 
       {(hint || error) && (
-        <p className={cn('text-paragraph-xs', hasError ? 'text-error-base' : 'text-text-sub-600')}>
+        <p id={`${id}-note`} className={cn('text-paragraph-xs', hasError ? 'text-error-base' : 'text-text-sub-600')}>
           {error ?? hint}
         </p>
       )}

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Button, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { AddIcon, ChevronDownIcon } from "../../../shared/icons";
 import { toast } from "../../../shared/model/toast";
-import { proxyBulkParse, proxySave, type ProxyEntry } from "../../../entities/proxy";
+import { proxyBulkParse, proxyAdd, type ProxyEntry } from "../../../entities/proxy";
 import { useProfile } from "../../../entities/profile";
 import { storeBus } from "../../../shared/lib/storeBus";
 import { useT } from "../../../shared/i18n";
@@ -276,7 +276,7 @@ function CreatePanel({ onCancel, onCreated }: {
     if (!parsed) return;
     setBusy(true);
     try {
-      const saved = await proxySave(parsed);
+      const saved = await proxyAdd(parsed);
       // The Proxies page keeps its own copy of the list; tell it too.
       storeBus.emit("proxies");
       // Awaited, because the select reads the profile store's copy and has to

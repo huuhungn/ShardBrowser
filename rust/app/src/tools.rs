@@ -124,6 +124,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("name", Str, OPT),
             ("country", Str, OPT),
             ("notes", Str, OPT),
+            ("via", Str, OPT),
         ],
         "import_proxies" => &[("text", Str, REQ), ("kind", ProxyKind, OPT)],
         "test_proxy" | "get_profile" | "delete_profile" | "delete_proxy" | "delete_extension"
@@ -179,6 +180,7 @@ fn shape(tool: &str) -> &'static [(&'static str, Ty, bool)] {
             ("name", Str, OPT),
             ("country", Str, OPT),
             ("notes", Str, OPT),
+            ("via", Str, OPT),
         ],
         "add_extension" => &[("url", Str, OPT), ("path", Str, OPT)],
         "save_bookmark" => &[

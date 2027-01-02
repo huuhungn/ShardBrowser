@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- New: a proxy can go through another stored proxy first. Sites see the second proxy, and only the
+  first one sees this computer. Choose it in the proxy editor, or with `via` in the API and in the MCP
+  tools `add_proxy` and `edit_proxy`. When either proxy fails, pages do not load and nothing is sent
+  directly; a profile whose first proxy was deleted is not started. Two proxies in a row at most, and
+  no UDP: QUIC is off and WebRTC uses TCP. The idea comes from fanyong07/ShardBrowser (MIT).
+- New: a backup of a profile brings back both proxies.
+- Good to know: exported proxy lines do not say what goes first, and a launcher older than this
+  version ignores it and connects to the second proxy directly.
+- Changed: HTTP blocks of an automation leave the names of sites to a SOCKS5 proxy. They used to look
+  them up on this computer.
+- Fixed: the Test button sent the login of an HTTPS proxy unencrypted. It now uses TLS, as the browser
+  does.
+- Fixed: a proxy test that ran out of time said "timeout" even when an earlier try had shown the real
+  reason.
+
 ## v2.21.0
 
 An extension market, sets of extensions for folders of profiles, a live view of running browsers, and

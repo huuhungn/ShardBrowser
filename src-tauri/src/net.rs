@@ -54,6 +54,10 @@ fn unavailable(why: Why) -> anyhow::Error {
 /// credentials are percent-encoded by `url`. SOCKS5 is `socks5h`, so the proxy
 /// resolves names and no lookup leaves this machine.
 fn url_of(entry: &proxy::ProxyEntry) -> Option<url::Url> {
+    // These clients dial the proxy themselves, past the one it is behind.
+    if !entry.via.is_empty() {
+        return None;
+    }
     let host = entry.host.trim_matches(['[', ']']);
     if host.is_empty()
         || host
@@ -132,6 +136,7 @@ mod tests {
             password: pass.into(),
             country: String::new(),
             notes: String::new(),
+            via: String::new(),
         }
     }
 
@@ -240,6 +245,16 @@ mod tests {
             let saved = entry(ProxyKind::Http, host, 8080, "", "");
             assert!(url_of(&saved).is_none(), "host {host:?}");
         }
+    }
+
+    /// Dialled from here, it would see this computer and not its first proxy.
+    #[test]
+    fn a_proxy_behind_another_one_is_refused() {
+        let chained = ProxyEntry {
+            via: "first".into(),
+            ..entry(ProxyKind::Http, "203.0.113.7", 8080, "", "")
+        };
+        assert!(url_of(&chained).is_none());
     }
 
     #[test]

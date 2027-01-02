@@ -8,7 +8,7 @@ import { fmtTs, fmtUptime } from "../../shared/lib/utils";
 import { useProfile, type ProfileMeta } from "../../entities/profile";
 import { ExtensionStack } from "../../entities/extension";
 import { TagChip } from "../../entities/tag";
-import type { ProxyEntry } from "../../entities/proxy";
+import { ProxyViaMark, type ProxyEntry } from "../../entities/proxy";
 import { ProfileInlineEditor, ProfileRowActions } from "../../features/manage-profiles";
 import { useT } from "../../shared/i18n";
 import { pollWhileVisible } from "../../shared/lib/visiblePoll";
@@ -41,6 +41,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
   const p = profile;
   const isRunning = useProfile((s) => !!s.running[p.id]);
   const runningSince = useProfile((s) => s.running[p.id]);
+  const proxies = useProfile((s) => s.proxies);
   const isSel = useProfile((s) => s.selected.has(p.id));
   const isExpanded = useProfile((s) => s.expanded === p.id);
 
@@ -272,6 +273,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
                   )}
                   <span className="mono small min-w-0 truncate text-text-sub-600" title={`${proxy.host}:${proxy.port}`}>{proxy.host}:{proxy.port}</span>
                 </span>
+                <ProxyViaMark via={proxy.via} proxies={proxies} />
                 {sharedWith && (
                   <Badge
                     color="warning"

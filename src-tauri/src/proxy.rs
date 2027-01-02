@@ -1,5 +1,5 @@
 use crate::errcode;
-use crate::{settings, store};
+use crate::{proxy_relay, settings, store};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -32,15 +32,28 @@ pub struct ProxyEntry {
     /// Free-form note.
     #[serde(default)]
     pub notes: String,
+    /// Id of the stored proxy to go through first; empty for none. Sites see
+    /// this proxy's address, and only the first one sees this computer's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub via: String,
 }
 
 impl ProxyEntry {
     /// Two entries are the same proxy only when the whole connection tuple
     /// matches. The password is part of it: with some providers it carries the
     /// session or the routing, so the same host/port/user with a different
-    /// password is a different exit.
+    /// password is a different exit. So is the proxy it is reached through.
     pub(crate) fn same_connection(&self, other: &ProxyEntry) -> bool {
-        self.same_login(other) && self.password == other.password
+        self.same_login(other) && self.password == other.password && self.via == other.via
+    }
+
+    /// Whether the stored `other` serves for this entry when it is added. An
+    /// entry that names no first proxy (a pasted line cannot) is served by the
+    /// chained copy too: a second one would show this computer to that proxy.
+    /// That holds however the line writes its type or the case of its host.
+    fn served_by(&self, other: &ProxyEntry) -> bool {
+        self.same_connection(other)
+            || (self.via.is_empty() && !other.via.is_empty() && self.exit_key() == other.exit_key())
     }
 
     /// Same endpoint and the same login; the password may differ.
@@ -60,7 +73,7 @@ impl ProxyEntry {
 
     /// `host:port` for a URL or a lookup. An IPv6 host may be stored without its
     /// brackets, and `::1:1080` is not an address anything can read back.
-    fn host_port(&self) -> String {
+    pub(crate) fn host_port(&self) -> String {
         if self.host.parse::<std::net::Ipv6Addr>().is_ok() {
             format!("[{}]:{}", self.host, self.port)
         } else {
@@ -161,6 +174,7 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     }
     let _stores = lock_stores();
     let mut s = read()?;
+    check_via(&s.proxies, &entry)?;
     let moved = changed_since(&s.proxies, &entry);
     if let Some(slot) = s.proxies.iter_mut().find(|p| p.id == entry.id) {
         *slot = entry.clone();
@@ -169,40 +183,137 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     }
     save(&s)?;
     if moved {
-        forget_tests(&entry.id);
+        forget_route_tests(&s.proxies, &entry.id);
     }
     Ok(entry)
 }
 
 /// Changes one stored proxy under the store lock, so a test that ends meanwhile
 /// does not lose its country. `None` when there is no such proxy. Tests of
-/// another address or login say nothing about the new one, so they go.
-pub fn edit(id: &str, change: impl FnOnce(&mut ProxyEntry)) -> Result<Option<ProxyEntry>> {
+/// another address or login say nothing about the new one, so they go. `change`
+/// also gets every stored proxy, as they are under the same lock.
+pub fn edit(
+    id: &str,
+    change: impl FnOnce(&mut ProxyEntry, &[ProxyEntry]),
+) -> Result<Option<ProxyEntry>> {
     let _stores = lock_stores();
     let mut s = read()?;
-    let Some(slot) = s.proxies.iter_mut().find(|p| p.id == id) else {
+    let Some(slot) = s.proxies.iter().find(|p| p.id == id) else {
         return Ok(None);
     };
     let before = slot.clone();
-    change(slot);
-    let edited = slot.clone();
+    let mut edited = before.clone();
+    change(&mut edited, &s.proxies);
+    check_via(&s.proxies, &edited)?;
+    if let Some(slot) = s.proxies.iter_mut().find(|p| p.id == id) {
+        *slot = edited.clone();
+    }
     save(&s)?;
     if !edited.same_connection(&before) {
-        forget_tests(id);
+        forget_route_tests(&s.proxies, id);
     }
     Ok(Some(edited))
+}
+
+/// The stored proxy that serves for `entry`, an exact copy first.
+pub(crate) fn stored_copy<'a>(
+    stored: &'a [ProxyEntry],
+    entry: &ProxyEntry,
+) -> Option<&'a ProxyEntry> {
+    stored
+        .iter()
+        .find(|p| entry.same_connection(p))
+        .or_else(|| stored.iter().find(|p| entry.served_by(p)))
+}
+
+/// `entry`, a proxy that is not in the store, behind the first proxy its stored
+/// copy has: the same line from a request or a test must not go there straight
+/// from this computer either.
+pub fn with_stored_chain(mut entry: ProxyEntry) -> Result<ProxyEntry> {
+    if entry.via.is_empty() {
+        let stored = load()?.proxies;
+        if !stored.iter().any(|p| p.id == entry.id) {
+            if let Some(copy) = stored_copy(&stored, &entry) {
+                entry.via = copy.via.clone();
+            }
+        }
+    }
+    Ok(entry)
+}
+
+/// The proxy `entry` is reached through, or why that one cannot be used. A
+/// profile is then refused, never sent to `entry` straight from this computer.
+pub fn first_hop(entry: &ProxyEntry) -> Result<Option<ProxyEntry>> {
+    if entry.via.is_empty() {
+        return Ok(None);
+    }
+    first_hop_in(&load()?.proxies, entry).map(|first| Some(first.clone()))
+}
+
+fn first_hop_in<'a>(stored: &'a [ProxyEntry], entry: &ProxyEntry) -> Result<&'a ProxyEntry> {
+    if entry.via == entry.id {
+        anyhow::bail!(errcode::code("proxy.viaSelf"));
+    }
+    let Some(first) = stored.iter().find(|p| p.id == entry.via) else {
+        anyhow::bail!(errcode::code("proxy.viaMissing"));
+    };
+    // Two proxies in a row, no more: a longer chain would be cut short unseen.
+    if !first.via.is_empty() {
+        anyhow::bail!(errcode::code("proxy.viaNested"));
+    }
+    Ok(first)
+}
+
+/// Refuses a change that gives `entry` a first proxy it cannot go through. An
+/// entry whose first proxy was deleted can still be renamed or unchained.
+fn check_via(stored: &[ProxyEntry], entry: &ProxyEntry) -> Result<()> {
+    let unchanged = stored
+        .iter()
+        .any(|p| p.id == entry.id && p.via == entry.via);
+    if entry.via.is_empty() || unchanged {
+        return Ok(());
+    }
+    first_hop_in(stored, entry)?;
+    if stored.iter().any(|p| p.via == entry.id) {
+        anyhow::bail!(errcode::code("proxy.viaNested"));
+    }
+    // The launcher's own requests take one proxy; behind a chain they would stop.
+    let launcher = crate::settings::load()
+        .ok()
+        .and_then(|s| s.launcher_proxy_id);
+    if launcher.is_some_and(|id| id == entry.id) {
+        anyhow::bail!(errcode::code("proxy.viaLauncher"));
+    }
+    Ok(())
+}
+
+/// Adds a proxy of a backup, unless this exact one is stored; answers its id
+/// and whether it is new. A first proxy that is gone is no reason to lose the
+/// profile: such a proxy comes back as it was, and is refused when it is used.
+pub(crate) fn add_restored(mut entry: ProxyEntry) -> Result<(String, bool)> {
+    let _stores = lock_stores();
+    let mut s = read()?;
+    if let Some(same) = s.proxies.iter().find(|p| entry.same_connection(p)) {
+        return Ok((same.id.clone(), false));
+    }
+    entry.id = uuid::Uuid::new_v4().to_string();
+    let id = entry.id.clone();
+    s.proxies.push(entry);
+    save(&s)?;
+    Ok((id, true))
 }
 
 /// Upsert that reuses an entry with the same connection tuple.
 pub fn upsert_dedup(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     let _stores = lock_stores();
     let mut s = read()?;
-    if let Some(existing) = s.proxies.iter().find(|p| p.same_connection(&entry)) {
+    if let Some(existing) = stored_copy(&s.proxies, &entry) {
         return Ok(existing.clone());
     }
     if entry.id.is_empty() {
         entry.id = uuid::Uuid::new_v4().to_string();
     }
+    check_via(&s.proxies, &entry)?;
     s.proxies.push(entry.clone());
     save(&s)?;
     Ok(entry)
@@ -222,7 +333,7 @@ fn place_for_binding(
     mut entry: ProxyEntry,
     bound_id: Option<&str>,
 ) -> (ProxyEntry, bool) {
-    if let Some(existing) = store.iter().find(|p| p.same_connection(&entry)) {
+    if let Some(existing) = stored_copy(store, &entry) {
         return (existing.clone(), false);
     }
     let bound = bound_id
@@ -248,7 +359,7 @@ pub fn upsert_for_binding(entry: ProxyEntry, bound_id: Option<&str>) -> Result<P
     if changed {
         save(&s)?;
         // A bound proxy that took a new password; a new proxy has no tests.
-        forget_tests(&placed.id);
+        forget_route_tests(&s.proxies, &placed.id);
     }
     Ok(placed)
 }
@@ -258,8 +369,17 @@ pub fn delete(id: &str) -> Result<()> {
     let mut s = read()?;
     s.proxies.retain(|p| p.id != id);
     save(&s)?;
-    forget_tests(id);
+    forget_route_tests(&s.proxies, id);
     Ok(())
+}
+
+/// `forget_tests` for a proxy that changed or went, and for those behind it:
+/// what was measured through it says nothing about their new way.
+fn forget_route_tests(stored: &[ProxyEntry], id: &str) {
+    forget_tests(id);
+    for behind in stored.iter().filter(|p| p.via == id) {
+        forget_tests(&behind.id);
+    }
 }
 
 /// Wipes the test history of a proxy, for a caller that holds `lock_stores` and
@@ -286,16 +406,16 @@ pub fn get(id: &str) -> Result<Option<ProxyEntry>> {
 /// writes it.
 pub fn bound_to(meta: &crate::profile::StoredMeta) -> Result<Option<ProxyEntry>> {
     let id = meta.proxy_id.as_deref().filter(|id| !id.is_empty());
-    // A store that cannot be read refuses the launch with its own error, unless
-    // the profile carries an inline proxy to use instead.
-    let stored = match id.map(get).transpose() {
-        Ok(found) => found.flatten(),
-        Err(error) if meta.inline_proxy.is_none() => return Err(error),
-        Err(_) => None,
+    // A store that cannot be read refuses the launch with its own error.
+    let bound = match (id.map(get).transpose()?.flatten(), &meta.inline_proxy) {
+        (None, Some(inline)) => Some(with_stored_chain(inline.clone())?),
+        (stored, _) => stored,
     };
-    match stored.or_else(|| meta.inline_proxy.clone()) {
+    match &bound {
         None if id.is_some() => anyhow::bail!(errcode::code("proxy.boundProxyMissing")),
-        bound => Ok(bound),
+        // Refused here, before anything is started or looked up.
+        Some(entry) => first_hop(entry).map(|_| bound),
+        None => Ok(None),
     }
 }
 
@@ -316,21 +436,26 @@ async fn probe_inner(entry: &ProxyEntry) -> Result<u128> {
     use tokio::time::{timeout, Duration, Instant};
 
     let started = Instant::now();
-    let addr = entry.host_port();
-    // Resolve apart from connecting so a name that does not resolve is told
-    // from a host that refuses.
-    let mut stream = timeout(Duration::from_secs(8), async {
-        let addrs: Vec<SocketAddr> = tokio::net::lookup_host(addr.as_str())
-            .await
-            .context(errcode::code("proxy.dnsFailed"))?
-            .collect();
-        if addrs.is_empty() {
-            anyhow::bail!("{}", errcode::code("proxy.dnsFailed"));
-        }
-        Ok(TcpStream::connect(&addrs[..]).await?)
-    })
-    .await
-    .context(errcode::code("proxy.connectTimeout"))??;
+    let mut stream: Box<dyn proxy_relay::Io> = if let Some(first) = first_hop(entry)? {
+        proxy_relay::dial(entry, Some(&first)).await?.0
+    } else {
+        let addr = entry.host_port();
+        // Resolve apart from connecting so a name that does not resolve is told
+        // from a host that refuses.
+        let tcp = timeout(Duration::from_secs(8), async {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host(addr.as_str())
+                .await
+                .context(errcode::code("proxy.dnsFailed"))?
+                .collect();
+            if addrs.is_empty() {
+                anyhow::bail!("{}", errcode::code("proxy.dnsFailed"));
+            }
+            Ok(TcpStream::connect(&addrs[..]).await?)
+        })
+        .await
+        .context(errcode::code("proxy.connectTimeout"))??;
+        proxy_relay::secure(entry, Box::new(tcp)).await?
+    };
 
     match entry.kind {
         ProxyKind::Socks5 => {
@@ -759,6 +884,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
         password: pass,
         country,
         notes,
+        via: String::new(),
     };
     Some((entry, last_port))
 }
@@ -768,7 +894,7 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<(ProxyEntry, u16)> 
 fn append_new(existing: &mut Vec<ProxyEntry>, incoming: Vec<ProxyEntry>) -> usize {
     let mut added = 0usize;
     for mut e in incoming {
-        if existing.iter().any(|x| x.same_connection(&e)) {
+        if stored_copy(existing, &e).is_some() {
             continue;
         }
         if e.id.is_empty() {
@@ -818,6 +944,10 @@ pub async fn probe_udp(entry: &ProxyEntry) -> Result<u128> {
 
     if !matches!(entry.kind, ProxyKind::Socks5) {
         anyhow::bail!("{}", errcode::code("proxy.udpOnlySocks5"));
+    }
+    // The datagrams would leave this computer for the second proxy directly.
+    if !entry.via.is_empty() {
+        anyhow::bail!("{}", errcode::code("proxy.udpNoChain"));
     }
     let started = Instant::now();
     let mut tcp = timeout(
@@ -1173,6 +1303,25 @@ where
     }
 }
 
+/// `entry` for a `reqwest` client of the launcher, names looked up by the
+/// proxy. A chained proxy is reached through a relay, which must live as long
+/// as the client.
+pub async fn client_proxy(
+    entry: &ProxyEntry,
+) -> Result<(reqwest::Proxy, Option<proxy_relay::RelayHandle>)> {
+    let relay = if entry.via.is_empty() {
+        None
+    } else {
+        Some(proxy_relay::start(entry.clone()).await?)
+    };
+    let url = match &relay {
+        Some(relay) => relay.reqwest_proxy_url(),
+        None => entry.reqwest_proxy_url("socks5h"),
+    };
+    let proxy = reqwest::Proxy::all(&url).context(errcode::code("proxy.badUrl"))?;
+    Ok((proxy, relay))
+}
+
 async fn geo_lookup(
     entry: Option<&ProxyEntry>,
     provider_override: Option<String>,
@@ -1188,10 +1337,11 @@ async fn geo_lookup(
         });
 
     let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8));
+    // Lives until the lookup is over.
+    let mut _relay = None;
     if let Some(entry) = entry {
-        // socks5h: DNS via proxy.
-        let proxy_url = entry.reqwest_proxy_url("socks5h");
-        let proxy = reqwest::Proxy::all(&proxy_url).context(errcode::code("proxy.badUrl"))?;
+        let (proxy, relay) = client_proxy(entry).await?;
+        _relay = relay;
         builder = builder.proxy(proxy);
     } else {
         // Direct check: bypass any system proxy.
@@ -1328,12 +1478,27 @@ pub enum FailureReason {
     DnsFailed,
     Unreachable,
     ProtocolError,
+    /// The first proxy of a chain failed, so this one was never reached.
+    FirstProxyFailed,
+}
+
+/// Whether a chain is set up wrong, which no second try can change.
+fn chain_broken(text: &str) -> bool {
+    ["proxy.viaMissing", "proxy.viaNested", "proxy.viaSelf"]
+        .iter()
+        .any(|code| errcode::has_code(text, code))
 }
 
 /// Derive why an attempt failed from the error kinds it carried.
 fn classify_failure(err: &anyhow::Error) -> FailureReason {
     use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable, TimedOut};
     let text = format!("{err:#}");
+    if errcode::has_code(&text, "proxy.viaFailed") || chain_broken(&text) {
+        return FailureReason::FirstProxyFailed;
+    }
+    if errcode::has_code(&text, "proxy.viaRefused") {
+        return FailureReason::Unreachable;
+    }
     if errcode::has_code(&text, "proxy.authRefused")
         || ["1.0", "1.1"]
             .iter()
@@ -1385,12 +1550,13 @@ const RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_millis(250)
 async fn probe_with_retries(entry: &ProxyEntry, budget: std::time::Duration) -> TcpOutcome {
     let started = tokio::time::Instant::now();
     let mut attempts = 0u8;
+    let mut earlier = None;
     loop {
         attempts += 1;
         let remaining = budget.saturating_sub(started.elapsed());
-        let res = tokio::time::timeout(remaining, probe_inner(entry))
-            .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(errcode::code("proxy.readTimeout"))));
+        let res = tokio::time::timeout(remaining, probe_inner(entry)).await;
+        let cut = res.is_err();
+        let res = res.unwrap_or_else(|_| Err(anyhow::anyhow!(errcode::code("proxy.readTimeout"))));
         let err = match res {
             Ok(ms) => {
                 let status = if attempts == 1 {
@@ -1407,10 +1573,18 @@ async fn probe_with_retries(entry: &ProxyEntry, budget: std::time::Duration) -> 
             }
             Err(e) => e,
         };
-        let reason = classify_failure(&err);
+        // A try the budget cut short says less than the one before it.
+        let reason = match earlier {
+            Some(earlier) if cut => earlier,
+            _ => classify_failure(&err),
+        };
+        earlier = Some(reason);
+        let text = format!("{err:#}");
         let backoff = RETRY_BACKOFF * u32::from(attempts);
         if attempts == MAX_ATTEMPTS
             || reason == FailureReason::AuthenticationFailed
+            || errcode::has_code(&text, "proxy.authRefused")
+            || chain_broken(&text)
             || started.elapsed() + backoff >= budget
         {
             return TcpOutcome {
@@ -1731,6 +1905,7 @@ mod tests {
             password: pass.into(),
             country: String::new(),
             notes: String::new(),
+            via: String::new(),
         }
     }
 
@@ -1889,6 +2064,218 @@ mod tests {
         assert_eq!(inline.unwrap().unwrap().username, "inline");
     }
 
+    fn behind(first: &ProxyEntry, host: &str) -> ProxyEntry {
+        ProxyEntry {
+            host: host.into(),
+            via: first.id.clone(),
+            ..entry("second", "secret")
+        }
+    }
+
+    #[test]
+    fn a_proxy_goes_through_one_other_and_never_falls_back_to_none() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let outcome = std::panic::catch_unwind(|| {
+            let refused = |result: Result<ProxyEntry>, code: &str| {
+                let error = format!("{:#}", result.unwrap_err());
+                assert!(errcode::has_code(&error, code), "{error}");
+            };
+            let first = upsert(entry("first", "secret")).unwrap();
+            let second = upsert(behind(&first, "second.example.com")).unwrap();
+            keep_test(&second, snap("1.1.1.1"));
+            edit(&first.id, |p, _| p.name = "renamed".into()).unwrap();
+            assert_eq!(latest_exits().len(), 1);
+            edit(&first.id, |p, _| p.port += 1).unwrap();
+            assert!(latest_exits().is_empty(), "a test of the old way");
+            keep_test(&second, snap("1.1.1.1"));
+            assert_eq!(first_hop(&second).unwrap().unwrap().id, first.id);
+
+            // Three in a row, from either end, and a proxy behind itself.
+            refused(
+                upsert(behind(&second, "third.example.com")),
+                "proxy.viaNested",
+            );
+            let other = upsert(entry("other", "secret")).unwrap();
+            let chained = ProxyEntry {
+                via: other.id.clone(),
+                ..first.clone()
+            };
+            refused(upsert(chained), "proxy.viaNested");
+            let itself = edit(&other.id, |p, _| p.via = p.id.clone()).map(Option::unwrap);
+            refused(itself, "proxy.viaSelf");
+            assert!(get(&other.id).unwrap().unwrap().via.is_empty());
+            let launcher = crate::settings::Settings {
+                launcher_proxy_id: Some(other.id.clone()),
+                ..crate::settings::defaults()
+            };
+            crate::settings::save(&launcher).unwrap();
+            let launcher = edit(&other.id, |p, _| p.via = first.id.clone()).map(Option::unwrap);
+            refused(launcher, "proxy.viaLauncher");
+
+            // The same proxy carried by a temporary profile, or tested from a
+            // pasted list, goes through the first one as well.
+            let line = ProxyEntry {
+                id: String::new(),
+                via: String::new(),
+                kind: ProxyKind::Http,
+                host: "Second.example.com".into(),
+                ..second.clone()
+            };
+            let inline = crate::profile::StoredMeta {
+                inline_proxy: Some(line.clone()),
+                ..Default::default()
+            };
+            assert_eq!(bound_to(&inline).unwrap().unwrap().via, first.id);
+            assert_eq!(upsert_dedup(line).unwrap().id, second.id);
+            // The stored one without its chain is what the editor tests.
+            let unchained = ProxyEntry {
+                via: String::new(),
+                ..second.clone()
+            };
+            assert!(with_stored_chain(unchained).unwrap().via.is_empty());
+
+            // Without its first proxy it is refused, not used directly, and can
+            // still be renamed.
+            delete(&first.id).unwrap();
+            let meta = crate::profile::StoredMeta {
+                proxy_id: Some(second.id.clone()),
+                ..Default::default()
+            };
+            refused(bound_to(&meta).map(Option::unwrap), "proxy.viaMissing");
+            assert!(latest_exits().is_empty(), "a test of the whole chain");
+            let renamed = edit(&second.id, |p, _| p.name = "renamed".into());
+            assert_eq!(renamed.unwrap().unwrap().via, first.id);
+            edit(&second.id, |p, _| p.via.clear()).unwrap();
+            assert!(bound_to(&meta).unwrap().is_some());
+        });
+        store::set_config_root(None);
+        outcome.unwrap();
+    }
+
+    /// A pasted line cannot say that its proxy is behind another one. Added as a
+    /// copy, it would show this computer's address to a proxy that is chained.
+    #[test]
+    fn a_line_without_a_chain_reuses_the_chained_proxy() {
+        let first = ProxyEntry {
+            id: "first".into(),
+            ..entry("first", "secret")
+        };
+        let chained = ProxyEntry {
+            id: "chained".into(),
+            ..behind(&first, "second.example.com")
+        };
+        let line = ProxyEntry {
+            via: String::new(),
+            id: String::new(),
+            ..chained.clone()
+        };
+        let mut stored = vec![first, chained.clone()];
+        assert_eq!(append_new(&mut stored, vec![line.clone()]), 0);
+        let (placed, changed) = place_for_binding(&mut stored, line.clone(), None);
+        assert_eq!((placed.id.as_str(), changed), ("chained", false));
+        // The other way round it is another proxy.
+        assert!(!chained.served_by(&line));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_test_tells_the_first_proxy_from_this_one_and_no_udp_leaves() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let dead = upsert(ProxyEntry {
+            host: "127.0.0.1".into(),
+            port,
+            ..entry("first", "secret")
+        })
+        .unwrap();
+        let second = behind(&dead, "second.invalid");
+        let budget = std::time::Duration::from_secs(20);
+        let dead_first = probe_with_retries(&second, budget).await;
+        let udp = probe_udp(&second).await;
+        let geo = geo_check(&second, None).await;
+        let gone = ProxyEntry {
+            via: "gone".into(),
+            ..second.clone()
+        };
+        let gone = probe_with_retries(&gone, budget).await;
+
+        let (port, hops, _task) =
+            proxy_relay::tests::forwarding_proxy(ProxyKind::Socks5, port).await;
+        edit(&dead.id, |p, _| p.port = port).unwrap();
+        let dead_second = probe_with_retries(&second, budget).await;
+        store::set_config_root(None);
+
+        assert_eq!(dead_first.reason, Some(FailureReason::FirstProxyFailed));
+        assert_eq!(
+            (gone.reason, gone.attempts),
+            (Some(FailureReason::FirstProxyFailed), 1)
+        );
+        let udp = udp.unwrap_err().to_string();
+        assert!(errcode::has_code(&udp, "proxy.udpNoChain"), "{udp}");
+        assert!(geo.is_err());
+        assert_eq!(dead_second.reason, Some(FailureReason::Unreachable));
+        assert!(hops
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, target)| target == "second.invalid:1080"));
+    }
+
+    /// A lookup that skipped the first proxy would show the second one, and the
+    /// lookup service behind it, this computer's address.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_lookup_reaches_the_second_proxy_only_through_the_first() {
+        let _config = store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        store::set_config_root(Some(dir.path().to_path_buf()));
+        // Where the second proxy listens: nobody may come here.
+        let second_port = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = second_port.local_addr().unwrap().port();
+        let dead = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let (first, hops, _task) =
+            proxy_relay::tests::forwarding_proxy(ProxyKind::Http, dead).await;
+        let first = upsert(ProxyEntry {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1".into(),
+            port: first,
+            ..entry("first", "secret")
+        })
+        .unwrap();
+        let second = ProxyEntry {
+            port,
+            ..behind(&first, "127.0.0.1")
+        };
+        let geo = geo_check(&second, None).await;
+        let client = client_proxy(&second).await;
+        let direct =
+            tokio::time::timeout(std::time::Duration::from_millis(200), second_port.accept()).await;
+        store::set_config_root(None);
+
+        assert!(geo.is_err());
+        assert!(client.unwrap().1.is_some(), "requests go through the relay");
+        assert!(direct.is_err(), "the second proxy was dialled directly");
+        let hops = hops.lock().unwrap();
+        assert!(!hops.is_empty());
+        assert!(hops.iter().all(|(_, t)| *t == format!("127.0.0.1:{port}")));
+    }
+
     #[test]
     fn a_corrupt_proxy_store_is_kept_and_reported_not_read_as_empty() {
         let _config = store::config_root_test_lock()
@@ -1973,7 +2360,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         store::set_config_root(Some(dir.path().to_path_buf()));
         let old = upsert(entry("user", "secret")).unwrap();
-        let new = edit(&old.id, |p| p.host = "other.example.com".into())
+        let new = edit(&old.id, |p, _| p.host = "other.example.com".into())
             .unwrap()
             .unwrap();
         let shown = keep_test(&old, snap("1.1.1.1"));
@@ -2265,6 +2652,38 @@ mod tests {
         let o = probe_with_retries(&p, std::time::Duration::from_secs(1)).await;
         assert_eq!(o.reason, Some(FailureReason::Timeout));
         assert!(started.elapsed() < std::time::Duration::from_millis(1500));
+    }
+
+    #[tokio::test]
+    async fn a_retry_cut_short_keeps_the_reason_of_the_try_before() {
+        let p = scripted_socks5(vec![Conn::Close, Conn::Hang]).await;
+        let o = probe_with_retries(&p, std::time::Duration::from_secs(1)).await;
+        assert_eq!(
+            (o.attempts, o.reason),
+            (2, Some(FailureReason::ProtocolError))
+        );
+    }
+
+    /// The Test button used to send the login of an https proxy unencrypted.
+    #[tokio::test]
+    async fn an_https_proxy_is_tested_over_tls() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut first = [0u8; 1];
+            s.read_exact(&mut first).await.unwrap();
+            first[0]
+        });
+        let p = ProxyEntry {
+            kind: ProxyKind::Https,
+            host: "127.0.0.1".into(),
+            port,
+            ..entry("u", "secret")
+        };
+        assert!(probe_inner(&p).await.is_err());
+        assert_eq!(seen.await.unwrap(), 0x16, "a TLS handshake record");
     }
 
     #[tokio::test]

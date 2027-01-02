@@ -20,6 +20,14 @@ export const testFailed = (snap: ProxyTestSnapshot) =>
 
 export type ProxySortKey = 'name' | 'kind' | 'host' | 'country' | 'profiles' | 'test';
 
+export const proxyLabel = (p: ProxyEntry) => p.name || `${p.host}:${p.port}`;
+
+/// The warning a delete adds when proxies that stay go through a deleted one.
+function viaWarning(proxies: ProxyEntry[], deleted: Set<string>): string {
+    const n = proxies.filter((p) => p.via && deleted.has(p.via) && !deleted.has(p.id)).length;
+    return n === 0 ? '' : ' ' + t(n === 1 ? "proxy.deleteViaOne" : "proxy.deleteViaMany", { n });
+}
+
 /// proxy_id → bound-profile count (O(n) tally; n is small).
 export function profileCounts(profiles: ProfileMeta[]): Record<string, number> {
     const out: Record<string, number> = {};
@@ -259,7 +267,7 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         } catch (e) { toast.err(safeUiError(e)); }
     },
     removeProxy: async (id) => {
-        if ((await confirmModal({ title: t("proxy.deleteProxy"), message: t("proxy.deleteAskThis"), danger: true })) !== true) return;
+        if ((await confirmModal({ title: t("proxy.deleteProxy"), message: t("proxy.deleteAskThis") + viaWarning(get().proxies, new Set([id])), danger: true })) !== true) return;
         try { await proxyDelete(id); get().reload(); storeBus.emit('proxies'); toast.ok(t("proxy.proxyDeleted")); }
         catch (e) { toast.err(safeUiError(e)); }
     },
@@ -284,10 +292,10 @@ export const useProxy = create<ProxyStore>((set, get) => ({
         toast.ok(t("proxy.bulkTestDone"));
     },
     bulkDelete: async () => {
-        const { proxySel } = get();
+        const { proxySel, proxies } = get();
         const ids = [...proxySel];
         if (ids.length === 0) return;
-        if ((await confirmModal({ title: t("proxy.deleteProxies"), message: t(ids.length === 1 ? "proxy.deleteAskOne" : "proxy.deleteAskMany", { n: ids.length }), danger: true })) !== true) return;
+        if ((await confirmModal({ title: t("proxy.deleteProxies"), message: t(ids.length === 1 ? "proxy.deleteAskOne" : "proxy.deleteAskMany", { n: ids.length }) + viaWarning(proxies, proxySel), danger: true })) !== true) return;
         for (const id of ids) {
             try { await proxyDelete(id); } catch (e) { toast.err(safeUiError(e)); }
         }
