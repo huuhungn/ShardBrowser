@@ -1218,6 +1218,8 @@ pub fn rename_folder(old: &str, new: &str) -> Result<usize> {
         }
     }
     let total = writes.len();
+    // First, so a rename that stops half way leaves no profile without its set.
+    crate::extensions::share_folder(old, new)?;
     for (applied, (path, body)) in writes.into_iter().enumerate() {
         atomic_write(&path, &body).with_context(|| {
             crate::errcode::code_with(
@@ -1229,7 +1231,9 @@ pub fn rename_folder(old: &str, new: &str) -> Result<usize> {
             )
         })?;
     }
-    crate::extensions::move_folder(old, new)?;
+    if old != new {
+        crate::extensions::forget_folder(old)?;
+    }
     Ok(total)
 }
 
@@ -1277,7 +1281,7 @@ pub fn delete_folder(name: &str, delete_profiles: bool) -> Result<usize> {
             )
         })?;
     }
-    crate::extensions::move_folder(name, "")?;
+    crate::extensions::forget_folder(name)?;
     Ok(total)
 }
 

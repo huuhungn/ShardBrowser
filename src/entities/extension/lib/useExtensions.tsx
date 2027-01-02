@@ -52,6 +52,14 @@ export type ExtensionStore = {
 const without = (updates: Record<string, string>, id: string) =>
   Object.fromEntries(Object.entries(updates).filter(([k]) => k !== id));
 
+let asked = 0;
+/** The library from disk, or nothing when a later read was asked for meanwhile. */
+const read = async () => {
+  const mine = ++asked;
+  const items = await extensionList();
+  return mine === asked ? { items } : {};
+};
+
 /** The page's own check ran, or the person's did. */
 let checked = false;
 
@@ -73,7 +81,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
     if (get().status === "ready") return get().reload();
     set({ status: "loading" });
     try {
-      set({ items: await extensionList(), status: "ready" });
+      set({ ...(await read()), status: "ready" });
     } catch (e) {
       set({ status: "error" });
       toast.err(safeUiError(e));
@@ -81,7 +89,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   },
   reload: async () => {
     try {
-      set({ items: await extensionList() });
+      set(await read());
       storeBus.emit("extensions");
     } catch (e) { toast.err(safeUiError(e)); }
   },

@@ -32,6 +32,7 @@ export function FolderTabs() {
   const deleteFolder = useProfile((s) => s.deleteFolder);
   const setFolderSet = useExtensions((s) => s.setFolderSet);
   const reloadExtensions = useExtensions((s) => s.reload);
+  const extensions = useExtensions((s) => s.items);
   const folders = useFolders();
   const ctx = useContextMenu();
 
@@ -94,8 +95,14 @@ export function FolderTabs() {
             onContextMenu={(e) =>
               ctx.open(e, [
                 { label: t("folders.extensions"), onClick: () => setFolderSet(f) },
-                // Its set goes with it.
-                { label: t("folders.deleteFolder"), onClick: () => { void deleteFolder(f).then(reloadExtensions); }, danger: true },
+                {
+                  label: t("folders.deleteFolder"),
+                  onClick: () => {
+                    const set = extensions.filter((e) => e.folders.includes(f)).map((e) => e.name).join(", ");
+                    void deleteFolder(f, set && t("folders.setGoes", { names: set })).then(reloadExtensions);
+                  },
+                  danger: true,
+                },
               ])
             }
             onDragOver={(e) => {

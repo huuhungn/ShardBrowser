@@ -68,25 +68,35 @@ pub fn set_everywhere(id: &str, on: bool) -> Result<()> {
 /// Load it in every profile of a folder, or no longer. The profiles keep what
 /// they picked themselves.
 pub fn set_folder(id: &str, folder: &str, on: bool) -> Result<()> {
-    let folder = folder.trim();
     edit_sidecar(id, |side| {
         side.folders.retain(|f| f != folder);
-        if on && !folder.is_empty() {
+        if on && !folder.trim().is_empty() {
             side.folders.push(folder.to_string());
             side.folders.sort();
         }
     })
 }
 
-/// The set of a folder goes with it: to its `new` name, or away when that is empty.
-pub fn move_folder(old: &str, new: &str) -> Result<()> {
-    for id in library_ids()? {
-        if old != new && sidecar(&dir_for(&id)?).folders.iter().any(|f| f == old) {
-            set_folder(&id, new, true)?;
-            set_folder(&id, old, false)?;
-        }
+/// Give folder `new` the set of `old` too, before the profiles move there.
+pub fn share_folder(old: &str, new: &str) -> Result<()> {
+    for id in folder_set(old)? {
+        set_folder(&id, new, true)?;
     }
     Ok(())
+}
+
+/// The set of a folder goes with the folder.
+pub fn forget_folder(folder: &str) -> Result<()> {
+    for id in folder_set(folder)? {
+        set_folder(&id, folder, false)?;
+    }
+    Ok(())
+}
+
+fn folder_set(folder: &str) -> Result<Vec<String>> {
+    let mut ids = library_ids()?;
+    ids.retain(|id| dir_for(id).is_ok_and(|dir| sidecar(&dir).folders.iter().any(|f| f == folder)));
+    Ok(ids)
 }
 
 fn edit_sidecar(id: &str, edit: impl FnOnce(&mut Sidecar)) -> Result<()> {
@@ -683,18 +693,20 @@ mod tests {
         let id = super::import(&file).unwrap().id;
         let loads = |folder: &str| !super::launch_paths("any", folder, &[]).is_empty();
 
-        super::set_folder(&id, " Etsy ", true).unwrap();
+        super::set_folder(&id, "Etsy", true).unwrap();
         super::set_folder(&id, "Etsy", true).unwrap();
         assert_eq!(super::list().unwrap()[0].folders, ["Etsy"]);
-        assert!(loads("Etsy") && !loads("Amazon") && !loads(""));
+        assert!(loads("Etsy") && !loads("Etsy ") && !loads("Amazon") && !loads(""));
         // A profile without a folder is in no folder.
         super::set_folder(&id, " ", true).unwrap();
         assert!(!loads(""));
 
+        // An update that could not clean up leaves this behind.
+        std::fs::create_dir(super::dir_for(&id).unwrap().with_extension("old")).unwrap();
         // Nobody has to be in the folder for its set to follow.
         crate::profile::rename_folder("Etsy", "Etsy US").unwrap();
         assert!(loads("Etsy US") && !loads("Etsy"));
-        super::move_folder("Etsy US", "Etsy US").unwrap();
+        crate::profile::rename_folder("Etsy US", "Etsy US").unwrap();
         assert!(loads("Etsy US"));
         crate::profile::delete_folder("Etsy US", false).unwrap();
         assert!(!loads("Etsy US"));

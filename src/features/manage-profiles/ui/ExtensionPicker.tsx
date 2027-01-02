@@ -33,6 +33,8 @@ export function ExtensionPicker({
   );
   const everywhere = items.filter((e) => e.everywhere).map((e) => e.name);
   const byFolder = loadedBy(items, { folder, extensions: [] }).filter((e) => !e.everywhere).map((e) => e.name);
+  // Loaded whatever is picked here, for the reason the lines above give.
+  const loadedAnyway = (e: ExtensionEntry) => e.everywhere || e.folders.includes(folder);
   const shown = useMemo(() => {
     const needle = fold(q.trim());
     if (!needle) return items;
@@ -116,9 +118,13 @@ export function ExtensionPicker({
               <label
                 key={e.id}
                 title={e.description || e.name}
-                className="flex cursor-pointer items-center gap-2 rounded-6 px-1.5 py-1 hover:bg-bg-weak-50"
+                className="flex cursor-pointer items-center gap-2 rounded-6 px-1.5 py-1 hover:bg-bg-weak-50 has-[:disabled]:cursor-not-allowed"
               >
-                <Checkbox checked={value.includes(e.id)} onChange={() => toggle(e.id)} />
+                <Checkbox
+                  checked={value.includes(e.id) || loadedAnyway(e)}
+                  disabled={loadedAnyway(e)}
+                  onChange={() => toggle(e.id)}
+                />
                 <ExtensionIcon src={e.icon} name={e.name} small />
                 <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-sub-600">
                   {e.name}

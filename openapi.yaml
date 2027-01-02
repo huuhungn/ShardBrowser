@@ -957,7 +957,10 @@ paths:
     patch:
       tags: [Folders]
       summary: Rename a folder
-      description: Retags every profile in the folder. Returns the count.
+      description: |
+        Retags every profile in the folder. Returns the count. The extensions
+        set for the folder move to the new name; when a folder of that name
+        already exists, its profiles load both sets.
       parameters:
         - name: folder
           in: path
@@ -998,7 +1001,9 @@ paths:
       summary: Delete a folder
       description: |
         Deletes the folder tag. With `delete_profiles=true` the profiles in
-        it are deleted too; otherwise they're unfiled (moved to "All").
+        it are deleted too; otherwise they're unfiled (moved to "All"). The
+        extensions set for the folder are no longer loaded through it, also not
+        by a profile restored from the trash.
       parameters:
         - name: folder
           in: path

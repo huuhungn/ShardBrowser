@@ -25,6 +25,7 @@ export function BrowsersPage() {
   const init = useProfile((s) => s.init);
   const reload = useProfile((s) => s.reload);
   const initExtensions = useExtensions((s) => s.init);
+  const reloadExtensions = useExtensions((s) => s.reload);
   const startProcessPolling = useProfile((s) => s.startProcessPolling);
   const search = useProfile((s) => s.search);
   const setSearch = useProfile((s) => s.setSearch);
@@ -40,7 +41,11 @@ export function BrowsersPage() {
   // Poll real child-process status (anchors the uptime clock, refreshes totals).
   useEffect(() => startProcessPolling(), [startProcessPolling]);
   // Pick up profiles/proxies created via the automation API or MCP live.
-  useStoreChanged(() => { void reload(); void initExtensions(); });
+  useStoreChanged((kinds) => {
+    void reload();
+    // A renamed or deleted folder changes the sets, so "profiles" counts too.
+    if (kinds.has("extensions") || kinds.has("profiles")) void reloadExtensions();
+  });
 
   return (
     <section className="flex flex-col">

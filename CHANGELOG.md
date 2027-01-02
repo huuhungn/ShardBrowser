@@ -8,8 +8,8 @@
 - New: an extension can be loaded in every profile with one switch, or in the profiles picked in a
   dialog, by name or folder. A running profile is left as it is.
 - New: a folder of profiles can have a set of extensions (right-click the folder > Extensions of this
-  folder, or Folder sets on the Extensions page). Every profile in the folder loads the set, also the
-  ones you create or move there later. A renamed folder keeps its set.
+  folder, or Extensions by folder on the Extensions page). Every profile in the folder loads the set,
+  also the ones you create or move there later. A renamed folder keeps its set.
 - New: the list of profiles shows the icons of the extensions each profile loads, the Market marks its
   categories with icons, and an extension without an icon gets a coloured letter.
 - New: extensions from the Chrome Web Store have their signature checked, keep their real store id in

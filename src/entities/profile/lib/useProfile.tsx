@@ -155,7 +155,8 @@ export type ProfileStore = {
   setProfileFolder: (id: string, f: string) => Promise<void>;
   /** Adds `tag` to the selection, or removes it when every selected profile has it. */
   bulkToggleTag: (tag: string) => Promise<void>;
-  deleteFolder: (f: string) => Promise<void>;
+  /// `note` is what else goes with the folder, said before the person decides.
+  deleteFolder: (f: string, note?: string) => Promise<void>;
   createFromTemplate: (tplId: string) => Promise<void>;
 
   bulkLaunch: () => Promise<void>;
@@ -688,18 +689,20 @@ export const useProfile = create<ProfileStore>((set, get) => ({
     if (failures.length) toast.err(t("tag.couldNotTag", { n: failures.length, err: failures[0] }));
   },
 
-  deleteFolder: async (f) => {
+  deleteFolder: async (f, note) => {
     const count = get().profiles.filter((p) => p.folder === f).length;
     // Three outcomes: delete profiles, unfile, cancel.
     const choice = await confirmModal({
       title: t("profile.deleteFolderTitle", { f }),
-      message:
+      message: [
         count > 0
           ? t(count === 1 ? "profile.deleteFolderAskOne" : "profile.deleteFolderAskMany", {
               n: count,
               all: t("profile.all"),
             })
           : t("profile.deleteFolderEmpty", { f }),
+        note,
+      ].filter(Boolean).join(" "),
       buttons:
         count > 0
           ? [

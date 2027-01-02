@@ -98,8 +98,8 @@ pub fn main_window() -> Option<tauri::WebviewWindow> {
 /// profile/proxy created or removed through the automation API or MCP, which
 /// writes straight to disk without the React state ever knowing.  The view
 /// listens for `store-changed` and reloads, so the new items appear without an
-/// app restart.  `kind` ("profiles" | "proxies") is informational; the UI
-/// reloads both lists regardless.  No-op when headless (no window).
+/// app restart.  `kind` ("profiles", "proxies", "extensions"...) lets a page skip
+/// what it does not show.  No-op when headless (no window).
 pub fn notify_store_changed(kind: &str) {
     use tauri::Emitter;
     if let Some(w) = main_window() {
@@ -1088,13 +1088,13 @@ fn extension_delete(id: String) -> Result<(), String> {
 }
 
 /// Load an extension in every profile, or only where it is picked.
-#[tauri::command]
+#[tauri::command(async)]
 fn extension_set_everywhere(id: String, on: bool) -> Result<(), String> {
     extensions::set_everywhere(&id, on).map_err(|e| format!("{e:#}"))
 }
 
 /// Load an extension in every profile of a folder, or no longer.
-#[tauri::command]
+#[tauri::command(async)]
 fn extension_set_folder(id: String, folder: String, on: bool) -> Result<(), String> {
     extensions::set_folder(&id, &folder, on).map_err(|e| format!("{e:#}"))
 }

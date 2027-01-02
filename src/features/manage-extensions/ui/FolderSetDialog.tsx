@@ -15,9 +15,11 @@ export function FolderSetDialog() {
 
 function Dialog({ first }: { first: string }) {
   const t = useT();
-  const folders = useFolders();
   const profiles = useProfile((s) => s.profiles);
   const items = useExtensions((s) => s.items);
+  const status = useExtensions((s) => s.status);
+  // A set can outlive the last profile of its folder; it must stay possible to take off.
+  const folders = [...new Set([...useFolders(), ...items.flatMap((e) => e.folders)])];
   const setFolderSet = useExtensions((s) => s.setFolderSet);
   const saveFolders = useExtensions((s) => s.saveFolders);
 
@@ -32,7 +34,7 @@ function Dialog({ first }: { first: string }) {
     return items.filter((e) => fold(e.name).includes(needle));
   }, [items, q]);
   const empty = items.length === 0
-    ? t("extensions.none.title")
+    ? t(status === "ready" ? "extensions.none.title" : status === "error" ? "extensions.loadFailed" : "extensions.loading")
     : folder ? "" : t("extensions.folder.none");
 
   const save = async () => {
@@ -92,7 +94,7 @@ function Dialog({ first }: { first: string }) {
               <li key={e.id}>
                 <label className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-6 px-2 py-1 hover:bg-bg-weak-50 has-[:disabled]:cursor-not-allowed">
                   <Checkbox
-                    aria-label={e.name}
+                    aria-label={e.everywhere ? `${e.name}, ${t("extensions.assign.every")}` : e.name}
                     checked={e.everywhere || (changed[folder]?.[e.id] ?? e.folders.includes(folder))}
                     disabled={saving || e.everywhere}
                     onChange={(ev) => {

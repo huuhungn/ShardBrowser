@@ -58,9 +58,9 @@ test("every profile is one switch", async ({ page }) => {
   await expect(choose(page).getByRole("listitem")).toHaveCount(0);
 });
 
-test("a folder has a set of its own, which its later profiles load too", async ({ page }) => {
+test("a folder has a set of its own, shown in its rows and dropped with the folder", async ({ page }) => {
   await open(page, { __e2eExtensions: [entry("one", "Ad Block"), entry("two", "Shop Research", { everywhere: true })] });
-  await page.getByRole("button", { name: "Folder sets" }).click();
+  await page.getByRole("button", { name: "Extensions by folder" }).click();
   await expect(choose(page).getByRole("checkbox", { name: "Shop Research" })).toBeDisabled();
   await choose(page).getByRole("checkbox", { name: "Ad Block" }).check();
   await choose(page).getByRole("button", { name: "Save" }).click();
@@ -87,6 +87,7 @@ test("a folder has a set of its own, which its later profiles load too", async (
   await choose(page).getByRole("button", { name: "Cancel" }).click();
   await tab.click({ button: "right" });
   await page.getByText("Delete folder…").click();
+  await expect(choose(page)).toContainText("will no longer load through the folder: Ad Block.");
   await choose(page).getByRole("button", { name: "Keep profiles" }).click();
   await expect(page.getByRole("img", { name: "Loads: Ad Block, Shop Research" })).toHaveCount(0);
 });

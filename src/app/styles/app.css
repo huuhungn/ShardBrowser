@@ -234,7 +234,7 @@
   background: color-mix(in srgb, var(--tag) 20%, transparent);
 }
 :root[data-theme="light"] :is(.tag-chip, .ext-letter) {
-  color: color-mix(in srgb, var(--tag) 75%, black);
+  color: color-mix(in srgb, var(--tag) 60%, black);
   background: color-mix(in srgb, var(--tag) 14%, transparent);
 }
 .tag-chip-x {

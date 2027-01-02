@@ -21,7 +21,7 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
   const [every, setEvery] = useState(e.everywhere);
   // Only what was changed here, so a profile saved elsewhere meanwhile keeps its own.
   const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [whole, setWhole] = useState<readonly string[]>(e.folders);
+  const [folderChanged, setFolderChanged] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [q, setQ] = useState("");
   const [folder, setFolder] = useState("");
   const [saving, setSaving] = useState(false);
@@ -34,7 +34,8 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     return profiles.filter((p) => (!folder || p.folder === folder) && fold(p.name).includes(needle));
   }, [profiles, q, folder]);
 
-  const byFolder = (p: { folder: string }) => whole.includes(p.folder);
+  const whole = (f: string) => folderChanged.get(f) ?? e.folders.includes(f);
+  const byFolder = (p: { folder: string }) => whole(p.folder);
   const has = (id: string, own: string[]) => changed.get(id) ?? own.includes(e.id);
   const free = shown.filter((p) => !(p.id in running) && !byFolder(p));
   const allOn = free.length > 0 && free.every((p) => has(p.id, p.extensions));
@@ -50,8 +51,8 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     let why: unknown;
     if (every !== e.everywhere && !(await setEverywhere(e, every))) return setSaving(false);
     const moved = sets
-      .filter((f) => whole.includes(f) !== e.folders.includes(f))
-      .map((f) => ({ id: e.id, folder: f, on: whole.includes(f) }));
+      .filter((f) => whole(f) !== e.folders.includes(f))
+      .map((f) => ({ id: e.id, folder: f, on: whole(f) }));
     if (moved.length > 0 && !(await saveFolders(moved))) return setSaving(false);
     for (const p of profiles) {
       const on = changed.get(p.id);
@@ -109,11 +110,11 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
                     <Checkbox
                       key={f}
                       label={f}
-                      checked={whole.includes(f)}
+                      checked={whole(f)}
                       disabled={saving}
                       onChange={(ev) => {
                         const on = ev.target.checked;
-                        setWhole((w) => (on ? [...w, f] : w.filter((x) => x !== f)));
+                        setFolderChanged((m) => new Map(m).set(f, on));
                       }}
                     />
                   ))}
@@ -163,18 +164,19 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
               <ul className="m-0 flex max-h-64 list-none flex-col overflow-y-auto p-1 scrollbar">
                 {shown.map((p) => {
                   const busy = p.id in running;
+                  const why = byFolder(p) ? t("extensions.assign.byFolder", { f: p.folder }) : busy ? t("extensions.assign.running") : "";
                   return (
                     <li key={p.id} className="[contain-intrinsic-size:auto_32px] [content-visibility:auto]">
                       <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-6 px-2 py-1 hover:bg-bg-weak-50 has-[:disabled]:cursor-not-allowed">
                         <Checkbox
-                          aria-label={p.name}
+                          aria-label={why ? `${p.name}, ${why}` : p.name}
                           checked={byFolder(p) || has(p.id, p.extensions)}
-                          disabled={saving || busy || byFolder(p)}
+                          disabled={saving || why !== ""}
                           onChange={(ev) => set([p.id], ev.target.checked)}
                         />
                         <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-strong-950" title={p.name}>{p.name}</span>
                         <span className="max-w-[40%] truncate text-paragraph-xs text-text-sub-600">
-                          {byFolder(p) ? t("extensions.assign.byFolder", { f: p.folder }) : busy ? t("extensions.assign.running") : p.folder}
+                          {why || p.folder}
                         </span>
                       </label>
                     </li>
