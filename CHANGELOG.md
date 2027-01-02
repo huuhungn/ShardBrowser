@@ -10,6 +10,9 @@
 - New: a backup of a profile brings back both proxies.
 - Good to know: exported proxy lines do not say what goes first, and a launcher older than this
   version ignores it and connects to the second proxy directly.
+- Changed: the browser keeps drawing a window that others cover completely, so its picture in the Live
+  view no longer freezes, and its page is no longer told that it is hidden. A covered window takes a
+  little more CPU for that, about 5% of one core in a test with a simple page.
 - Changed: HTTP blocks of an automation leave the names of sites to a SOCKS5 proxy. They used to look
   them up on this computer.
 - Fixed: the Test button sent the login of an HTTPS proxy unencrypted. It now uses TLS, as the browser
