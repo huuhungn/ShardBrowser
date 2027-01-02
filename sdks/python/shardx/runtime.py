@@ -34,6 +34,13 @@ MANIFEST_URL = "https://raw.githubusercontent.com/huuhungn/ShardBrowser/main/run
 
 # Default cache: ~/Library/Application Support/shardx-sdk (mac),
 # %LOCALAPPDATA%\shardx-sdk (win), ~/.cache/shardx-sdk (linux).
+def say(text: str) -> None:
+    """Print a line with escapes for what stdout cannot write: on Windows a redirected one often knows
+    one alphabet only, and a folder name outside it must not stop a launch."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
+
 def _default_cache_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "shardx-sdk"

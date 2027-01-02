@@ -9,7 +9,7 @@ import argparse
 import sys
 from typing import Optional
 
-from .runtime import Runtime
+from .runtime import Runtime, say
 
 
 def _progress_printer():
@@ -42,7 +42,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.command == "install":
         runtime = Runtime(cache_dir=args.cache_dir, progress=_progress_printer())
         runtime.install(force=args.force)
-        print(f"engine {runtime.chromium_version} at {runtime.binary_path}")
+        say(f"engine {runtime.chromium_version} at {runtime.binary_path}")
     return 0
 
 
