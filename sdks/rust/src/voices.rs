@@ -99,6 +99,61 @@ mod tests {
         assert_eq!(sent["speech"]["voices"].as_array().unwrap().len(), 19);
     }
 
+    #[tokio::test]
+    #[ignore = "needs SHARDX_TEST_ENGINE, the chrome.exe of an installed engine"]
+    async fn a_page_sees_no_voice_of_this_computer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let engine = std::path::PathBuf::from(std::env::var("SHARDX_TEST_ENGINE").unwrap());
+        let root = std::env::temp_dir().join(format!("shardx-voices-{:x}", rand::random::<u64>()));
+        let cache = engine.ancestors().nth(2).unwrap().to_path_buf();
+        let runtime = crate::runtime::Runtime::new(Some(cache), Some(root.clone()), None).unwrap();
+        assert_eq!(runtime.binary_path(), engine);
+        runtime
+            .checked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // No voice list and no name: the engine showed the voices of this computer, and its cores.
+        let profile = crate::Profile::new(
+            json!({ "navigator": { "platform": "MacIntel", "hardware_concurrency": 7 }, "icu_locale": "en-US" }),
+            None,
+        );
+        let options = crate::browser::LaunchOptions {
+            headless: true,
+            extra_args: vec![url],
+            ..Default::default()
+        };
+        let mut session = crate::browser::Browser::new(std::sync::Arc::new(runtime))
+            .launch(profile, options)
+            .await
+            .unwrap();
+        let page = include_str!("../../test-data/voices.html");
+        let report = async {
+            loop {
+                let (mut c, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                // A connection opened ahead of need sends nothing: do not wait for it.
+                let read =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), c.read(&mut buf));
+                let Ok(Ok(n)) = read.await else { continue };
+                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let path = request.split(' ').nth(1).unwrap_or_default();
+                if path.starts_with("/seen/") {
+                    return path.to_string();
+                }
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = c.write_all(answer.as_bytes()).await;
+            }
+        };
+        let seen = tokio::time::timeout(std::time::Duration::from_secs(90), report).await;
+        let _ = session.stop().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(seen.expect("a report from the page"), "/seen/7/19/");
+    }
+
     #[test]
     fn a_phone_is_left_to_the_engine() {
         let phone = json!({ "client_hints": { "mobile": true } });

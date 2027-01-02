@@ -1,4 +1,5 @@
-# The release build runs the same window check. This runs it earlier, on the pull requests most likely to break it.
+# The release build runs the same window check. This runs it earlier, on the pull requests most likely to break it,
+# and once a new engine is on main: the launcher installs the one that runtime.json on main names.
 name: Real WebView2 check
 
 on:
@@ -13,8 +14,18 @@ on:
       - 'src-tauri/src/speech.rs'
       - 'src-tauri/src/proxy_auth_engine_tests.rs'
       - 'src-tauri/tests/locale_coherence_it.rs'
+      - 'sdks/*/src/browser.*'
+      - 'sdks/*/src/voices.*'
+      - 'sdks/python/shardx/browser.py'
+      - 'sdks/python/shardx/voices.py'
+      - 'sdks/*/test*/*voices*'
+      - 'sdks/test-data/**'
       - 'scripts/check-real-webview.mjs'
       - '.github/workflows/real-webview.yml'
+  push:
+    branches: [main]
+    paths: ['runtime.json']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -68,3 +79,15 @@ jobs:
           cargo test --lib engine_tests -- --ignored --nocapture --test-threads=1
           SHARDX_TEST_HEADED=1 cargo test --lib engine_tests::stop -- --ignored --nocapture --test-threads=1
           cargo test --test locale_coherence_it -- --nocapture --test-threads=1
+
+      # The SDKs carry their own copy of the launch code: a fix in the launcher alone left them leaking.
+      - name: Check the voices of the SDKs with the real engine
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          export SHARDX_TEST_ENGINE="$APPDATA\\shardx-launcher\\runtime\\ShardX-Windows\\chrome.exe"
+          npm ci --prefix sdks/node
+          npm run build --prefix sdks/node
+          node --test sdks/node/test/voices.test.mjs
+          python -m unittest discover -v -s sdks/python/tests -p test_voices.py
+          cargo test --manifest-path sdks/rust/Cargo.toml --lib voices -- --include-ignored --nocapture
