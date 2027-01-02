@@ -265,7 +265,7 @@ session whose snapshot gave it. Tools that only set something for the session
 - `start_profile(id, headless?)` → returns the CDP endpoint,
   `stop_profile(id)`, `list_running`
 - `list_proxies` (with the last test of each), `add_proxy`, `edit_proxy`,
-  `delete_proxy`
+  `delete_proxy`. `via` is the id of a stored proxy to go through first
 - `import_proxies(text, kind?)` → a pasted list in the formats of the paste
   dialog; returns the ids and the lines it left out
 - `test_proxy(id)` → whether it works, its speed and where it exits

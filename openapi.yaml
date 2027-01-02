@@ -1215,8 +1215,9 @@ paths:
       description: |
         Changes only the fields sent. Profiles bound to the proxy stay bound
         and use the new address or login from their next start. For a
-        proxy with a login, a new `host` or a change from `https` to another
-        type needs `username` and `password` in the same request. A new address or login drops the earlier test results.
+        proxy with a login, a new `host`, a new `via` or a change from `https` to another
+        type needs `username` and `password` in the same request. While proxies with a login go
+        through this one, its `host` cannot change and it cannot leave `https`. A new address or login drops the earlier test results.
       parameters:
         - name: id
           in: path
@@ -1234,7 +1235,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProxySummary" }
         "400":
-          description: An empty host, port 0, or a new host (or leaving https) without the login.
+          description: An empty host, port 0, a `via` that cannot be used, or a new host, a new via or leaving https without the login.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2303,6 +2304,11 @@ components:
         name: { type: string }
         country: { type: string }
         notes: { type: string }
+        via:
+          type: string
+          description: >-
+            Id of a stored proxy to go through first. Sites see this proxy, and only the first one sees
+            this computer. Two in a row at most; a chain carries no UDP.
 
     ProxySummary:
       type: object
@@ -2314,6 +2320,7 @@ components:
         host: { type: string }
         port: { type: integer }
         country: { type: string, description: Informational tag (e.g. "US"). }
+        via: { type: string, nullable: true, description: Id of the proxy it goes through first. }
         last_test:
           type: object
           nullable: true
@@ -2327,7 +2334,7 @@ components:
             failure_reason:
               type: string
               nullable: true
-              enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error]
+              enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error, first_proxy_failed]
             tested_at: { type: integer, description: Unix seconds. }
 
     EditProxyRequest:
@@ -2342,6 +2349,11 @@ components:
         name: { type: string }
         country: { type: string }
         notes: { type: string }
+        via:
+          type: string
+          description: >-
+            Id of a stored proxy to go through first. Sites see this proxy, and only the first one sees
+            this computer. Two in a row at most; a chain carries no UDP. Empty for none.
 
     ImportProxiesRequest:
       type: object
@@ -2362,7 +2374,7 @@ components:
         failure_reason:
           type: string
           nullable: true
-          enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error]
+          enum: [authentication_failed, timeout, dns_failed, unreachable, protocol_error, first_proxy_failed]
         attempts: { type: integer }
         tcp_ms: { type: integer, nullable: true }
         udp_ms: { type: integer, nullable: true }

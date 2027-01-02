@@ -40,8 +40,8 @@ Never through it, on purpose:
 - SOCKS5 proxies resolve names on the proxy side (`socks5h`), for the update
   check as well.
 - The setting fails closed. If a proxy is chosen but cannot be used (it was
-  deleted, the proxy list or `settings.json` cannot be read, or its host is not
-  a valid address), the Launcher's own requests are refused with "Launcher
+  deleted, it goes through another proxy first, the proxy list or
+  `settings.json` cannot be read, or its host is not a valid address), the Launcher's own requests are refused with "Launcher
   network proxy is unavailable" instead of going out directly, one line is
   logged, and Settings shows the problem. Pick another proxy or Direct and
   save to continue. Only "Direct" connects without a proxy.
