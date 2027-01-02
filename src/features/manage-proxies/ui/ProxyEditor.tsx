@@ -6,7 +6,7 @@ import { CSSelect } from "../../../shared/ui/CSSelect";
 import { toast } from "../../../shared/model/toast";
 import { psSignatures } from "../../../entities/proxyshard";
 import type { ProxyEntry } from "../../../entities/proxy";
-import { proxySave } from "../../../entities/proxy";
+import { proxySave, useProxy } from "../../../entities/proxy";
 import { psActive, psSignatureSet } from "../../../entities/proxyshard";
 import { useT } from "../../../shared/i18n";
 import { safeUiError } from "../../../shared/lib/utils";
@@ -19,6 +19,11 @@ export function ProxyEditor({ initial, onClose, onSaved }: {
 }) {
   const t = useT();
   const [p, setP] = useState<ProxyEntry>(initial);
+  const proxies = useProxy((s) => s.proxies);
+  const first = proxies.find((x) => x.id === p.via);
+  // Only two in a row: a proxy others go through first cannot go through another.
+  const behind = p.id ? proxies.filter((x) => x.via === p.id).length : 0;
+  const firsts = proxies.filter((x) => x.id === p.via || (x.id !== p.id && !x.via));
   // DC/ISP proxies imported from a ProxyShard order carry the order id in
   // notes — enables editing their p0f OS signature here.
   const orderId = useMemo(() => {
@@ -94,6 +99,29 @@ export function ProxyEditor({ initial, onClose, onSaved }: {
           <Field label={t("common.username")} value={p.username} onChange={(v: string) => setP({ ...p, username: v })} />
           <Field label={t("common.password")} value={p.password} onChange={(v: string) => setP({ ...p, password: v })} type="password" />
         </div>
+        <Select
+          label={t("proxy.viaLabel")}
+          size="small"
+          value={p.via ?? ""}
+          onChange={(v) => setP({ ...p, via: v || undefined })}
+          // A chain that is already set can always be taken off.
+          disabled={behind > 0 && !p.via}
+          isSearchable={firsts.length > 8}
+          searchPlaceholder={t("common.search")}
+          noResultsLabel={t("common.noResults")}
+          options={[
+            { value: "", label: t("proxy.viaNone") },
+            ...firsts.map((x) => ({
+              value: x.id,
+              label: x.name && x.name !== `${x.host}:${x.port}` ? `${x.name} (${x.host}:${x.port})` : `${x.host}:${x.port}`,
+            })),
+            ...(p.via && !first ? [{ value: p.via, label: t("proxy.viaDeleted") }] : []),
+          ]}
+          hint={behind > 0
+            ? t(behind === 1 ? "proxy.viaUsedOne" : "proxy.viaUsedMany", { n: behind })
+            : t("proxy.viaHint")}
+          error={p.via && !first ? t("proxy.viaDeletedHint") : undefined}
+        />
         {orderId && (
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">

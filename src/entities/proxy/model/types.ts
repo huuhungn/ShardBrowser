@@ -8,6 +8,8 @@ export type ProxyEntry = {
   password: string;
   country: string;
   notes: string;
+  /** Id of the stored proxy to go through first; absent or "" = none. */
+  via?: string;
 };
 
 export type ProxyTestStatus = "working" | "unstable" | "failed";
@@ -16,7 +18,9 @@ export type ProxyFailureReason =
   | "timeout"
   | "dns_failed"
   | "unreachable"
-  | "protocol_error";
+  | "protocol_error"
+  /** The proxy this one goes through failed, not this one. */
+  | "first_proxy_failed";
 
 export type ProxyTestSnapshot = {
   first_seen: string;

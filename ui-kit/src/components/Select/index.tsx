@@ -299,7 +299,7 @@ export default function Select({
           disabled && 'pointer-events-none bg-bg-weak-50 text-text-disabled-300',
         )}
       >
-        <span className={cn('flex min-w-0 items-center gap-2 text-paragraph-sm', selected ? 'text-text-strong-950' : 'text-text-soft-400')}>
+        <span className={cn('flex min-w-0 items-center gap-2 text-paragraph-sm', disabled ? 'text-text-disabled-300' : selected ? 'text-text-strong-950' : 'text-text-soft-400')}>
           {selected?.icon && <span className="flex size-5 shrink-0 items-center justify-center">{selected.icon}</span>}
           <span className="truncate">{selected ? selected.label : placeholder}</span>
         </span>
