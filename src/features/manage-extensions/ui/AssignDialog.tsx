@@ -2,42 +2,44 @@ import { useMemo, useState } from "react";
 import { Checkbox, DialogModal, Input, Switch, fold } from "@proxyshard/shardx-ui-kit";
 import { CSSelect } from "../../../shared/ui/CSSelect";
 import { ExtensionIcon, accessText, useExtensions, type ExtensionEntry } from "../../../entities/extension";
-import { useProfile } from "../../../entities/profile";
+import { useFolders, useProfile } from "../../../entities/profile";
 import { profileSetExtension } from "../../../entities/profile/model/api";
 import { SearchIcon } from "../../../shared/icons";
 import { toast } from "../../../shared/model/toast";
 import { useT } from "../../../shared/i18n";
 import { safeUiError } from "../../../shared/lib/utils";
 
-/** Which profiles load one extension: every one, or the ones ticked here. */
+/** Which profiles load one extension: every one, whole folders, or the ones ticked here. */
 export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () => void }) {
   const t = useT();
   const profiles = useProfile((s) => s.profiles);
   const running = useProfile((s) => s.running);
   const reloadProfiles = useProfile((s) => s.reload);
   const setEverywhere = useExtensions((s) => s.setEverywhere);
+  const saveFolders = useExtensions((s) => s.saveFolders);
 
   const [every, setEvery] = useState(e.everywhere);
   // Only what was changed here, so a profile saved elsewhere meanwhile keeps its own.
   const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [whole, setWhole] = useState<readonly string[]>(e.folders);
   const [q, setQ] = useState("");
   const [folder, setFolder] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const folders = useMemo(
-    () => [...new Set(profiles.map((p) => p.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
-    [profiles],
-  );
+  const folders = useFolders();
+  // A set can outlive the last profile of its folder; it must stay possible to take off.
+  const sets = [...new Set([...folders, ...e.folders])];
   const shown = useMemo(() => {
     const needle = fold(q.trim());
     return profiles.filter((p) => (!folder || p.folder === folder) && fold(p.name).includes(needle));
   }, [profiles, q, folder]);
 
+  const byFolder = (p: { folder: string }) => whole.includes(p.folder);
   const has = (id: string, own: string[]) => changed.get(id) ?? own.includes(e.id);
-  const free = shown.filter((p) => !(p.id in running));
+  const free = shown.filter((p) => !(p.id in running) && !byFolder(p));
   const allOn = free.length > 0 && free.every((p) => has(p.id, p.extensions));
   const someOn = free.some((p) => has(p.id, p.extensions));
-  const count = profiles.filter((p) => has(p.id, p.extensions)).length;
+  const count = profiles.filter((p) => byFolder(p) || has(p.id, p.extensions)).length;
 
   const set = (ids: string[], on: boolean) =>
     setChanged((m) => new Map([...m, ...ids.map((id) => [id, on] as const)]));
@@ -47,6 +49,10 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     let failed = 0;
     let why: unknown;
     if (every !== e.everywhere && !(await setEverywhere(e, every))) return setSaving(false);
+    const moved = sets
+      .filter((f) => whole.includes(f) !== e.folders.includes(f))
+      .map((f) => ({ id: e.id, folder: f, on: whole.includes(f) }));
+    if (moved.length > 0 && !(await saveFolders(moved))) return setSaving(false);
     for (const p of profiles) {
       const on = changed.get(p.id);
       if (on === undefined || on === p.extensions.includes(e.id)) continue;
@@ -71,7 +77,7 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
     <DialogModal
       open
       onClose={close}
-      icon={<ExtensionIcon src={e.icon} name={e.name} className="size-5 rounded-4" />}
+      icon={<ExtensionIcon src={e.icon} name={e.name} small className="size-5" />}
       title={t("extensions.assign.title", { name: e.name })}
       subtitle={t("extensions.assign.subtitle")}
       confirmLabel={saving ? t("common.saving") : t("common.save")}
@@ -95,6 +101,26 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
           <p className="m-0 text-paragraph-xs text-text-sub-600">{t("extensions.assign.noProfiles")}</p>
         ) : (
           <>
+            {sets.length > 0 && (
+              <div role="group" aria-label={t("extensions.assign.folders")} className="flex flex-col gap-1.5">
+                <span className="text-paragraph-xs text-text-strong-950">{t("extensions.assign.folders")}</span>
+                <div className="flex max-h-24 flex-wrap gap-x-4 gap-y-1.5 overflow-y-auto scrollbar">
+                  {sets.map((f) => (
+                    <Checkbox
+                      key={f}
+                      label={f}
+                      checked={whole.includes(f)}
+                      disabled={saving}
+                      onChange={(ev) => {
+                        const on = ev.target.checked;
+                        setWhole((w) => (on ? [...w, f] : w.filter((x) => x !== f)));
+                      }}
+                    />
+                  ))}
+                </div>
+                <p className="m-0 text-paragraph-xs text-text-sub-600">{t("extensions.assign.foldersHelp")}</p>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <Input
@@ -142,13 +168,13 @@ export function AssignDialog({ e, onClose }: { e: ExtensionEntry; onClose: () =>
                       <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-6 px-2 py-1 hover:bg-bg-weak-50 has-[:disabled]:cursor-not-allowed">
                         <Checkbox
                           aria-label={p.name}
-                          checked={has(p.id, p.extensions)}
-                          disabled={saving || busy}
+                          checked={byFolder(p) || has(p.id, p.extensions)}
+                          disabled={saving || busy || byFolder(p)}
                           onChange={(ev) => set([p.id], ev.target.checked)}
                         />
                         <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-strong-950" title={p.name}>{p.name}</span>
                         <span className="max-w-[40%] truncate text-paragraph-xs text-text-sub-600">
-                          {busy ? t("extensions.assign.running") : p.folder}
+                          {byFolder(p) ? t("extensions.assign.byFolder", { f: p.folder }) : busy ? t("extensions.assign.running") : p.folder}
                         </span>
                       </label>
                     </li>

@@ -35,6 +35,8 @@ pub struct ExtensionEntry {
     pub store_id: String,
     /// Loaded in every profile, whatever the profile itself picked.
     pub everywhere: bool,
+    /// Folders whose profiles all load it, the ones added later too.
+    pub folders: Vec<String>,
     pub access: manifest::Access,
 }
 
@@ -48,6 +50,7 @@ const SIDECAR: &str = ".library.json";
 struct Sidecar {
     store_id: String,
     everywhere: bool,
+    folders: Vec<String>,
 }
 
 fn sidecar(dir: &Path) -> Sidecar {
@@ -59,25 +62,56 @@ fn sidecar(dir: &Path) -> Sidecar {
 
 /// Load it in every profile, or only where it is picked.
 pub fn set_everywhere(id: &str, on: bool) -> Result<()> {
+    edit_sidecar(id, |side| side.everywhere = on)
+}
+
+/// Load it in every profile of a folder, or no longer. The profiles keep what
+/// they picked themselves.
+pub fn set_folder(id: &str, folder: &str, on: bool) -> Result<()> {
+    let folder = folder.trim();
+    edit_sidecar(id, |side| {
+        side.folders.retain(|f| f != folder);
+        if on && !folder.is_empty() {
+            side.folders.push(folder.to_string());
+            side.folders.sort();
+        }
+    })
+}
+
+/// The set of a folder goes with it: to its `new` name, or away when that is empty.
+pub fn move_folder(old: &str, new: &str) -> Result<()> {
+    for id in library_ids()? {
+        if old != new && sidecar(&dir_for(&id)?).folders.iter().any(|f| f == old) {
+            set_folder(&id, new, true)?;
+            set_folder(&id, old, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn edit_sidecar(id: &str, edit: impl FnOnce(&mut Sidecar)) -> Result<()> {
     refuse_while_moving()?;
     let dir = dir_for(id)?;
     if !dir.is_dir() {
         anyhow::bail!("{}", errcode::code("extensions.invalidId"));
     }
     let _lock = updates::library_lock();
-    let side = Sidecar {
-        everywhere: on,
-        ..sidecar(&dir)
-    };
+    let mut side = sidecar(&dir);
+    edit(&mut side);
     crate::profile::atomic_write(&dir.join(SIDECAR), serde_json::to_string(&side)?.as_bytes())
 }
 
-/// What a profile loads: its own picks, then what every profile loads. Kept by
-/// profile, so an update knows which browsers to wait for.
-pub fn launch_paths(profile_id: &str, picked: &[String]) -> Vec<PathBuf> {
+/// What a profile loads: its own picks, then what its folder and every profile
+/// load. Kept by profile, so an update knows which browsers to wait for.
+pub fn launch_paths(profile_id: &str, folder: &str, picked: &[String]) -> Vec<PathBuf> {
     let mut ids = picked.to_vec();
     let mut shared = library_ids().unwrap_or_default();
-    shared.retain(|id| dir_for(id).is_ok_and(|dir| sidecar(&dir).everywhere));
+    shared.retain(|id| {
+        dir_for(id).is_ok_and(|dir| {
+            let side = sidecar(&dir);
+            side.everywhere || side.folders.iter().any(|f| f == folder)
+        })
+    });
     shared.sort();
     ids.extend(shared);
     let mut seen = std::collections::HashSet::new();
@@ -177,6 +211,7 @@ fn read_entry(id: &str) -> Result<ExtensionEntry> {
         controls_proxy: asks_for_proxy(&manifest),
         store_id: side.store_id,
         everywhere: side.everywhere,
+        folders: side.folders,
         access: manifest::Access::of(&manifest),
     })
 }
@@ -339,7 +374,7 @@ fn install(fill: impl FnOnce(&Path) -> Result<Option<crx::Signed>>) -> Result<Ex
         // Written over whatever the package itself brought under these names.
         let side = Sidecar {
             store_id: signed.map(|s| s.id).unwrap_or_default(),
-            everywhere: false,
+            ..Default::default()
         };
         fs::write(dst.join(SIDECAR), serde_json::to_string(&side)?)?;
         let now = std::time::SystemTime::now()
@@ -603,7 +638,7 @@ mod tests {
             ),
             (
                 ".library.json",
-                br#"{"store_id": "claimed", "everywhere": true}"#.to_vec(),
+                br#"{"store_id": "claimed", "everywhere": true, "folders": ["Etsy"]}"#.to_vec(),
             ),
         ])
     }
@@ -619,11 +654,11 @@ mod tests {
         let (picked, shared, other) = (add("1"), add("2"), add("3"));
         assert_eq!(picked.name, "Shop helper");
         // What a package says of itself under the library's names does not count.
-        assert!(!picked.everywhere && picked.store_id.is_empty());
+        assert!(!picked.everywhere && picked.store_id.is_empty() && picked.folders.is_empty());
 
         let paths = |ids: &[&str]| -> Vec<String> {
             let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-            super::launch_paths("any", &ids)
+            super::launch_paths("any", "", &ids)
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
                 .collect()
@@ -638,6 +673,32 @@ mod tests {
         assert!(super::set_everywhere("nobody", true).is_err());
         super::delete(&other.id).unwrap();
         assert_eq!(super::list().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_folder_has_a_set_that_goes_with_its_name() {
+        let (dir, _config, _lifecycle) = library();
+        let file = dir.path().join("ext.zip");
+        std::fs::write(&file, packed("1", &[])).unwrap();
+        let id = super::import(&file).unwrap().id;
+        let loads = |folder: &str| !super::launch_paths("any", folder, &[]).is_empty();
+
+        super::set_folder(&id, " Etsy ", true).unwrap();
+        super::set_folder(&id, "Etsy", true).unwrap();
+        assert_eq!(super::list().unwrap()[0].folders, ["Etsy"]);
+        assert!(loads("Etsy") && !loads("Amazon") && !loads(""));
+        // A profile without a folder is in no folder.
+        super::set_folder(&id, " ", true).unwrap();
+        assert!(!loads(""));
+
+        // Nobody has to be in the folder for its set to follow.
+        crate::profile::rename_folder("Etsy", "Etsy US").unwrap();
+        assert!(loads("Etsy US") && !loads("Etsy"));
+        super::move_folder("Etsy US", "Etsy US").unwrap();
+        assert!(loads("Etsy US"));
+        crate::profile::delete_folder("Etsy US", false).unwrap();
+        assert!(!loads("Etsy US"));
+        assert!(super::set_folder("nobody", "Etsy", true).is_err());
     }
 
     #[test]

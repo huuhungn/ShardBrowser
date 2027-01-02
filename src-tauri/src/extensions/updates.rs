@@ -258,6 +258,7 @@ mod tests {
         };
         let one = add(package("1.0", &["storage"]));
         set_everywhere(&one.id, true).unwrap();
+        set_folder(&one.id, "Etsy", true).unwrap();
 
         let two = package("2.0", &["storage", "cookies"]);
         let signed = from_store(&two, &dev.id(), store.hash()).unwrap();
@@ -279,6 +280,7 @@ mod tests {
             (one.id.as_str(), "2.0")
         );
         assert!(now.everywhere);
+        assert_eq!(now.folders, ["Etsy"]);
         assert_eq!(now.store_id, dev.id());
         assert_eq!(now.added_at, one.added_at);
         // The same package again is no update.
@@ -316,7 +318,7 @@ mod tests {
         let one = install(|dst| unpack(&bytes, dst, None).map(|()| None)).unwrap();
         set_everywhere(&one.id, true).unwrap();
         let profile = "extension-in-use";
-        assert_eq!(launch_paths(profile, &[]).len(), 1);
+        assert_eq!(launch_paths(profile, "", &[]).len(), 1);
         set_everywhere(&one.id, false).unwrap();
         let tracker = crate::process::Tracker::shared();
         tracker.set_running_for_test(profile, true);

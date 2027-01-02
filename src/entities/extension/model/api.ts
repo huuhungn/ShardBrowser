@@ -11,6 +11,8 @@ export const extensionImportUrl = (url: string) =>
 export const extensionDelete = (id: string) => invoke("extension_delete", { id });
 export const extensionSetEverywhere = (id: string, on: boolean) =>
   invoke("extension_set_everywhere", { id, on });
+export const extensionSetFolder = (id: string, folder: string, on: boolean) =>
+  invoke("extension_set_folder", { id, folder, on });
 /** Newer versions of what came from the Web Store. */
 export const extensionUpdates = () => invoke<ExtensionUpdate[]>("extension_updates");
 /** Access the installed version does not have needs `accepted`, the version said yes to. */

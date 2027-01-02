@@ -6,7 +6,7 @@ import { AddIcon, FolderIcon, GlobeIcon } from "../../shared/icons";
 import { Field } from "../../shared/ui/Field";
 import { useExtensions } from "../../entities/extension";
 import { useProfile } from "../../entities/profile";
-import { AssignDialog, Library, Market } from "../../features/manage-extensions";
+import { AssignDialog, FolderSetDialog, Library, Market } from "../../features/manage-extensions";
 import { useT } from "../../shared/i18n";
 
 /** Add by address: a Web Store page, a bare id, or a .crx / .zip link. */
@@ -131,6 +131,7 @@ export function ExtensionsPage() {
       {tab === "market" ? <Market /> : <Library onBrowse={() => setTab("market")} />}
 
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
+      <FolderSetDialog />
       {assigned && <AssignDialog key={assigned.id} e={assigned} onClose={() => setAssigning(null)} />}
     </section>
   );

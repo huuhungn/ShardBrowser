@@ -50,6 +50,13 @@ import {
   FilterIcon as HugeFilterIcon,
   Cancel01Icon,
   WorkflowSquare10Icon,
+  AmazonIcon,
+  Briefcase01Icon,
+  DashboardSquare01Icon,
+  Megaphone01Icon,
+  PaintBoardIcon,
+  ShopifyIcon,
+  Store01Icon,
 } from "@hugeicons/core-free-icons";
 import type { ComponentProps } from "react";
 
@@ -111,6 +118,15 @@ export const RestoreIcon = make(ArchiveRestoreIcon);
 export const FilterIcon = make(HugeFilterIcon);
 export const CloseIcon = make(Cancel01Icon);
 export const PauseIcon = make(HugePauseIcon);
+
+/* ── Extension market categories ── */
+export const AppsIcon = make(DashboardSquare01Icon);
+export const StoreIcon = make(Store01Icon);
+export const AmazonMarkIcon = make(AmazonIcon);
+export const ShopifyMarkIcon = make(ShopifyIcon);
+export const AdsIcon = make(Megaphone01Icon);
+export const PaletteIcon = make(PaintBoardIcon);
+export const BriefcaseIcon = make(Briefcase01Icon);
 
 export function ShardLogo() {
   return (

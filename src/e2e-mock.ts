@@ -330,10 +330,12 @@ type E2EWindow = Window & {
   __e2eOpenLinks?: (string | null)[];
   __e2eStartedElsewhere?: string[];
   __e2eLiveViews?: Record<string, { state: string; stamp?: string; url?: string }>;
-  __e2eExtensions?: { id: string; name: string; store_id: string; version: string; everywhere: boolean }[];
+  __e2eExtensions?: { id: string; name: string; store_id: string; version: string; everywhere: boolean; folders?: string[] }[];
   /** Library id → what the store has; `asks_for` makes the update wait for a yes. */
   __e2eExtensionUpdates?: Record<string, { version: string; asks_for?: object }>;
   __e2eMarket?: { id: string; name: string }[];
+  /** Store icon address → data URL. */
+  __e2eMarketIcons?: Record<string, string>;
   __e2eLocationWarnings?: { profile_id: string; name: string; from: string; to: string }[];
 };
 
@@ -1082,11 +1084,24 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       return saved;
     }
     case "extension_list":
-      return [...((window as E2EWindow).__e2eExtensions ?? [])];
+      return ((window as E2EWindow).__e2eExtensions ?? []).map((e) => ({ ...e, folders: [...(e.folders ?? [])] }));
     case "extension_set_everywhere": {
       const { id, on } = payload as { id: string; on: boolean };
       for (const e of (window as E2EWindow).__e2eExtensions ?? []) if (e.id === id) e.everywhere = on;
       return null;
+    }
+    case "extension_set_folder": {
+      const { id, folder, on } = payload as { id: string; folder: string; on: boolean };
+      const e = (window as E2EWindow).__e2eExtensions!.find((x) => x.id === id)!;
+      e.folders = [...(e.folders ?? []).filter((f) => f !== folder), ...(on ? [folder] : [])];
+      return null;
+    }
+    case "folder_delete": {
+      const { folder } = payload as { folder: string };
+      for (const e of (window as E2EWindow).__e2eExtensions ?? []) e.folders = e.folders?.filter((f) => f !== folder);
+      const mine = profiles.filter((p) => p.folder === folder);
+      for (const p of mine) p.folder = "";
+      return mine.length;
     }
     case "extension_delete": {
       const w = window as E2EWindow;
@@ -1110,7 +1125,7 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       if (!(window as E2EWindow).__e2eMarket) throw new Error("[[shardx:extensions.marketUnreadable]]");
       return (window as E2EWindow).__e2eMarket;
     case "extension_market_icons":
-      return {};
+      return (window as E2EWindow).__e2eMarketIcons ?? {};
     case "extension_import_url": {
       const { url } = payload as { url: string };
       const found = (window as E2EWindow).__e2eMarket?.find((m) => m.id === url);

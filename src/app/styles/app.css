@@ -204,6 +204,7 @@
 /* Profile tag chips and color swatches. data-color is a palette id from
    entities/tag (TAG_COLORS); each picks one hue, mixed for the theme. */
 .tag-chip,
+.ext-letter,
 .tag-swatch {
   --tag: #8b90a0;
 }
@@ -226,10 +227,13 @@
   line-height: 16px;
   font-weight: 600;
   white-space: nowrap;
+}
+.tag-chip,
+.ext-letter {
   color: color-mix(in srgb, var(--tag) 70%, white);
   background: color-mix(in srgb, var(--tag) 20%, transparent);
 }
-:root[data-theme="light"] .tag-chip {
+:root[data-theme="light"] :is(.tag-chip, .ext-letter) {
   color: color-mix(in srgb, var(--tag) 75%, black);
   background: color-mix(in srgb, var(--tag) 14%, transparent);
 }

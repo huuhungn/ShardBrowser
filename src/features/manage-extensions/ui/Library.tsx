@@ -2,9 +2,9 @@ import { useMemo } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Switch, fold } from "@proxyshard/shardx-ui-kit";
 import { EmptyState } from "../../../shared/ui/EmptyState";
-import { DeleteIcon, NavExtensionsIcon, RefreshIcon } from "../../../shared/icons";
+import { DeleteIcon, FolderIcon, NavExtensionsIcon, RefreshIcon } from "../../../shared/icons";
 import {
-  ExtensionIcon, accessText, storePage, useExtensions, type ExtensionEntry,
+  ExtensionIcon, accessText, loadedBy, storePage, useExtensions, type ExtensionEntry,
 } from "../../../entities/extension";
 import { useProfile } from "../../../entities/profile";
 import { fmtBytes } from "../../../shared/lib/utils";
@@ -61,6 +61,12 @@ function Card({ e, used }: { e: ExtensionEntry; used: number }) {
           {t("extensions.controlsProxy")}
         </p>
       )}
+      {e.folders.length > 0 && !e.everywhere && (
+        <p className="m-0 flex items-center gap-1.5 text-paragraph-xs text-text-sub-600" title={e.folders.join(", ")}>
+          <FolderIcon className="size-3.5 flex-none" />
+          <span className="truncate">{t("extensions.inFolders", { names: e.folders.join(", ") })}</span>
+        </p>
+      )}
       {newer && (
         <Button
           variant="primary" mode="lighter" size="xsmall" isLoading={updating === e.id} disabled={updating !== null}
@@ -103,6 +109,7 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
   const checking = useExtensions((s) => s.checking);
   const checkUpdates = useExtensions((s) => s.checkUpdates);
   const updateAll = useExtensions((s) => s.updateAll);
+  const setFolderSet = useExtensions((s) => s.setFolderSet);
   const profiles = useProfile((s) => s.profiles);
 
   const shown = useMemo(() => {
@@ -111,9 +118,9 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
   }, [items, search]);
   const used = useMemo(() => {
     const n: Record<string, number> = {};
-    for (const p of profiles) for (const id of p.extensions) n[id] = (n[id] ?? 0) + 1;
+    for (const p of profiles) for (const e of loadedBy(items, p)) n[e.id] = (n[e.id] ?? 0) + 1;
     return n;
-  }, [profiles]);
+  }, [items, profiles]);
   const waiting = Object.keys(updates).length;
 
   if (shown.length === 0) {
@@ -131,12 +138,19 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
   }
   return (
     <>
-      {items.some((e) => e.store_id) && (
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <p role="status" className="m-0 text-paragraph-xs text-text-sub-600">
-            {checking ? t("extensions.checking") : waiting > 0 ? t("extensions.updatesWaiting", { n: waiting }) : ""}
-          </p>
-          <div className="flex flex-none items-center gap-2">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p role="status" className="m-0 text-paragraph-xs text-text-sub-600">
+          {checking ? t("extensions.checking") : waiting > 0 ? t("extensions.updatesWaiting", { n: waiting }) : ""}
+        </p>
+        <div className="flex flex-none items-center gap-2">
+          <Button
+            variant="neutral" mode="stroke" size="xsmall"
+            leftIcon={<FolderIcon className="size-4" />}
+            onClick={() => setFolderSet("")}
+          >
+            {t("extensions.folder.open")}
+          </Button>
+          {items.some((e) => e.store_id) && (
             <Button
               variant="neutral" mode="stroke" size="xsmall" disabled={checking || updating}
               leftIcon={<RefreshIcon className="size-4" />}
@@ -144,14 +158,14 @@ export function Library({ onBrowse }: { onBrowse: () => void }) {
             >
               {t("extensions.checkUpdates")}
             </Button>
-            {waiting > 0 && (
-              <Button variant="primary" mode="stroke" size="xsmall" isLoading={updating} disabled={updating} onClick={() => { void updateAll(); }}>
-                {t("extensions.updateAll")}
-              </Button>
-            )}
-          </div>
+          )}
+          {waiting > 0 && (
+            <Button variant="primary" mode="stroke" size="xsmall" isLoading={updating} disabled={updating} onClick={() => { void updateAll(); }}>
+              {t("extensions.updateAll")}
+            </Button>
+          )}
         </div>
-      )}
+      </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-2.5 pb-6">
         {shown.map((e) => <Card key={e.id} e={e} used={used[e.id] ?? 0} />)}
       </div>

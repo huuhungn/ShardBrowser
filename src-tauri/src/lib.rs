@@ -1050,7 +1050,8 @@ fn trash_empty() -> Result<usize, String> {
 
 // ---- Extensions ----
 
-#[tauri::command]
+// Off the main thread: it reads every extension, and the first page asks for it.
+#[tauri::command(async)]
 fn extension_list() -> Result<Vec<extensions::ExtensionEntry>, String> {
     extensions::list().map_err(|e| e.to_string())
 }
@@ -1090,6 +1091,12 @@ fn extension_delete(id: String) -> Result<(), String> {
 #[tauri::command]
 fn extension_set_everywhere(id: String, on: bool) -> Result<(), String> {
     extensions::set_everywhere(&id, on).map_err(|e| format!("{e:#}"))
+}
+
+/// Load an extension in every profile of a folder, or no longer.
+#[tauri::command]
+fn extension_set_folder(id: String, folder: String, on: bool) -> Result<(), String> {
+    extensions::set_folder(&id, &folder, on).map_err(|e| format!("{e:#}"))
 }
 
 /// Newer versions the Web Store has of what came from it.
@@ -2707,6 +2714,7 @@ pub fn run() {
             trash_empty,
             extension_list,
             extension_set_everywhere,
+            extension_set_folder,
             extension_updates,
             extension_update,
             extension_market_search,

@@ -1671,6 +1671,7 @@ fn extension_json(e: &crate::extensions::ExtensionEntry, with_icon: bool) -> Val
         "added_at": e.added_at,
         "store_id": e.store_id,
         "everywhere": e.everywhere,
+        "folders": e.folders,
         "access": e.access,
         // Data URLs run to hundreds of kilobytes each; a listing of thirty
         // extensions is not the place for them.

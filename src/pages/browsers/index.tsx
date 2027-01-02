@@ -3,6 +3,7 @@ import { Button, SegmentControl } from "@proxyshard/shardx-ui-kit";
 import { Topbar } from "../../shared/ui/Topbar";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { HOST_OS } from "../../shared/lib/utils";
+import { useExtensions } from "../../entities/extension";
 import { useProfile } from "../../entities/profile";
 import { BrowsersMetrics } from "../../widgets/ProfileTable/BrowsersMetrics";
 import { FolderTabs } from "../../widgets/ProfileTable/FolderTabs";
@@ -17,11 +18,13 @@ import {
   ProfileCopies,
   TwoFactor,
 } from "../../features/manage-profiles";
+import { FolderSetDialog } from "../../features/manage-extensions";
 import { useT } from "../../shared/i18n";
 
 export function BrowsersPage() {
   const init = useProfile((s) => s.init);
   const reload = useProfile((s) => s.reload);
+  const initExtensions = useExtensions((s) => s.init);
   const startProcessPolling = useProfile((s) => s.startProcessPolling);
   const search = useProfile((s) => s.search);
   const setSearch = useProfile((s) => s.setSearch);
@@ -32,10 +35,12 @@ export function BrowsersPage() {
   const [view, setView] = useState<"list" | "live">("list");
 
   useEffect(() => { init(); }, [init]);
+  // The rows show the icons of what each profile loads.
+  useEffect(() => { void initExtensions(); }, [initExtensions]);
   // Poll real child-process status (anchors the uptime clock, refreshes totals).
   useEffect(() => startProcessPolling(), [startProcessPolling]);
   // Pick up profiles/proxies created via the automation API or MCP live.
-  useStoreChanged(reload);
+  useStoreChanged(() => { void reload(); void initExtensions(); });
 
   return (
     <section className="flex flex-col">
@@ -90,6 +95,7 @@ export function BrowsersPage() {
         ? <LiveWall onShowList={() => setView("list")} />
         : <ProfileTable />)}
 
+      <FolderSetDialog />
       <ProfileTemplatePicker />
       <ProfileFolderModal />
       <ProfileQuickEdit />

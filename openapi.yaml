@@ -2023,6 +2023,10 @@ components:
         everywhere:
           type: boolean
           description: Loaded in every profile, whatever the profile lists.
+        folders:
+          type: array
+          description: Loaded in every profile of these folders, whatever the profile lists.
+          items: { type: string }
         access:
           type: object
           description: What its manifest lets it do.

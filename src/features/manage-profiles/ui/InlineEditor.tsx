@@ -32,13 +32,14 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 }
 
 export function InlineEditor({
-  draft, setDraft, proxies, fingerprints, onSave, onCancel, error, lastLaunch,
+  draft, setDraft, proxies, fingerprints, onSave, onCancel, error, lastLaunch, folder,
 }: {
   draft: ProfileForm;
   setDraft: (f: ProfileForm) => void;
   proxies: ProxyEntry[];
   /// What the profile's last launch resolved; absent before its first launch.
   lastLaunch?: LastLaunch | null;
+  folder: string;
   fingerprints: FingerprintEntry[];
   onSave: () => void;
   /// Save rejection to show inline; the toast alone is too easy to miss.
@@ -396,6 +397,7 @@ export function InlineEditor({
             <SectionHeading>{t("profile.extensions")}</SectionHeading>
           </div>
           <ExtensionPicker
+            folder={folder}
             value={f.extensions}
             onChange={(v) => u("extensions", v)}
           />

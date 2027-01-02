@@ -1229,6 +1229,7 @@ pub fn rename_folder(old: &str, new: &str) -> Result<usize> {
             )
         })?;
     }
+    crate::extensions::move_folder(old, new)?;
     Ok(total)
 }
 
@@ -1276,6 +1277,7 @@ pub fn delete_folder(name: &str, delete_profiles: bool) -> Result<usize> {
             )
         })?;
     }
+    crate::extensions::move_folder(name, "")?;
     Ok(total)
 }
 
