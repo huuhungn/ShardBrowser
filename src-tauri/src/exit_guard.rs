@@ -552,6 +552,7 @@ mod tests {
             password: "pw".into(),
             country: String::new(),
             notes: String::new(),
+            via: String::new(),
         }
     }
 

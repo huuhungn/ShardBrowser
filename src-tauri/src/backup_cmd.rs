@@ -31,6 +31,9 @@ struct Record {
     profile: profile::StoredProfile,
     /// The proxy it is bound to, with its login.
     proxy: Option<proxy::ProxyEntry>,
+    /// The proxy that one is reached through, with its login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<proxy::ProxyEntry>,
 }
 
 pub(crate) fn record_of(profile_id: &str) -> AnyResult<Zeroizing<String>> {
@@ -39,7 +42,14 @@ pub(crate) fn record_of(profile_id: &str) -> AnyResult<Zeroizing<String>> {
         Some(id) => proxy::get(id)?,
         None => None,
     };
-    let record = Record { profile, proxy };
+    // One that is gone is no reason to have no backup: the restored proxy keeps
+    // the mark, and is refused the same way here and there.
+    let via = proxy.as_ref().and_then(|p| proxy::first_hop(p).ok()?);
+    let record = Record {
+        profile,
+        proxy,
+        via,
+    };
     Ok(Zeroizing::new(serde_json::to_string(&record)?))
 }
 
@@ -170,23 +180,34 @@ pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
     // Keeps the data folder from being moved meanwhile.
     let _claim = profile::begin_profile_backup(&id)?;
     let udd = store::user_data_root()?.join(&id);
-    let mut added = None;
+    let mut added = Vec::new();
     let made = (|| {
         let record = shardx_core::backup_file::restore(src, &udd, passphrase)?
             .record
             .ok_or_else(|| anyhow!(errcode::code("profile.backupWithoutProfile")))?;
-        let Record { mut profile, proxy } = serde_json::from_str(&record.0)?;
+        let Record {
+            mut profile,
+            proxy,
+            via,
+        } = serde_json::from_str(&record.0)?;
         let _names =
             profile::begin_profile_creation(&errcode::code("profile.actionRestoreFromBackup"))?;
         if let Some(mut entry) = proxy {
             // Its id may be another proxy's here.
             entry.id.clear();
             let had = proxy::list()?;
-            let id = proxy::upsert_dedup(entry)?.id;
-            if !had.iter().any(|p| p.id == id) {
-                added = Some(id.clone());
+            let mut add = |entry| -> AnyResult<String> {
+                let id = proxy::upsert_dedup(entry)?.id;
+                if !had.iter().any(|p| p.id == id) {
+                    added.push(id.clone());
+                }
+                Ok(id)
+            };
+            if let Some(mut first) = via {
+                first.id.clear();
+                entry.via = add(first)?;
             }
-            profile.meta.proxy_id = Some(id);
+            profile.meta.proxy_id = Some(add(entry)?);
         }
         profile::save_restored(profile, &id)
     })();
@@ -194,7 +215,7 @@ pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
         if let Err(e) = profile::remove_dir_settling(&udd) {
             eprintln!("[launcher] {} not removed: {e}", udd.display());
         }
-        if let Some(id) = added {
+        for id in added {
             let _ = proxy::delete(&id);
         }
     }

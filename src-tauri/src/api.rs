@@ -1455,6 +1455,8 @@ struct AddProxyReq {
     name: Option<String>,
     country: Option<String>,
     notes: Option<String>,
+    /// Id of the stored proxy to go through first.
+    via: Option<String>,
 }
 
 /// Add proxy (deduped by endpoint); returns summary.
@@ -1486,6 +1488,7 @@ async fn add_proxy(Json(body): Json<AddProxyReq>) -> ApiResult {
             password: body.password.clone().unwrap_or_default(),
             country: String::new(),
             notes: String::new(),
+            via: String::new(),
         }
     };
     // metadata overrides (applied to parsed entries too).
@@ -1498,10 +1501,24 @@ async fn add_proxy(Json(body): Json<AddProxyReq>) -> ApiResult {
     if let Some(nt) = body.notes {
         entry.notes = nt;
     }
-    let stored = crate::proxy::upsert_dedup(entry)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    entry.via = body.via.unwrap_or_default();
+    let stored = crate::proxy::upsert_dedup(entry).map_err(proxy_not_saved)?;
     crate::notify_store_changed("proxies");
     Ok(Json(proxy_summary(&stored)))
+}
+
+/// A `via` that cannot be used is the caller's mistake, not this launcher's.
+fn proxy_not_saved(e: anyhow::Error) -> ApiError {
+    let text = e.to_string();
+    let bad_via = ["proxy.viaSelf", "proxy.viaMissing", "proxy.viaNested"]
+        .iter()
+        .any(|code| crate::errcode::has_code(&text, code));
+    let status = if bad_via {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    err(status, text)
 }
 
 /// A stored proxy as this API shows it: never its login.
@@ -1513,6 +1530,7 @@ fn proxy_summary(p: &crate::proxy::ProxyEntry) -> Value {
         "host": p.host,
         "port": p.port,
         "country": p.country,
+        "via": (!p.via.is_empty()).then_some(&p.via),
     })
 }
 
@@ -1527,6 +1545,8 @@ struct EditProxyReq {
     name: Option<String>,
     country: Option<String>,
     notes: Option<String>,
+    /// Id of the stored proxy to go through first; empty for none.
+    via: Option<String>,
 }
 
 /// Edit proxy; only provided fields change. Profiles bound to it stay bound.
@@ -1537,17 +1557,33 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
             "`host` and `port` cannot be empty",
         ));
     }
+    let https = crate::proxy::ProxyKind::Https;
+    let has_login = |p: &crate::proxy::ProxyEntry| !p.username.is_empty() || !p.password.is_empty();
+    // The logins of the proxies behind this one pass through it.
+    let carries_logins = crate::proxy::list()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .iter()
+        .any(|p| p.via == id && p.kind != https && has_login(p));
+    let mut carrier_moved = false;
     let mut login_needed = false;
     let edited = crate::proxy::edit(&id, |p| {
         // This API never shows a stored login, so it must not send one to a
         // host of the caller's choice either, nor in the clear when it was
         // encrypted. Another port of the same host is how providers rotate.
         let host = body.host.map(|h| h.trim().to_owned());
-        let https = crate::proxy::ProxyKind::Https;
-        let moved = host.as_ref().is_some_and(|h| *h != p.host)
-            || (p.kind == https && body.kind.as_ref().is_some_and(|k| *k != https));
-        let has_login = !p.username.is_empty() || !p.password.is_empty();
-        if moved && has_login && (body.username.is_none() || body.password.is_none()) {
+        let new_host = host.as_ref().is_some_and(|h| *h != p.host);
+        if new_host && carries_logins {
+            carrier_moved = true;
+            return;
+        }
+        // A first proxy reads the login of any proxy behind it but an https one.
+        let stays_https = body.kind.as_ref().unwrap_or(&p.kind) == &https;
+        let new_first = body
+            .via
+            .as_ref()
+            .is_some_and(|via| !via.is_empty() && *via != p.via);
+        let moved = new_host || (!stays_https && (p.kind == https || new_first));
+        if moved && has_login(p) && (body.username.is_none() || body.password.is_none()) {
             login_needed = true;
             return;
         }
@@ -1562,6 +1598,7 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
         set(&mut p.host, host);
         set(&mut p.username, body.username);
         set(&mut p.password, body.password);
+        set(&mut p.via, body.via);
         set(&mut p.name, body.name);
         if !p.same_connection(&before) {
             // The next test fills it in again.
@@ -1570,12 +1607,18 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
         set(&mut p.country, body.country);
         set(&mut p.notes, body.notes);
     })
-    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(proxy_not_saved)?
     .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("no such proxy: {id}")))?;
     if login_needed {
         return Err(err(
             StatusCode::BAD_REQUEST,
-            "a new `host`, or leaving https, needs `username` and `password` too: the stored login is not sent there",
+            "a new `host`, leaving https, or a new `via` needs `username` and `password` too: the stored login is not sent there",
+        ));
+    }
+    if carrier_moved {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "other proxies go through this one, and a new `host` would be sent their logins: set their `via` to \"\" first",
         ));
     }
     crate::notify_store_changed("proxies");
@@ -1617,7 +1660,7 @@ async fn import_proxies(Json(body): Json<ImportProxiesReq>) -> ApiResult {
     let proxies: Vec<Value> = crate::proxy::list()
         .map_err(internal)?
         .iter()
-        .filter(|stored| parsed.iter().any(|p| p.same_connection(stored)))
+        .filter(|stored| parsed.iter().any(|p| p.served_by(stored)))
         .map(proxy_summary)
         .collect();
     crate::notify_store_changed("proxies");
@@ -3162,6 +3205,43 @@ mod clone_and_proxy_endpoint_tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = send(authed("POST", "/proxies/gone/test", &token, json!({}))).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_chain_is_set_over_the_api_and_sends_no_stored_login_elsewhere() {
+        let (_store, token, _lock) = scratch_store();
+        let add = |body: Value| send(authed("POST", "/proxies", &token, body));
+        let edit = |id: &Value, body: Value| {
+            let path = format!("/proxies/{}", id.as_str().unwrap());
+            send(authed("PATCH", &path, &token, body))
+        };
+        let (_, first) = add(json!({ "proxy": "http://first.example:8080" })).await;
+        assert_eq!(first["via"], Value::Null);
+        let line = "http://user:pass@second.example:8080";
+        let (status, second) = add(json!({ "proxy": line, "via": first["id"] })).await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_eq!(second["via"], first["id"]);
+
+        // The second login would pass through a host the caller picked.
+        let (status, body) = edit(&first["id"], json!({ "host": "evil.example" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, body) = edit(&first["id"], json!({ "port": 8081 })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, third) = add(json!({ "proxy": "http://third.example:8080" })).await;
+        let (status, body) = edit(&second["id"], json!({ "via": third["id"] })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let login = json!({ "via": third["id"], "username": "user", "password": "pass" });
+        let (status, body) = edit(&second["id"], login).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["via"], third["id"]);
+
+        for via in [&json!("gone"), &second["id"], &third["id"]] {
+            let (status, body) = edit(&third["id"], json!({ "via": via })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        }
+        let (status, body) = edit(&second["id"], json!({ "via": "" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["via"], Value::Null);
     }
 
     #[tokio::test]

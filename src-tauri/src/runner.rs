@@ -1257,7 +1257,7 @@ async fn perform(
         }
 
         "httpOpen" => {
-            crate::http_session::open(profile_id)?;
+            crate::http_session::open(profile_id).await?;
             state.http_open = true;
             Ok(())
         }

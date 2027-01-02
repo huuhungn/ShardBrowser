@@ -5,6 +5,8 @@
 //! With SHARDX_TEST_HEADED set, the Stop and Cancel test opens windows.
 //! Credentials are generated per run and assertions report only counters.
 
+use crate::proxy::{self, ProxyKind};
+use crate::proxy_relay::tests::forwarding_proxy;
 use crate::{cdp, launch, process::Tracker, settings, store};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::json;
@@ -102,10 +104,14 @@ async fn serve(expected: Option<String>, counts: Arc<Counts>) -> (u16, ListenerT
 const NAV_ATTEMPTS: usize = 3;
 
 async fn navigate_and_read(id: &str, target: u16, body: &str) -> anyhow::Result<bool> {
+    load_and_read(id, &format!("127.0.0.1:{target}"), body).await
+}
+
+async fn load_and_read(id: &str, host: &str, body: &str) -> anyhow::Result<bool> {
     let navigation = cdp::page_call(
         id,
         "Page.navigate",
-        json!({ "url": format!("http://127.0.0.1:{target}/issue100-target") }),
+        json!({ "url": format!("http://{host}/issue100-target") }),
     )
     .await?;
     if navigation.get("errorText").is_some() {
@@ -505,6 +511,171 @@ fn a_page_learns_neither_the_real_address_nor_the_real_clock() {
             address_shows_without_a_proxy().await.unwrap();
             for webrtc in ["auto", "tcp_only", "block"] {
                 leak_case(webrtc).await.unwrap();
+            }
+        },
+    );
+}
+
+/// The names the engine looked up itself, from its network log; `seen` is a
+/// name the log must hold somewhere, or it proves nothing.
+fn names_looked_up(log: &std::path::Path, seen: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(log).unwrap();
+    assert!(text.contains(seen), "the network log misses the page");
+    let mut lines = text.lines();
+    let constants = lines.next().unwrap().trim_end_matches(',');
+    let constants: serde_json::Value = serde_json::from_str(&format!("{constants}}}")).unwrap();
+    let resolver: Vec<i64> = constants["constants"]["logEventTypes"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name.starts_with("HOST_RESOLVER"))
+        .filter_map(|(_, number)| number.as_i64())
+        .collect();
+    assert!(!resolver.is_empty());
+    lines
+        .filter_map(|line| serde_json::from_str(line.trim_end_matches(',')).ok())
+        .filter(|event: &serde_json::Value| {
+            event["type"]
+                .as_i64()
+                .is_some_and(|t| resolver.contains(&t))
+        })
+        .filter_map(|event| Some(event["params"]["host"].as_str()?.to_string()))
+        .collect()
+}
+
+/// A profile behind two proxies: the page loads through both, and when one of
+/// them dies nothing goes around it: no connection, no lookup, no UDP.
+async fn chain_case(
+    first_kind: ProxyKind,
+    second_kind: ProxyKind,
+    first_dies: bool,
+) -> anyhow::Result<()> {
+    let label = format!("{first_kind:?} then {second_kind:?}, first_dies={first_dies}");
+    let counts = Arc::new(Counts::default());
+    let (second, stuns, second_task) = if second_kind == ProxyKind::Socks5 {
+        serve_socks5().await
+    } else {
+        let login = STANDARD.encode("user:pass");
+        let (port, task) = serve(Some(format!("Basic {login}")), counts.clone()).await;
+        (port, Arc::default(), task)
+    };
+    let (first, hops, first_task) = forwarding_proxy(first_kind.clone(), second).await;
+    let (canary, _direct) = serve(None, counts.clone()).await;
+    let stored = |kind: ProxyKind, host: &str, port: u16, login: bool, via: &str| {
+        proxy::upsert(serde_json::from_value(json!({
+            "name": host, "kind": kind, "host": host, "port": port, "via": via,
+            "username": if login { "user" } else { "" },
+            "password": if login { "pass" } else { "" },
+        }))?)
+    };
+    let first = stored(first_kind, "127.0.0.1", first, true, "")?;
+    // Only the first proxy knows this name, and the engine only knows the relay.
+    let login = second_kind == ProxyKind::Http;
+    let second = stored(second_kind, "second.invalid", 4321, login, &first.id)?;
+    let id = format!("chain-{}", uuid::Uuid::new_v4().simple());
+    let site = format!("{id}.example.com");
+    let profile = json!({
+        "name": "Isolated chain check", "webrtc": "auto", "timezone": "America/New_York",
+        "_meta": { "id": id, "temporary": true, "proxy_id": second.id }
+    });
+    std::fs::write(
+        store::profiles_dir()?.join(format!("{id}.json")),
+        serde_json::to_vec(&profile)?,
+    )?;
+    let outcome = launch::launch_profile(&id, true, true, false).await?;
+    let result: anyhow::Result<_> = async {
+        let ws = outcome
+            .cdp
+            .as_ref()
+            .map(|c| c.web_socket_debugger_url.clone())
+            .ok_or_else(|| anyhow::anyhow!("CDP did not start"))?;
+        cdp::attach(id.clone(), ws).await?;
+        let mut loaded = false;
+        for _ in 0..NAV_ATTEMPTS {
+            loaded = loaded || load_and_read(&id, &site, BODY).await?;
+        }
+        anyhow::ensure!(loaded, "the page did not load through both proxies");
+        let rtc = ask_page(&id, WEBRTC).await?.to_string();
+        if first_dies {
+            drop(first_task);
+        } else {
+            drop(second_task);
+        }
+        // Kept-alive connections end with the proxy; give the engine the news.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for host in [format!("dead.{site}"), format!("127.0.0.1:{canary}")] {
+            for body in [BODY, "direct"] {
+                anyhow::ensure!(
+                    !load_and_read(&id, &host, body).await?,
+                    "a page loaded past a dead proxy"
+                );
+            }
+        }
+        Ok((rtc, ask_page(&id, WEBRTC).await?.to_string()))
+    }
+    .await;
+    cdp::detach(&id);
+    Tracker::shared()
+        .kill_if_instance(&id, outcome.pid, &outcome.launch_instance_token)
+        .await?;
+    gone_after(&id).await;
+    let (alive, dead) = result?;
+    for told in [alive, dead] {
+        anyhow::ensure!(
+            addresses_in(&told).is_disjoint(&own_addresses()),
+            "{label}: WebRTC shows this computer's address"
+        );
+    }
+    anyhow::ensure!(
+        counts.direct.load(Ordering::SeqCst) == 0,
+        "{label}: a direct connection"
+    );
+    anyhow::ensure!(
+        stuns.load(Ordering::SeqCst) == 0,
+        "{label}: UDP went straight to the second proxy"
+    );
+    let asked = hops.lock().unwrap().clone();
+    anyhow::ensure!(
+        !asked.is_empty() && asked.iter().all(|(_, to)| to == "second.invalid:4321"),
+        "{label}: the first proxy was asked for {asked:?}"
+    );
+    let log = std::path::PathBuf::from(std::env::var("SHARDX_TEST_SCRATCH")?).join(CHAIN_LOG);
+    let names = names_looked_up(&log, &site);
+    eprintln!(
+        "chain {label}: tunnels={} engine lookups={names:?}",
+        asked.len()
+    );
+    anyhow::ensure!(
+        !names
+            .iter()
+            .any(|name| name.contains("example.com") || name.contains(".invalid")),
+        "{label}: looked up here: {names:?}"
+    );
+    std::fs::remove_file(log)?;
+    Ok(())
+}
+
+const CHAIN_LOG: &str = "chain-net-log.json";
+
+#[test]
+#[ignore = "requires explicit SHARDX_TEST_ENGINE and SHARDX_TEST_SCRATCH; launches isolated headless engines"]
+fn a_chain_with_a_dead_proxy_leaks_neither_address_nor_names() {
+    let scratch = std::env::var("SHARDX_TEST_SCRATCH").expect("set explicit scratch directory");
+    let log = std::path::Path::new(&scratch).join(CHAIN_LOG);
+    with_test_engine(
+        &format!(
+            "--proxy-bypass-list=<-loopback> --disable-features=WebRtcHideLocalIpsWithMdns --log-net-log={}",
+            log.display().to_string().replace('\\', "/")
+        ),
+        async {
+            use ProxyKind::{Http, Socks5};
+            for (first, second, first_dies) in [
+                (Socks5, Http, true),
+                (Http, Socks5, false),
+                (Http, Socks5, true),
+                (Socks5, Http, false),
+            ] {
+                chain_case(first, second, first_dies).await.unwrap();
             }
         },
     );

@@ -26,7 +26,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{profile, proxy};
+use crate::{profile, proxy, proxy_relay::RelayHandle};
 
 /// How long a single request may take before it is called a failure.
 ///
@@ -52,9 +52,11 @@ pub struct HttpReply {
     pub truncated: bool,
 }
 
-/// One live session: a client plus the cookies it has accumulated.
+/// One live session: a client plus the cookies it has accumulated, and the
+/// relay that client goes through when the profile's proxy is behind another.
 struct Session {
     client: reqwest::Client,
+    _relay: Option<RelayHandle>,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
@@ -66,7 +68,7 @@ fn sessions() -> &'static Mutex<HashMap<String, Session>> {
 ///
 /// Resolved as `launch` resolves it (`proxy::bound_to`), refusal included. A
 /// profile with no proxy at all browses direct, so calling direct matches it.
-fn client_for(profile_id: &str) -> Result<reqwest::Client> {
+async fn client_for(profile_id: &str) -> Result<Session> {
     let stored = profile::load_raw(profile_id).with_context(|| {
         crate::errcode::code_with("http.profileUnreadable", &[("profile", profile_id)])
     })?;
@@ -77,31 +79,34 @@ fn client_for(profile_id: &str) -> Result<reqwest::Client> {
         .timeout(REQUEST_TIMEOUT)
         .cookie_store(true);
 
+    let mut _relay = None;
     if let Some(entry) = bound.as_ref() {
         // The engine itself may go through the #100 relay; this client talks
-        // to the proxy directly with the same stored credentials.
-        let url = entry.reqwest_proxy_url("socks5");
-        let proxy = reqwest::Proxy::all(&url).with_context(|| {
+        // to the proxy directly with the same stored credentials, unless the
+        // proxy is behind another one.
+        let (proxy, relay) = proxy::client_proxy(entry).await.with_context(|| {
             crate::errcode::code_with(
                 "http.proxyUnusable",
                 &[("profile", profile_id), ("proxy", &entry.name)],
             )
         })?;
         builder = builder.proxy(proxy);
+        _relay = relay;
     }
 
-    builder
+    let client = builder
         .build()
-        .context(crate::errcode::code("http.clientBuildFailed"))
+        .context(crate::errcode::code("http.clientBuildFailed"))?;
+    Ok(Session { client, _relay })
 }
 
 /// Open a session for a profile, replacing any session it already had.
-pub fn open(profile_id: &str) -> Result<()> {
-    let client = client_for(profile_id)?;
+pub async fn open(profile_id: &str) -> Result<()> {
+    let session = client_for(profile_id).await?;
     sessions()
         .lock()
         .unwrap()
-        .insert(profile_id.to_string(), Session { client });
+        .insert(profile_id.to_string(), session);
     Ok(())
 }
 
@@ -211,11 +216,11 @@ mod tests {
     async fn a_profile_that_does_not_exist_cannot_open_a_session() {
         // Rather than falling back to a direct client, which would put the
         // host's own IP behind a profile's name.
-        assert!(open("no-such-profile-at-all").is_err());
+        assert!(open("no-such-profile-at-all").await.is_err());
     }
 
-    #[test]
-    fn a_profile_whose_proxy_is_gone_cannot_open_a_session() {
+    #[tokio::test]
+    async fn a_profile_whose_proxy_is_gone_cannot_open_a_session() {
         let _config = crate::store::config_root_test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -224,7 +229,7 @@ mod tests {
         let mut stored = profile::StoredProfile::default();
         stored.meta.proxy_id = Some("deleted-proxy".into());
         profile::save_raw(&mut stored).unwrap();
-        let opened = open(&stored.meta.id);
+        let opened = open(&stored.meta.id).await;
         crate::store::set_config_root(None);
         close(&stored.meta.id);
 

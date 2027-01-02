@@ -657,15 +657,16 @@ pub async fn launch_profile_synced(
         cmd.arg("--hide-crash-restore-bubble");
     }
 
-    // Credentials the engine cannot carry inline go through a loopback relay
-    // (#100); it must outlive the spawn, so the tracker takes it below.
+    // Credentials the engine cannot carry inline (#100) and a proxy behind
+    // another one go through a loopback relay; it must outlive the spawn, so the
+    // tracker takes it below.
     let mut proxy_relay = None;
     if let Some(p) = bound_proxy.as_ref() {
         let proxy_arg = if crate::proxy_relay::needs_relay(p) {
             let relay = crate::proxy_relay::start(p.clone()).await?;
             let arg = relay.proxy_server_arg();
             eprintln!(
-                "[launcher] proxy {} credentials need escaping; engine uses a loopback relay",
+                "[launcher] engine reaches proxy {} over a loopback relay",
                 p.host
             );
             proxy_relay = Some(relay);

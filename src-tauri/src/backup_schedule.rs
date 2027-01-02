@@ -976,6 +976,31 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_brings_back_both_proxies_of_a_chain() {
+        let rig = Rig::new();
+        let id = add_profile("Shop");
+        let bound = profile::load_raw(&id).unwrap().meta.proxy_id.unwrap();
+        let first = crate::proxy::parse_single("http://a:b@192.0.2.9:8080").unwrap();
+        let first = crate::proxy::upsert(first).unwrap();
+        crate::proxy::edit(&bound, |p| p.via = first.id.clone()).unwrap();
+        let done = back_up(&job(&rig, &id, None)).unwrap().unwrap();
+        let file = rig.folder().join(done.file.unwrap());
+
+        std::fs::remove_file(store::proxies_path().unwrap()).unwrap();
+        let name = crate::backup_cmd::restore_new(&file, PASSPHRASE).unwrap();
+        let made = profile::list_all().unwrap();
+        let made = made.iter().find(|p| p.name == name).unwrap();
+        let meta = profile::load_raw(&made.id).unwrap().meta;
+        let proxy = crate::proxy::bound_to(&meta).unwrap().unwrap();
+        assert_eq!(proxy.host, "192.0.2.1");
+        let hop = crate::proxy::first_hop(&proxy).unwrap().unwrap();
+        assert_eq!(
+            (hop.host.as_str(), hop.password.as_str()),
+            ("192.0.2.9", "b")
+        );
+    }
+
+    #[test]
     fn a_name_from_before_the_rules_still_becomes_a_profile() {
         let rig = Rig::new();
         let id = add_profile("Shop");
