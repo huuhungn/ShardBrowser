@@ -43,10 +43,12 @@ jobs:
         id: compare
         # Named, so that a failure is not lost in the pipe: only then does the shell run with pipefail.
         shell: bash
-        run: node scripts/check-engine-archives.mjs | tee report.md
+        run: |
+          node scripts/check-engine-archives.mjs | tee report.md || { code=$?; echo "code=$code" >> "$GITHUB_OUTPUT"; exit "$code"; }
 
       - name: Open an issue, once
-        if: failure() && steps.compare.outcome == 'failure' && github.event_name != 'pull_request'
+        # Code 2 is a changed or missing file. An outage only fails the run: its issue would hide a later change.
+        if: failure() && steps.compare.outputs.code == '2' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -1,16 +1,18 @@
 <!doctype html>
 <title>voices</title>
 <script>
-  // Reports /seen/<cores>/<network voices>/<names of the local voices>, two seconds after the first
-  // voice: the browser adds its network voices after the local ones.
+  // Reports /seen/<cores>/<network voices>/<names of the local voices>: every voice the page ever saw in
+  // the three seconds after the first one. The browser adds its network voices after the local ones.
+  const seen = new Map();
+  const look = () => speechSynthesis.getVoices().forEach((v) => seen.set(v.name, v.localService));
   const report = () => {
-    const voices = speechSynthesis.getVoices();
-    const local = voices.filter((v) => v.localService).map((v) => encodeURIComponent(v.name));
-    fetch(`/seen/${navigator.hardwareConcurrency}/${voices.length - local.length}/${local.join(",")}`);
+    const local = [...seen.keys()].filter((name) => seen.get(name));
+    fetch(`/seen/${navigator.hardwareConcurrency}/${seen.size - local.length}/${local.map(encodeURIComponent).join(",")}`);
   };
-  const wait = setInterval(() => {
-    if (!speechSynthesis.getVoices().length) return;
-    clearInterval(wait);
-    setTimeout(report, 2000);
-  }, 200);
+  speechSynthesis.addEventListener("voiceschanged", look);
+  let wait;
+  setInterval(() => {
+    look();
+    if (seen.size) wait ??= setTimeout(report, 3000);
+  }, 50);
 </script>

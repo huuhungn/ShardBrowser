@@ -19,6 +19,7 @@ on:
       - 'sdks/python/shardx/browser.py'
       - 'sdks/python/shardx/voices.py'
       - 'sdks/*/test*/*voices*'
+      - 'sdks/test-data/**'
       - 'scripts/check-real-webview.mjs'
       - '.github/workflows/real-webview.yml'
   push:

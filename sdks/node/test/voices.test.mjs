@@ -50,7 +50,10 @@ test("a page sees no voice of this computer", { skip: !engine && "needs SHARDX_T
   const root = mkdtempSync(join(tmpdir(), "shardx-voices-"));
   const page = readFileSync(new URL("../../test-data/voices.html", import.meta.url));
   let report;
-  const seen = new Promise((resolve) => { report = resolve; });
+  const seen = new Promise((resolve, reject) => {
+    report = resolve;
+    setTimeout(() => reject(new Error("no report from the page")), 90_000).unref();
+  });
   const server = createServer((req, res) => {
     if (req.url.startsWith("/seen/")) report(decodeURIComponent(req.url));
     res.setHeader("content-type", "text/html");
@@ -70,6 +73,7 @@ test("a page sees no voice of this computer", { skip: !engine && "needs SHARDX_T
     await session.stop();
     server.closeAllConnections();
     server.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    // Windows may hold the files for a while after the exit: what is left is the temp folder's business.
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* as above */ }
   }
 });
