@@ -76,8 +76,20 @@ pub(crate) const CDP_ARGS: [&str; 5] = [
     "--remote-allow-origins=*",
     "--shardx-automation",
     "--disable-renderer-backgrounding",
-    "--disable-backgrounding-occluded-windows",
+    DRAW_WHEN_COVERED,
 ];
+
+/// Every launch has this one. Chromium stops drawing a window that others cover
+/// and tells its page it is hidden: the Live view then showed the last picture.
+const DRAW_WHEN_COVERED: &str = "--disable-backgrounding-occluded-windows";
+
+fn cdp_args(enable_cdp: bool) -> &'static [&'static str] {
+    if enable_cdp {
+        &CDP_ARGS
+    } else {
+        &[DRAW_WHEN_COVERED]
+    }
+}
 
 /// Whether the global "Real screen" mode applies to a profile: never to a phone, which keeps
 /// the handset's screen, since a phone reporting this computer's monitor claims one no phone has.
@@ -778,8 +790,8 @@ pub async fn launch_profile_synced(
     // CDP: port=0 makes Chrome pick free port and write DevToolsActivePort.
     if enable_cdp {
         let _ = std::fs::remove_file(udd.join("DevToolsActivePort"));
-        cmd.args(CDP_ARGS);
     }
+    cmd.args(cdp_args(enable_cdp));
 
     if headless {
         cmd.arg("--headless=new");
@@ -1972,6 +1984,14 @@ mod launch_option_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_covered_window_is_drawn_with_and_without_cdp() {
+        use super::{cdp_args, DRAW_WHEN_COVERED};
+        assert!(cdp_args(true).contains(&DRAW_WHEN_COVERED));
+        // And nothing that opens a debugging port.
+        assert_eq!(cdp_args(false), [DRAW_WHEN_COVERED]);
     }
 
     #[test]
