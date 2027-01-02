@@ -8,7 +8,7 @@ import {
 } from "../../entities/proxy";
 import { ProxyRowActions, RenameProxyCell } from "../../features/manage-proxies";
 
-import { ProxyTypeBadge, ProxyCountryCell, ProxyTestResult } from "../../entities/proxy";
+import { ProxyTypeBadge, ProxyCountryCell, ProxyTestResult, ProxyViaMark } from "../../entities/proxy";
 import { useT } from "../../shared/i18n";
 
 export function ProxyRow({ proxy, profileCount, onMenu }: {
@@ -17,6 +17,7 @@ export function ProxyRow({ proxy, profileCount, onMenu }: {
   onMenu: (e: React.MouseEvent, items: ContextItem[]) => void;
 }) {
   const t = useT();
+  const proxies = useProxy((s) => s.proxies);
   const snap = useProxy((s) => s.snapshots[proxy.id]);
   const busy = useProxy((s) => !!s.proxyTesting[proxy.id]);
   const isSel = useProxy((s) => s.proxySel.has(proxy.id));
@@ -72,6 +73,7 @@ export function ProxyRow({ proxy, profileCount, onMenu }: {
           >
             {proxy.host}:{proxy.port}
           </span>
+          <ProxyViaMark via={proxy.via} proxies={proxies} />
         </div>
         <div className="cell-country"><ProxyCountryCell snap={snap} fallback={proxy.country} /></div>
         <div className="cell-profiles">

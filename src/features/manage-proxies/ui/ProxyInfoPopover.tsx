@@ -10,7 +10,7 @@ import { toast } from "../../../shared/model/toast";
 import { fmtTs, safeUiError } from "../../../shared/lib/utils";
 import { useT } from "../../../shared/i18n";
 import type { ProxyEntry, ProxyTestSnapshot } from "../../../entities/proxy";
-import { proxyHistory } from "../../../entities/proxy";
+import { ProxyViaMark, proxyHistory, useProxy } from "../../../entities/proxy";
 
 /// Proxy detail popover: latest IP/geo + UDP + IP-change history.
 export function ProxyInfoPopover({
@@ -22,6 +22,7 @@ export function ProxyInfoPopover({
   onClose: () => void;
 }) {
   const t = useT();
+  const proxies = useProxy((s) => s.proxies);
   const [history, setHistory] = useState<ProxyTestSnapshot[]>([]);
   useEffect(() => {
     proxyHistory(proxy.id)
@@ -48,6 +49,7 @@ export function ProxyInfoPopover({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex flex-col gap-1.5 px-4 py-3.5">
+        <ProxyViaMark via={proxy.via} proxies={proxies} />
         {latest?.ip ? (
           <>
             <div className="flex items-center gap-2.5 text-paragraph-sm text-text-strong-950">

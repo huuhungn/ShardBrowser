@@ -184,7 +184,9 @@ export function SettingsPage() {
   const launcherProxyId = s.launcher_proxy_id ?? "";
   // The saved choice stays visible whatever the list did, so the select is never blank.
   const launcherProxyListed = !!proxies && proxies.some((p) => p.id === launcherProxyId);
-  const launcherProxyGone = launcherProxyId !== "" && !!proxies && !launcherProxyListed;
+  // The launcher's own requests cannot go through two proxies in a row.
+  const launcherProxyUnusable = launcherProxyId !== "" && !!proxies
+    && !proxies.some((p) => p.id === launcherProxyId && !p.via);
   const launcherProxyStatus = proxiesFailed
     ? t("settings.network.unavailable")
     : proxies ? t("settings.network.missing") : t("settings.network.loading");
@@ -281,14 +283,14 @@ export function SettingsPage() {
             onChange={(v) => setS({ ...s, launcher_proxy_id: v === "" ? null : v })}
             options={[
               { value: "", label: t("settings.network.direct") },
-              ...(proxies ?? []).map((p) => ({ value: p.id, label: `${p.name} (${p.host}:${p.port})` })),
+              ...(proxies ?? []).filter((p) => !p.via || p.id === launcherProxyId).map((p) => ({ value: p.id, label: `${p.name} (${p.host}:${p.port})` })),
               ...(launcherProxyId !== "" && !launcherProxyListed
                 ? [{ value: launcherProxyId, label: launcherProxyStatus }]
                 : []),
             ]}
           />
         </div>
-        {launcherProxyGone && (
+        {launcherProxyUnusable && (
           <p role="alert" className="m-0 mt-2 text-paragraph-xs text-warning-base">
             {t("settings.network.gone")}
           </p>
