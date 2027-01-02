@@ -52,76 +52,79 @@ export function FolderTabs() {
   }, [folders, folder, setFolder]);
 
   return (
-    <div
-      className="fade-end-x flex min-w-0 overflow-x-auto border-b border-stroke-soft-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      ref={folderTabsRef}
-    >
-      <button
-        className={cn(tabBase, folder === "all" ? tabActive : tabIdle, dropTarget === "__all__" && tabDrop)}
-        onClick={() => setFolder("all")}
-        // Unconditional preventDefault on dragover is the *only* way HTML5 marks
-        // the element as a valid drop target — the preventDefault itself must
-        // fire on every event or `drop` never lands.
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          if (dropTarget !== "__all__") setDropTarget("__all__");
-        }}
-        onDragLeave={(e) => {
-          // Ignore enter-into-child events: relatedTarget will be a descendant
-          // of the button, so the drag is still over us.
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDropTarget(null);
-          const id = readDragId(e);
-          if (id) setProfileFolder(id, ""); // "" = unassign folder
-        }}
+    <>
+      <div
+        className="fade-end-x flex min-w-0 overflow-x-auto border-b border-stroke-soft-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        ref={folderTabsRef}
       >
-        {t("profile.all")}<span className={badge(folder === "all")}>{profiles.length}</span>
-      </button>
-      {folders.map((f) => (
         <button
-          key={f}
-          className={cn(tabBase, folder === f ? tabActive : tabIdle, dropTarget === f && tabDrop)}
-          onClick={() => setFolder(f)}
-          title={t("folders.rightClickForFolderActionsDropProfil")}
-          onContextMenu={(e) =>
-            ctx.open(e, [
-              { label: t("folders.deleteFolder"), onClick: () => deleteFolder(f), danger: true },
-            ])
-          }
+          className={cn(tabBase, folder === "all" ? tabActive : tabIdle, dropTarget === "__all__" && tabDrop)}
+          onClick={() => setFolder("all")}
+          // Unconditional preventDefault on dragover is the *only* way HTML5 marks
+          // the element as a valid drop target — the preventDefault itself must
+          // fire on every event or `drop` never lands.
           onDragOver={(e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = "move";
-            if (dropTarget !== f) setDropTarget(f);
+            if (dropTarget !== "__all__") setDropTarget("__all__");
           }}
           onDragLeave={(e) => {
+            // Ignore enter-into-child events: relatedTarget will be a descendant
+            // of the button, so the drag is still over us.
             if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null);
           }}
           onDrop={(e) => {
             e.preventDefault();
             setDropTarget(null);
             const id = readDragId(e);
-            if (id) setProfileFolder(id, f);
+            if (id) setProfileFolder(id, ""); // "" = unassign folder
           }}
         >
-          {f}
-          <span className={badge(folder === f)}>
-            {profiles.filter((p) => p.folder === f).length}
-          </span>
+          {t("profile.all")}<span className={badge(folder === "all")}>{profiles.length}</span>
         </button>
-      ))}
-      <button
-        className="flex-none cursor-pointer whitespace-nowrap border-0 bg-transparent px-3 py-2 text-base font-normal leading-none text-text-soft-400 hover:text-primary-base"
-        title={t("folders.createANewFolder")}
-        aria-label={t("folders.createANewFolder")}
-        onClick={() => setFolderModal({ profileId: null })}
-      >
-        +
-      </button>
+        {folders.map((f) => (
+          <button
+            key={f}
+            className={cn(tabBase, folder === f ? tabActive : tabIdle, dropTarget === f && tabDrop)}
+            onClick={() => setFolder(f)}
+            title={t("folders.rightClickForFolderActionsDropProfil")}
+            onContextMenu={(e) =>
+              ctx.open(e, [
+                { label: t("folders.deleteFolder"), onClick: () => deleteFolder(f), danger: true },
+              ])
+            }
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (dropTarget !== f) setDropTarget(f);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDropTarget(null);
+              const id = readDragId(e);
+              if (id) setProfileFolder(id, f);
+            }}
+          >
+            {f}
+            <span className={badge(folder === f)}>
+              {profiles.filter((p) => p.folder === f).length}
+            </span>
+          </button>
+        ))}
+        <button
+          className="flex-none cursor-pointer whitespace-nowrap border-0 bg-transparent px-3 py-2 text-base font-normal leading-none text-text-soft-400 hover:text-primary-base"
+          title={t("folders.createANewFolder")}
+          aria-label={t("folders.createANewFolder")}
+          onClick={() => setFolderModal({ profileId: null })}
+        >
+          +
+        </button>
+      </div>
+      {/* Outside the tabs: their fade and scroll would cut it off. */}
       {ctx.node}
-    </div>
+    </>
   );
 }

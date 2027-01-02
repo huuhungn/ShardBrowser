@@ -57,7 +57,7 @@ export function BrowsersPage() {
           <ProfileToolbar>
             {/* Only Windows can draw another program's window. */}
             {HOST_OS === "Windows" && (
-              <div className="w-max">
+              <div className="w-max whitespace-nowrap">
                 <SegmentControl
                   size="small"
                   value={view}
