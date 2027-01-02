@@ -289,6 +289,8 @@ export default function Select({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-invalid={hasError || undefined}
+        aria-describedby={hint || error ? `${id}-note` : undefined}
         aria-activedescendant={open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined}
         className={cn(
           'flex w-full items-center justify-between gap-2 rounded-[10px] bg-bg-white-0 text-left ring-1 ring-inset ring-stroke-soft-200 transition-shadow',
@@ -309,7 +311,7 @@ export default function Select({
       {dropdown}
 
       {(hint || error) && (
-        <p className={cn('text-paragraph-xs', hasError ? 'text-error-base' : 'text-text-sub-600')}>
+        <p id={`${id}-note`} className={cn('text-paragraph-xs', hasError ? 'text-error-base' : 'text-text-sub-600')}>
           {error ?? hint}
         </p>
       )}

@@ -982,7 +982,7 @@ mod tests {
         let bound = profile::load_raw(&id).unwrap().meta.proxy_id.unwrap();
         let first = crate::proxy::parse_single("http://a:b@192.0.2.9:8080").unwrap();
         let first = crate::proxy::upsert(first).unwrap();
-        crate::proxy::edit(&bound, |p| p.via = first.id.clone()).unwrap();
+        crate::proxy::edit(&bound, |p, _| p.via = first.id.clone()).unwrap();
         let done = back_up(&job(&rig, &id, None)).unwrap().unwrap();
         let file = rig.folder().join(done.file.unwrap());
 
@@ -998,6 +998,19 @@ mod tests {
             (hop.host.as_str(), hop.password.as_str()),
             ("192.0.2.9", "b")
         );
+
+        // Backed up after the first proxy was deleted: the profile comes back,
+        // and still does not go to the second proxy straight from here.
+        crate::proxy::delete(&hop.id).unwrap();
+        let done = back_up(&job(&rig, &made.id, None)).unwrap().unwrap();
+        let file = rig.folder().join(done.file.unwrap());
+        std::fs::remove_file(store::proxies_path().unwrap()).unwrap();
+        let name = crate::backup_cmd::restore_new(&file, PASSPHRASE).unwrap();
+        let made = profile::list_all().unwrap();
+        let made = made.iter().find(|p| p.name == name).unwrap();
+        let meta = profile::load_raw(&made.id).unwrap().meta;
+        let error = format!("{:#}", crate::proxy::bound_to(&meta).unwrap_err());
+        assert!(errcode::has_code(&error, "proxy.viaMissing"), "{error}");
     }
 
     #[test]

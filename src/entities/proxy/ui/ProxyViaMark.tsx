@@ -19,6 +19,7 @@ export function ProxyViaMark({ via, proxies }: { via?: string; proxies: ProxyEnt
       <RouteIcon className="size-3.5 shrink-0" />
       {/* The problem wraps rather than lose its last word. */}
       <span className={first ? "truncate" : undefined}>{first ? t("proxy.via", { name: proxyLabel(first) }) : t("proxy.viaDeleted")}</span>
+      {!first && <span className="sr-only">{t("proxy.viaDeletedHint")}</span>}
     </span>
   );
 }

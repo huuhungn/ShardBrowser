@@ -229,14 +229,14 @@ async fn connect(entry: &ProxyEntry) -> Result<(Box<dyn Io>, IpAddr)> {
 }
 
 /// TLS to an HTTPS proxy; every other kind takes the stream as it is.
-async fn secure(entry: &ProxyEntry, stream: Box<dyn Io>) -> Result<Box<dyn Io>> {
+pub(crate) async fn secure(entry: &ProxyEntry, stream: Box<dyn Io>) -> Result<Box<dyn Io>> {
     if entry.kind != ProxyKind::Https {
         return Ok(stream);
     }
     let name = tokio_rustls::rustls::pki_types::ServerName::try_from(bare_host(entry).to_string())?;
     let stream = timeout(UPSTREAM_TIMEOUT, tls_connector()?.connect(name, stream))
         .await
-        .context("upstream TLS handshake timed out")??;
+        .context(errcode::code("proxy.connectTimeout"))??;
     Ok(Box::new(stream))
 }
 
@@ -269,7 +269,10 @@ async fn tunnel(
                 .await?;
             let mut reply = [0u8; 3];
             stream.read_exact(&mut reply).await?;
-            read_socks_addr(&mut stream).await?;
+            // A refusal is not always followed by an address.
+            if reply[1] == 0x00 {
+                read_socks_addr(&mut stream).await?;
+            }
             anyhow::Ok(reply[1])
         })
         .await
@@ -343,8 +346,14 @@ async fn socks_login(stream: &mut Box<dyn Io>, entry: &ProxyEntry) -> Result<()>
     Ok(())
 }
 
+/// One for all connections: it keeps the sessions that make the next handshake
+/// short.
 fn tls_connector() -> Result<tokio_rustls::TlsConnector> {
     use tokio_rustls::rustls;
+    static CONNECTOR: std::sync::OnceLock<tokio_rustls::TlsConnector> = std::sync::OnceLock::new();
+    if let Some(connector) = CONNECTOR.get() {
+        return Ok(connector.clone());
+    }
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -354,7 +363,8 @@ fn tls_connector() -> Result<tokio_rustls::TlsConnector> {
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    Ok(tokio_rustls::TlsConnector::from(Arc::new(config)))
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    Ok(CONNECTOR.get_or_init(|| connector).clone())
 }
 
 /// Constant-time byte comparison for the launch token.
@@ -613,7 +623,7 @@ pub(crate) mod tests {
     }
 
     /// HTTP proxy that records each request head and answers or tunnels.
-    async fn http_upstream() -> (u16, Arc<Mutex<Vec<Vec<String>>>>, Task) {
+    pub(crate) async fn http_upstream() -> (u16, Arc<Mutex<Vec<Vec<String>>>>, Task) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));

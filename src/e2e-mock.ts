@@ -660,8 +660,17 @@ mockIPC(async (cmd: string, payload?: InvokeArgs) => {
       proxySnapshots[entry.id] = fresh;
       return fresh;
     }
+    // Only `host:port` lines; the real formats are the backend's own tests.
+    case "proxy_bulk_parse": {
+      const lines = (payload as { text: string }).text.split("\n").map((l) => /^([\w.-]+):(\d+)$/.exec(l.trim()));
+      return [lines.flatMap((m) => m ? [{ ...pickProxy("", m[1]), host: m[1], port: Number(m[2]) }] : []), []];
+    }
+    case "proxy_add":
     case "proxy_save": {
       const { entry } = payload as { entry: Proxy };
+      const copy = cmd === "proxy_add" && proxies.find((p) =>
+        p.host === entry.host && p.port === entry.port && p.username === entry.username && p.password === entry.password);
+      if (copy) return copy;
       const saved = { ...entry, id: entry.id || "proxy-new" };
       const at = proxies.findIndex((p) => p.id === saved.id);
       if (at < 0) proxies.push(saved); else proxies[at] = saved;

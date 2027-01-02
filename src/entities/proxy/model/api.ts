@@ -14,6 +14,8 @@ const inOrder = <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => 
 
 export const proxyList = () => inOrder<ProxyEntry[]>("proxy_list");
 export const proxySave = (entry: ProxyEntry) => inOrder<ProxyEntry>("proxy_save", { entry });
+/** Adds a pasted proxy, or answers the stored one it is a copy of. */
+export const proxyAdd = (entry: ProxyEntry) => inOrder<ProxyEntry>("proxy_add", { entry });
 
 /** A blank entry for the "new proxy" dialog. */
 export const emptyProxy = (): ProxyEntry => ({

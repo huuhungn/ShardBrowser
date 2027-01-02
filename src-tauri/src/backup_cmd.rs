@@ -195,19 +195,17 @@ pub(crate) fn restore_new(src: &Path, passphrase: &str) -> AnyResult<String> {
         if let Some(mut entry) = proxy {
             // Its id may be another proxy's here.
             entry.id.clear();
-            let had = proxy::list()?;
             let mut add = |entry| -> AnyResult<String> {
-                let id = proxy::upsert_dedup(entry)?.id;
-                if !had.iter().any(|p| p.id == id) {
+                let (id, new) = proxy::add_restored(entry)?;
+                if new {
                     added.push(id.clone());
                 }
                 Ok(id)
             };
-            if let Some(mut first) = via {
-                first.id.clear();
+            if let Some(first) = via {
                 entry.via = add(first)?;
             }
-            profile.meta.proxy_id = Some(add(entry)?);
+            profile.meta.proxy_id = Some(add(proxy::with_stored_chain(entry)?)?);
         }
         profile::save_restored(profile, &id)
     })();

@@ -1844,6 +1844,12 @@ fn proxy_save(entry: proxy::ProxyEntry) -> Result<proxy::ProxyEntry, String> {
     proxy::upsert(entry).map_err(|e| e.to_string())
 }
 
+/// Adds a pasted proxy, or answers the stored one it is a copy of.
+#[tauri::command(async)]
+fn proxy_add(entry: proxy::ProxyEntry) -> Result<proxy::ProxyEntry, String> {
+    proxy::upsert_dedup(entry).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn proxy_delete(id: String) -> Result<(), String> {
     proxy::delete(&id).map_err(|e| e.to_string())
@@ -1851,11 +1857,13 @@ fn proxy_delete(id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn proxy_check(entry: proxy::ProxyEntry) -> Result<u128, String> {
+    let entry = proxy::with_stored_chain(entry).map_err(|e| e.to_string())?;
     proxy::probe(&entry).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn proxy_check_udp(entry: proxy::ProxyEntry) -> Result<u128, String> {
+    let entry = proxy::with_stored_chain(entry).map_err(|e| e.to_string())?;
     proxy::probe_udp(&entry).await.map_err(|e| e.to_string())
 }
 
@@ -1864,6 +1872,7 @@ async fn proxy_geo(
     entry: proxy::ProxyEntry,
     provider: Option<String>,
 ) -> Result<proxy::GeoInfo, String> {
+    let entry = proxy::with_stored_chain(entry).map_err(|e| e.to_string())?;
     proxy::geo_check(&entry, provider)
         .await
         .map_err(|e| e.to_string())
@@ -1871,6 +1880,7 @@ async fn proxy_geo(
 
 #[tauri::command]
 async fn proxy_full_test(entry: proxy::ProxyEntry) -> Result<proxy::TestSnapshot, String> {
+    let entry = proxy::with_stored_chain(entry).map_err(|e| e.to_string())?;
     proxy::full_test(&entry).await.map_err(|e| e.to_string())
 }
 
@@ -2775,6 +2785,7 @@ pub fn run() {
             process_kill,
             proxy_list,
             proxy_save,
+            proxy_add,
             proxy_delete,
             proxy_check,
             proxy_check_udp,

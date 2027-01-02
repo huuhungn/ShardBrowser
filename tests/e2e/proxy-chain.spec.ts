@@ -62,12 +62,12 @@ test("a proxy that others go through cannot go through another", async ({ page }
 test("a deleted first proxy is shown as a problem and survives an unrelated edit", async ({ page }) => {
   await open(page);
   const mark = row(page, "Orphan").getByTestId("proxy-via");
-  await expect(mark).toHaveText("First proxy deleted");
+  await expect(mark).toHaveText(/^First proxy deleted/);
   await expect(mark).toHaveAttribute("title", /cannot start/);
 
   await edit(page, "Orphan");
-  await expect(via(page)).toHaveText("First proxy deleted");
-  await expect(page.getByText(/goes through first was deleted/)).toBeVisible();
+  await expect(via(page)).toHaveText(/^First proxy deleted/);
+  await expect(via(page)).toHaveAccessibleDescription(/goes through first was deleted/);
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Orphan 2");
   await save(page);
   await expect(row(page, "Orphan 2")).toBeVisible();
@@ -91,7 +91,7 @@ test("deleting says how many proxies go through the deleted ones", async ({ page
   await row(page, "First Hop").getByRole("button", { name: "Delete" }).click();
   await expect(dialog).toContainText("2 other proxies go through a proxy you are deleting. They will stop working");
   await dialog.getByRole("button", { name: "Delete" }).click();
-  await expect(row(page, "Exit Tokyo").getByTestId("proxy-via")).toHaveText("First proxy deleted");
+  await expect(row(page, "Exit Tokyo").getByTestId("proxy-via")).toHaveText(/^First proxy deleted/);
 });
 
 test("the details, the profile list and the launcher's own network know about the first proxy", async ({ page }) => {
@@ -105,4 +105,17 @@ test("the details, the profile list and the launcher's own network know about th
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("combobox", { name: "Connection" }).click();
   await expect(page.getByRole("option")).toHaveText([/^Direct/, /^Plain/, /^First Hop/]);
+});
+
+test("pasting a proxy that is already behind another one binds the stored one", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Browsers" }).click();
+  await page.getByRole("button", { name: "New profile" }).click();
+  await page.getByRole("combobox").filter({ hasText: "no proxy (real IP)" }).click();
+  await page.getByRole("button", { name: "Create new proxy" }).click();
+  await page.getByPlaceholder(/host:port/).fill("exit-tokyo.example:1080");
+  await page.getByRole("button", { name: "Add and bind" }).click();
+  await expect(page.getByRole("combobox").filter({ hasText: "Exit Tokyo" })).toBeVisible();
+  // Nothing new was stored: a second copy would be reached without the first hop.
+  expect(await saved(page)).toBeNull();
 });

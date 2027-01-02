@@ -1510,9 +1510,14 @@ async fn add_proxy(Json(body): Json<AddProxyReq>) -> ApiResult {
 /// A `via` that cannot be used is the caller's mistake, not this launcher's.
 fn proxy_not_saved(e: anyhow::Error) -> ApiError {
     let text = e.to_string();
-    let bad_via = ["proxy.viaSelf", "proxy.viaMissing", "proxy.viaNested"]
-        .iter()
-        .any(|code| crate::errcode::has_code(&text, code));
+    let bad_via = [
+        "proxy.viaSelf",
+        "proxy.viaMissing",
+        "proxy.viaNested",
+        "proxy.viaLauncher",
+    ]
+    .iter()
+    .any(|code| crate::errcode::has_code(&text, code));
     let status = if bad_via {
         StatusCode::BAD_REQUEST
     } else {
@@ -1559,30 +1564,30 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
     }
     let https = crate::proxy::ProxyKind::Https;
     let has_login = |p: &crate::proxy::ProxyEntry| !p.username.is_empty() || !p.password.is_empty();
-    // The logins of the proxies behind this one pass through it.
-    let carries_logins = crate::proxy::list()
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .iter()
-        .any(|p| p.via == id && p.kind != https && has_login(p));
     let mut carrier_moved = false;
     let mut login_needed = false;
-    let edited = crate::proxy::edit(&id, |p| {
+    let edited = crate::proxy::edit(&id, |p, stored| {
         // This API never shows a stored login, so it must not send one to a
         // host of the caller's choice either, nor in the clear when it was
         // encrypted. Another port of the same host is how providers rotate.
         let host = body.host.map(|h| h.trim().to_owned());
         let new_host = host.as_ref().is_some_and(|h| *h != p.host);
-        if new_host && carries_logins {
+        let stays_https = body.kind.as_ref().unwrap_or(&p.kind) == &https;
+        let exposed = new_host || (p.kind == https && !stays_https);
+        // A first proxy reads the login of any proxy behind it but an https one.
+        let carries_logins = || {
+            let mut behind = stored.iter().filter(|b| b.via == p.id);
+            behind.any(|b| b.kind != https && has_login(b))
+        };
+        if exposed && carries_logins() {
             carrier_moved = true;
             return;
         }
-        // A first proxy reads the login of any proxy behind it but an https one.
-        let stays_https = body.kind.as_ref().unwrap_or(&p.kind) == &https;
         let new_first = body
             .via
             .as_ref()
             .is_some_and(|via| !via.is_empty() && *via != p.via);
-        let moved = new_host || (!stays_https && (p.kind == https || new_first));
+        let moved = exposed || (!stays_https && new_first);
         if moved && has_login(p) && (body.username.is_none() || body.password.is_none()) {
             login_needed = true;
             return;
@@ -1618,7 +1623,7 @@ async fn edit_proxy(Path(id): Path<String>, Json(body): Json<EditProxyReq>) -> A
     if carrier_moved {
         return Err(err(
             StatusCode::BAD_REQUEST,
-            "other proxies go through this one, and a new `host` would be sent their logins: set their `via` to \"\" first",
+            "other proxies go through this one, and a new `host` or leaving https would show their logins: set their `via` to \"\" first",
         ));
     }
     crate::notify_store_changed("proxies");
@@ -1657,10 +1662,12 @@ async fn import_proxies(Json(body): Json<ImportProxiesReq>) -> ApiResult {
     let kind = body.kind.unwrap_or(crate::proxy::ProxyKind::Socks5);
     let (parsed, skipped) = crate::proxy::parse_bulk(&body.text, kind);
     let added = crate::proxy::bulk_save(parsed.clone()).map_err(internal)?;
-    let proxies: Vec<Value> = crate::proxy::list()
-        .map_err(internal)?
+    let stored = crate::proxy::list().map_err(internal)?;
+    let mut shown = std::collections::HashSet::new();
+    let proxies: Vec<Value> = parsed
         .iter()
-        .filter(|stored| parsed.iter().any(|p| p.served_by(stored)))
+        .filter_map(|p| crate::proxy::stored_copy(&stored, p))
+        .filter(|p| shown.insert(&p.id))
         .map(proxy_summary)
         .collect();
     crate::notify_store_changed("proxies");
@@ -3224,6 +3231,11 @@ mod clone_and_proxy_endpoint_tests {
 
         // The second login would pass through a host the caller picked.
         let (status, body) = edit(&first["id"], json!({ "host": "evil.example" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        // Nor may it start to pass in the clear.
+        let (status, body) = edit(&first["id"], json!({ "kind": "https" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, body) = edit(&first["id"], json!({ "kind": "http" })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let (status, body) = edit(&first["id"], json!({ "port": 8081 })).await;
         assert_eq!(status, StatusCode::OK, "{body}");

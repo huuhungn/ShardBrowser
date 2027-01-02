@@ -220,6 +220,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn a_profile_whose_proxy_is_gone_cannot_open_a_session() {
         let _config = crate::store::config_root_test_lock()
             .lock()
@@ -238,5 +239,35 @@ mod tests {
             crate::errcode::has_code(&e, "proxy.boundProxyMissing"),
             "{e}"
         );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_session_goes_through_both_proxies_of_a_chain() {
+        use crate::proxy_relay::tests::{forwarding_proxy, http_upstream};
+        let _config = crate::store::config_root_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        crate::store::set_config_root(Some(dir.path().to_path_buf()));
+        let (second_port, pages, _second) = http_upstream().await;
+        let (port, hops, _first) = forwarding_proxy(proxy::ProxyKind::Socks5, second_port).await;
+        let add = |line: String| proxy::upsert(proxy::parse_single(&line).unwrap()).unwrap();
+        let first = add(format!("socks5://127.0.0.1:{port}"));
+        let second = add("http://second.invalid:8080".into());
+        proxy::edit(&second.id, |p, _| p.via = first.id.clone()).unwrap();
+        let mut stored = profile::StoredProfile::default();
+        stored.meta.proxy_id = Some(second.id);
+        profile::save_raw(&mut stored).unwrap();
+        let id = stored.meta.id;
+        open(&id).await.unwrap();
+        // Two names only the proxies could know: neither is looked up here.
+        let reply = request(&id, "GET", "http://page.invalid/", &HashMap::new(), None).await;
+        crate::store::set_config_root(None);
+        close(&id);
+
+        assert_eq!(reply.unwrap().body, "ok");
+        assert_eq!(hops.lock().unwrap()[0].1, "second.invalid:8080");
+        assert!(pages.lock().unwrap()[0][0].contains("http://page.invalid/"));
     }
 }
