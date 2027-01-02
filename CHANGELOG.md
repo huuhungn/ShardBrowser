@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v2.21.0
+
+An extension market, sets of extensions for folders of profiles, a live view of running browsers, and
+no more failed Windows sign-ins from new profiles.
 
 - New: Extensions has a Market. It starts with a list of extensions for online sellers (Etsy, Amazon,
   Shopify, ads, design, everyday work) and searches the whole Chrome Web Store, with rating, users and
