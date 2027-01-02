@@ -1,0 +1,16 @@
+<!doctype html>
+<title>voices</title>
+<script>
+  // Reports /seen/<cores>/<network voices>/<names of the local voices>, two seconds after the first
+  // voice: the browser adds its network voices after the local ones.
+  const report = () => {
+    const voices = speechSynthesis.getVoices();
+    const local = voices.filter((v) => v.localService).map((v) => encodeURIComponent(v.name));
+    fetch(`/seen/${navigator.hardwareConcurrency}/${voices.length - local.length}/${local.join(",")}`);
+  };
+  const wait = setInterval(() => {
+    if (!speechSynthesis.getVoices().length) return;
+    clearInterval(wait);
+    setTimeout(report, 2000);
+  }, 200);
+</script>

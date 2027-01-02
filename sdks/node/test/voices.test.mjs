@@ -1,11 +1,13 @@
 // A desktop profile never goes to the engine without Chrome's network voices.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Browser } from "../dist/browser.js";
 import { Profile } from "../dist/profile.js";
+import { CHROMIUM_VERSION } from "../dist/runtime.js";
 import { settleVoices } from "../dist/voices.js";
 
 test("a desktop profile always has the network voices", () => {
@@ -41,4 +43,33 @@ test("a launch hands the engine a name and the voices", async () => {
   rmSync(root, { recursive: true, force: true });
   assert.equal(sent.name, "anonymous");
   assert.equal(sent.speech.voices.length, 19);
+});
+
+const engine = process.env.SHARDX_TEST_ENGINE;
+test("a page sees no voice of this computer", { skip: !engine && "needs SHARDX_TEST_ENGINE", timeout: 120_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "shardx-voices-"));
+  const page = readFileSync(new URL("../../test-data/voices.html", import.meta.url));
+  let report;
+  const seen = new Promise((resolve) => { report = resolve; });
+  const server = createServer((req, res) => {
+    if (req.url.startsWith("/seen/")) report(decodeURIComponent(req.url));
+    res.setHeader("content-type", "text/html");
+    res.end(page);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const runtime = { install: async () => {}, binaryPath: engine, chromiumVersion: CHROMIUM_VERSION,
+    claimedChromiumVersion: () => undefined, profilesRoot: root };
+  // No voice list and no name: the engine showed the voices of this computer, and its cores.
+  const session = await new Browser(runtime).launch(
+    new Profile({ navigator: { platform: "MacIntel", hardware_concurrency: 7 }, icu_locale: "en-US" }),
+    { headless: true, extraArgs: [`http://127.0.0.1:${server.address().port}/`] },
+  );
+  try {
+    assert.equal(await seen, "/seen/7/19/");
+  } finally {
+    await session.stop();
+    server.closeAllConnections();
+    server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  }
 });
