@@ -2,12 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button, Input, cn } from "@proxyshard/shardx-ui-kit";
 import { EmptyState } from "../../../shared/ui/EmptyState";
-import { NavExtensionsIcon, SearchIcon, WarningIcon } from "../../../shared/icons";
+import {
+  AdsIcon, AmazonMarkIcon, AppsIcon, BriefcaseIcon, NavExtensionsIcon, PaletteIcon, SearchIcon, ShopifyMarkIcon,
+  StoreIcon, WarningIcon,
+} from "../../../shared/icons";
 import {
   CATALOG, CATEGORIES, ExtensionIcon, accessText, storePage, useExtensions, useMarket,
   type MarketItem,
 } from "../../../entities/extension";
 import { useLang, useT } from "../../../shared/i18n";
+
+const CATEGORY_ICON: Record<string, typeof AppsIcon> = {
+  etsy: StoreIcon, amazon: AmazonMarkIcon, shopify: ShopifyMarkIcon, ads: AdsIcon, design: PaletteIcon, work: BriefcaseIcon,
+};
 
 const STORE_SEARCH = "https://chromewebstore.google.com/search/";
 
@@ -29,7 +36,7 @@ function Card({ item, libraryId, adding, onAdd }: {
   return (
     <article aria-label={item.name} className="flex flex-col gap-2.5 rounded-xl bg-bg-white-0 p-3.5 ring-1 ring-inset ring-stroke-soft-200">
       <div className="flex items-start gap-2.5">
-        <ExtensionIcon src={icon} name={item.name} />
+        <ExtensionIcon src={icon} name={item.name} loading={icon === null} />
         <div className="min-w-0 flex-1">
           <h3 className="m-0 truncate text-label-xs text-text-strong-950" title={item.name}>{item.name}</h3>
           <p className="m-0 mt-0.5 truncate text-paragraph-xs tabular-nums text-text-sub-600">
@@ -148,22 +155,26 @@ export function Market() {
         </div>
       ) : (
         <div role="group" aria-label={t("extensions.market.categories")} className="mb-3 flex flex-wrap gap-1.5">
-          {["", ...CATEGORIES].map((c) => (
-            <button
-              key={c || "all"}
-              type="button"
-              aria-pressed={category === c}
-              onClick={() => setCategory(c)}
-              className={cn(
-                "rounded-6 px-2.5 py-1.5 text-paragraph-xs ring-1 ring-inset transition-colors",
-                category === c
-                  ? "bg-primary-alpha-10 text-primary-base ring-primary-alpha-24"
-                  : "text-text-sub-600 ring-stroke-soft-200 hover:bg-bg-weak-50 hover:text-text-strong-950",
-              )}
-            >
-              {t(`extensions.market.category.${c || "all"}`)}
-            </button>
-          ))}
+          {["", ...CATEGORIES].map((c) => {
+            const Icon = CATEGORY_ICON[c] ?? AppsIcon;
+            return (
+              <button
+                key={c || "all"}
+                type="button"
+                aria-pressed={category === c}
+                onClick={() => setCategory(c)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-6 px-2.5 py-1.5 text-paragraph-xs ring-1 ring-inset transition-colors",
+                  category === c
+                    ? "bg-primary-alpha-10 text-primary-base ring-primary-alpha-24"
+                    : "text-text-sub-600 ring-stroke-soft-200 hover:bg-bg-weak-50 hover:text-text-strong-950",
+                )}
+              >
+                <Icon className="size-4" />
+                {t(`extensions.market.category.${c || "all"}`)}
+              </button>
+            );
+          })}
         </div>
       )}
 

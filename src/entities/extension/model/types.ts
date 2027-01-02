@@ -15,6 +15,8 @@ export type ExtensionEntry = {
   store_id: string;
   /** Loaded in every profile, whatever the profile itself picked. */
   everywhere: boolean;
+  /** Folders whose profiles all load it, the ones added later too. */
+  folders: string[];
   access: ExtensionAccess;
 };
 

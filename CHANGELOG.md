@@ -1,12 +1,20 @@
 # Changelog
 
-## Unreleased
+## v2.21.0
+
+An extension market, sets of extensions for folders of profiles, a live view of running browsers, and
+no more failed Windows sign-ins from new profiles.
 
 - New: Extensions has a Market. It starts with a list of extensions for online sellers (Etsy, Amazon,
   Shopify, ads, design, everyday work) and searches the whole Chrome Web Store, with rating, users and
   what each one may do. Add downloads it and asks which profiles load it.
 - New: an extension can be loaded in every profile with one switch, or in the profiles picked in a
   dialog, by name or folder. A running profile is left as it is.
+- New: a folder of profiles can have a set of extensions (right-click the folder > Extensions of this
+  folder, or Extensions by folder on the Extensions page). Every profile in the folder loads the set,
+  also the ones you create or move there later. A renamed folder keeps its set.
+- New: the list of profiles shows the icons of the extensions each profile loads, the Market marks its
+  categories with icons, and an extension without an icon gets a coloured letter.
 - New: extensions from the Chrome Web Store have their signature checked, keep their real store id in
   the browser, and can be updated. An update that asks for more access waits for your yes. Extensions
   added by an earlier version have neither: remove them and add them again.
@@ -21,6 +29,8 @@
 - New: a browser window reopens at the size you closed it with, not only at the same place. Closing it
   maximized, or editing the screen or window of the profile, goes back to the full size. Starts for
   automation, sync groups and profiles set to a maximized window keep the size of the profile.
+- Fixed: the right-click menu of a folder tab was cut off by the row of tabs, so a folder could not be
+  deleted with the mouse.
 - Fixed: the Stop button glared in pale pink in the dark theme, and the Profiles column of the proxy
   list cut its own title.
 - New, on Windows: Browsers has a Live view with a picture of every running profile, refreshed every

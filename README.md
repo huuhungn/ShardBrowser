@@ -213,8 +213,9 @@ iframes, web workers, developer tools and headless mode.
   SQLite with v10 (mac / linux) and AES-GCM + DPAPI (win) decryption.
 * **Extension library:** paste a Web Store link or extension ID and the
   launcher downloads the `.crx`. Local `.crx` and `.zip` files and unpacked
-  folders also work. Extensions can be selected per profile. The grid reads
-  the name, version, description and icon from `manifest.json`, including
+  folders also work. Extensions load in every profile, in the profiles you
+  select, or in every profile of a folder. The grid reads the
+  name, version, description and icon from `manifest.json`, including
   localized `__MSG_*__` values from the default locale.
 * **Folder bookmarks:** a site linked to a folder appears in the bookmarks
   bar of every profile in it. ShardX rewrites its own `ShardX` folder on each

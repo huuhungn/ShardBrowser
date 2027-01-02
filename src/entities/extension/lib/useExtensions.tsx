@@ -5,7 +5,7 @@ import { confirmModal } from "../../../shared/lib/confirm";
 import { storeBus } from "../../../shared/lib/storeBus";
 import {
   extensionDelete, extensionImport, extensionImportUrl, extensionList, extensionSetEverywhere,
-  extensionUpdate, extensionUpdates,
+  extensionSetFolder, extensionUpdate, extensionUpdates,
 } from "../model/api";
 import { accessText } from "../model/access";
 import type { ExtensionEntry } from "../model/types";
@@ -26,13 +26,17 @@ export type ExtensionStore = {
   updating: string | null;
   /// The extension whose profiles are being picked.
   assigning: string | null;
+  /// The folder whose set is being picked; "" lets the dialog take the first.
+  folderSet: string | null;
 
   init: () => Promise<void>;
   reload: () => Promise<void>;
   setSearch: (q: string) => void;
   setLinkOpen: (open: boolean) => void;
   setAssigning: (id: string | null) => void;
+  setFolderSet: (folder: string | null) => void;
   setEverywhere: (e: ExtensionEntry, on: boolean) => Promise<boolean>;
+  saveFolders: (changes: { id: string; folder: string; on: boolean }[]) => Promise<boolean>;
   /// `quiet` is the check the page makes by itself: once a run, and it says nothing.
   checkUpdates: (quiet?: boolean) => Promise<void>;
   update: (id: string) => Promise<void>;
@@ -48,6 +52,14 @@ export type ExtensionStore = {
 const without = (updates: Record<string, string>, id: string) =>
   Object.fromEntries(Object.entries(updates).filter(([k]) => k !== id));
 
+let asked = 0;
+/** The library from disk, or nothing when a later read was asked for meanwhile. */
+const read = async () => {
+  const mine = ++asked;
+  const items = await extensionList();
+  return mine === asked ? { items } : {};
+};
+
 /** The page's own check ran, or the person's did. */
 let checked = false;
 
@@ -61,6 +73,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   checking: false,
   updating: null,
   assigning: null,
+  folderSet: null,
 
   init: async () => {
     if (get().status === "loading") return;
@@ -68,7 +81,7 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
     if (get().status === "ready") return get().reload();
     set({ status: "loading" });
     try {
-      set({ items: await extensionList(), status: "ready" });
+      set({ ...(await read()), status: "ready" });
     } catch (e) {
       set({ status: "error" });
       toast.err(safeUiError(e));
@@ -76,18 +89,28 @@ export const useExtensions = create<ExtensionStore>((set, get) => ({
   },
   reload: async () => {
     try {
-      set({ items: await extensionList() });
+      set(await read());
       storeBus.emit("extensions");
     } catch (e) { toast.err(safeUiError(e)); }
   },
   setSearch: (search) => set({ search }),
   setLinkOpen: (linkOpen) => set({ linkOpen }),
   setAssigning: (assigning) => set({ assigning }),
+  setFolderSet: (folderSet) => set({ folderSet }),
 
   setEverywhere: async (e, on) => {
     let ok = true;
     try {
       await extensionSetEverywhere(e.id, on);
+    } catch (err) { ok = false; toast.err(safeUiError(err)); }
+    await get().reload();
+    return ok;
+  },
+
+  saveFolders: async (changes) => {
+    let ok = true;
+    try {
+      for (const c of changes) await extensionSetFolder(c.id, c.folder, c.on);
     } catch (err) { ok = false; toast.err(safeUiError(err)); }
     await get().reload();
     return ok;

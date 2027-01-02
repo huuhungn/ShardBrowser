@@ -12,6 +12,10 @@ export function ProfileInlineEditor() {
   const cancelEdit = useProfile((s) => s.cancelEdit);
   const draftError = useProfile((s) => s.draftError);
   const lastLaunch = useProfile((s) => s.profiles.find((p) => p.id === s.draft?.id)?.last_launch);
+  // A new profile goes to the folder whose tab is open.
+  const folder = useProfile((s) => s.draft?.id
+    ? s.profiles.find((p) => p.id === s.draft?.id)?.folder ?? ""
+    : s.folder === "all" ? "" : s.folder);
 
   if (!draft) return null;
 
@@ -25,6 +29,7 @@ export function ProfileInlineEditor() {
       onCancel={cancelEdit}
       error={draftError}
       lastLaunch={lastLaunch}
+      folder={folder}
     />
   );
 }

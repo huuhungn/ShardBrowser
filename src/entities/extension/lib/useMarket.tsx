@@ -10,8 +10,8 @@ type MarketStore = {
   status: "ready" | "loading" | "error";
   error: string;
   results: MarketItem[];
-  /** Icon address → data URL, or "" for one that did not load. */
-  icons: Record<string, string>;
+  /** Icon address → data URL, null while it loads, or "" when it did not. */
+  icons: Record<string, string | null>;
   search: (query: string) => Promise<void>;
   loadIcons: (urls: string[]) => Promise<void>;
 };
@@ -42,15 +42,15 @@ export const useMarket = create<MarketStore>((set, get) => ({
   loadIcons: async (urls) => {
     const missing = urls.filter((u) => !(u in get().icons));
     if (missing.length === 0) return;
-    const none = Object.fromEntries(missing.map((u) => [u, ""]));
+    const all = (v: string | null) => Object.fromEntries(missing.map((u) => [u, v]));
     // Marked first, so a second render does not ask again.
-    set((s) => ({ icons: { ...none, ...s.icons } }));
+    set((s) => ({ icons: { ...all(null), ...s.icons } }));
     try {
       const got = await marketIcons(missing);
-      set((s) => ({ icons: { ...s.icons, ...got } }));
+      set((s) => ({ icons: { ...s.icons, ...all(""), ...got } }));
     } catch {
       // Offline, say: forgotten, so the next look at the page asks again.
-      set((s) => ({ icons: Object.fromEntries(Object.entries(s.icons).filter(([u, d]) => d || !missing.includes(u))) }));
+      set((s) => ({ icons: Object.fromEntries(Object.entries(s.icons).filter(([u]) => !missing.includes(u))) }));
     }
   },
 }));

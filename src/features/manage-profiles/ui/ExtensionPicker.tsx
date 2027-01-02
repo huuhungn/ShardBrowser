@@ -1,30 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { Checkbox, Input, cn, fold } from "@proxyshard/shardx-ui-kit";
 import { ChevronDownIcon, CloseIcon } from "../../../shared/icons";
-import { useExtensions, type ExtensionEntry } from "../../../entities/extension";
+import { ExtensionIcon, loadedBy, useExtensions, type ExtensionEntry } from "../../../entities/extension";
 import { useNav } from "../../../shared/model/navigation";
 import { useT } from "../../../shared/i18n";
-
-function Icon({ e, className }: { e: ExtensionEntry; className?: string }) {
-  return e.icon ? (
-    <img src={e.icon} alt="" className={cn("shrink-0 rounded-[3px]", className)} />
-  ) : (
-    <span
-      className={cn(
-        "grid shrink-0 place-items-center rounded-[3px] bg-bg-weak-50 text-[9px] uppercase",
-        className,
-      )}
-    >
-      {e.name.slice(0, 1)}
-    </span>
-  );
-}
 
 /** Which extensions this profile loads. Expanded in place, not in a popover:
  *  the editor sits in a table row that clips an overlay. */
 export function ExtensionPicker({
-  value, onChange,
+  folder, value, onChange,
 }: {
+  /** The profile's folder: what its set loads is not picked here. */
+  folder: string;
   value: string[];
   onChange: (v: string[]) => void;
 }) {
@@ -45,6 +32,9 @@ export function ExtensionPicker({
     [value, items],
   );
   const everywhere = items.filter((e) => e.everywhere).map((e) => e.name);
+  const byFolder = loadedBy(items, { folder, extensions: [] }).filter((e) => !e.everywhere).map((e) => e.name);
+  // Loaded whatever is picked here, for the reason the lines above give.
+  const loadedAnyway = (e: ExtensionEntry) => e.everywhere || e.folders.includes(folder);
   const shown = useMemo(() => {
     const needle = fold(q.trim());
     if (!needle) return items;
@@ -75,6 +65,11 @@ export function ExtensionPicker({
           {t("extensions.onEverywhere", { names: everywhere.join(", ") })}
         </p>
       )}
+      {byFolder.length > 0 && (
+        <p className="m-0 text-paragraph-xs text-text-sub-600">
+          {t("extensions.onFolder", { f: folder, names: byFolder.join(", ") })}
+        </p>
+      )}
       {picked.length > 0 && (
         <div className="flex max-h-[88px] flex-wrap gap-1.5 overflow-y-auto scrollbar">
           {picked.map((e) => (
@@ -83,7 +78,7 @@ export function ExtensionPicker({
               title={e.description || e.name}
               className="flex max-w-[13rem] items-center gap-1.5 rounded-6 bg-primary-alpha-10 py-1 pl-1 pr-1 text-paragraph-xs text-primary-base ring-1 ring-inset ring-primary-alpha-24"
             >
-              <Icon e={e} className="size-4" />
+              <ExtensionIcon src={e.icon} name={e.name} small />
               <span className="truncate">{e.name}</span>
               <button
                 type="button"
@@ -123,10 +118,14 @@ export function ExtensionPicker({
               <label
                 key={e.id}
                 title={e.description || e.name}
-                className="flex cursor-pointer items-center gap-2 rounded-6 px-1.5 py-1 hover:bg-bg-weak-50"
+                className="flex cursor-pointer items-center gap-2 rounded-6 px-1.5 py-1 hover:bg-bg-weak-50 has-[:disabled]:cursor-not-allowed"
               >
-                <Checkbox checked={value.includes(e.id)} onChange={() => toggle(e.id)} />
-                <Icon e={e} className="size-4" />
+                <Checkbox
+                  checked={value.includes(e.id) || loadedAnyway(e)}
+                  disabled={loadedAnyway(e)}
+                  onChange={() => toggle(e.id)}
+                />
+                <ExtensionIcon src={e.icon} name={e.name} small />
                 <span className="min-w-0 flex-1 truncate text-paragraph-xs text-text-sub-600">
                   {e.name}
                 </span>

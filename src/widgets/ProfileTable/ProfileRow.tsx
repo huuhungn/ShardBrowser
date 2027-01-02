@@ -6,6 +6,7 @@ import type { ContextItem } from "../../shared/types";
 import { CountryFlag } from "../../shared/ui/CountryFlag";
 import { fmtTs, fmtUptime } from "../../shared/lib/utils";
 import { useProfile, type ProfileMeta } from "../../entities/profile";
+import { ExtensionStack } from "../../entities/extension";
 import { TagChip } from "../../entities/tag";
 import type { ProxyEntry } from "../../entities/proxy";
 import { ProfileInlineEditor, ProfileRowActions } from "../../features/manage-profiles";
@@ -220,6 +221,7 @@ export function ProfileRow({ profile, proxy, sharedWith, onMenu }: {
           )}
           <div className="mt-0.5 flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
             <span className="mono shrink-0 text-[11px] text-text-soft-400">{p.id.slice(0, 8)}</span>
+            <ExtensionStack profile={p} />
             {p.tags.length > 0 && (
               <span
                 className="row-tags flex min-w-0 items-center gap-1 overflow-hidden"
