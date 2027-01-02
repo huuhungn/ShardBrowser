@@ -32,6 +32,7 @@ from .proxy import ParsedProxy, parse_proxy, probe_udp
 from .runtime import (
     Runtime, apply_apple_webgpu_features, apply_chrome_brand, apply_engine_version, ensure_name,
     linux_proxy_crashes,
+    say,
 )
 from .screen import apply_screen_strategy, default_mode_for
 from .voices import settle_voices
@@ -217,7 +218,7 @@ class Browser:
         # ---- profile + udd ---------------------------------------------
         udd_base = Path(user_data_dir).resolve() if user_data_dir else None
         udd = _user_data_dir(self.runtime, profile.id, base=udd_base)
-        print(f"[shardx] profile '{profile.id}' → {udd}", flush=True)
+        say(f"[shardx] profile '{profile.id}' → {udd}")
         # Keep the spoofed Chrome version coherent with the installed engine,
         # regardless of where the profile config came from (library / file / dict).
         apply_engine_version(

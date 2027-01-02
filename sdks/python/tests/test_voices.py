@@ -1,5 +1,7 @@
 """A desktop profile never goes to the engine without Chrome's network voices."""
 
+import contextlib
+import io
 import json
 import os
 import queue
@@ -70,6 +72,17 @@ class VoicesTest(unittest.TestCase):
             sent = json.loads((Path(root) / "anonymous" / "fingerprint.json").read_text(encoding="utf-8"))
         self.assertEqual(sent["name"], "anonymous")
         self.assertEqual(len(sent["speech"]["voices"]), 19)
+
+    def test_a_console_without_the_letters_of_a_path_does_not_stop_a_launch(self):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with tempfile.TemporaryDirectory(prefix="h\u1ed3-s\u01a1-") as root:
+            runtime = types.SimpleNamespace(
+                install=lambda: None, binary_path=Path(root) / "missing", chromium_version="159.0.0.0",
+                grease_brand=None, grease_version=None, tls=None, profiles_root=root,
+                claimed_chromium_version=lambda *_: None)
+            with contextlib.redirect_stdout(out), self.assertRaises(FileNotFoundError):
+                Browser(runtime).launch(Profile({"navigator": {"platform": "Windows"}}))
+        self.assertIn(b"h\\u1ed3-s", out.buffer.getvalue())
 
     @unittest.skipUnless(os.environ.get("SHARDX_TEST_ENGINE"), "needs SHARDX_TEST_ENGINE")
     def test_a_page_sees_no_voice_of_this_computer(self):

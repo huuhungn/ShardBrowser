@@ -28,6 +28,7 @@ class FakeRuntime:
 
 runtime_stub = types.ModuleType("shardx_cli_test.runtime")
 runtime_stub.Runtime = FakeRuntime
+runtime_stub.say = print
 sys.modules["shardx_cli_test.runtime"] = runtime_stub
 _spec = importlib.util.spec_from_file_location("shardx_cli_test.cli", PKG / "cli.py")
 cli = importlib.util.module_from_spec(_spec)
