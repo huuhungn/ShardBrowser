@@ -183,7 +183,7 @@ pub fn upsert(mut entry: ProxyEntry) -> Result<ProxyEntry> {
     }
     save(&s)?;
     if moved {
-        forget_tests(&entry.id);
+        forget_route_tests(&s.proxies, &entry.id);
     }
     Ok(entry)
 }
@@ -210,7 +210,7 @@ pub fn edit(
     }
     save(&s)?;
     if !edited.same_connection(&before) {
-        forget_tests(id);
+        forget_route_tests(&s.proxies, id);
     }
     Ok(Some(edited))
 }
@@ -359,7 +359,7 @@ pub fn upsert_for_binding(entry: ProxyEntry, bound_id: Option<&str>) -> Result<P
     if changed {
         save(&s)?;
         // A bound proxy that took a new password; a new proxy has no tests.
-        forget_tests(&placed.id);
+        forget_route_tests(&s.proxies, &placed.id);
     }
     Ok(placed)
 }
@@ -369,12 +369,17 @@ pub fn delete(id: &str) -> Result<()> {
     let mut s = read()?;
     s.proxies.retain(|p| p.id != id);
     save(&s)?;
+    forget_route_tests(&s.proxies, id);
+    Ok(())
+}
+
+/// `forget_tests` for a proxy that changed or went, and for those behind it:
+/// what was measured through it says nothing about their new way.
+fn forget_route_tests(stored: &[ProxyEntry], id: &str) {
     forget_tests(id);
-    // What was measured through it says nothing about a proxy that stopped.
-    for behind in s.proxies.iter().filter(|p| p.via == id) {
+    for behind in stored.iter().filter(|p| p.via == id) {
         forget_tests(&behind.id);
     }
-    Ok(())
 }
 
 /// Wipes the test history of a proxy, for a caller that holds `lock_stores` and
@@ -2082,7 +2087,11 @@ mod tests {
             let first = upsert(entry("first", "secret")).unwrap();
             let second = upsert(behind(&first, "second.example.com")).unwrap();
             keep_test(&second, snap("1.1.1.1"));
+            edit(&first.id, |p, _| p.name = "renamed".into()).unwrap();
             assert_eq!(latest_exits().len(), 1);
+            edit(&first.id, |p, _| p.port += 1).unwrap();
+            assert!(latest_exits().is_empty(), "a test of the old way");
+            keep_test(&second, snap("1.1.1.1"));
             assert_eq!(first_hop(&second).unwrap().unwrap().id, first.id);
 
             // Three in a row, from either end, and a proxy behind itself.
