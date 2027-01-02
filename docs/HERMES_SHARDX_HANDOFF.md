@@ -141,8 +141,10 @@ to `origin`; upstream changes are proposed only through a scoped pull request.
   `mcp/contract.test.js` asserts that count and fails on drift, which is how
   earlier changes were noticed. Verified live by driving the runtime's stdio
   server through `initialize` + `tools/list`, not by reading the source.
-- Canonical profile: `VN Automation 001 - No Proxy`. Never use it for destructive
-  tests; use disposable profiles and disposable servers only.
+- Test profile: `VN Automation 001 - No Proxy`. It does not stay in the launcher:
+  create it when a check needs it (new fingerprint, no proxy) and delete it
+  afterwards. Every other profile is a real account. Destructive tests use
+  disposable profiles and disposable servers only.
 
 ## Runtime-local backup and monitor inventory
 
